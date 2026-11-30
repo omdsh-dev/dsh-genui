@@ -21,6 +21,7 @@ jobs:
       PRERELEASE: ${{ github.event.release.prerelease }}
       HOST_REF: dsh-v0.2.1-rc.3
       MINIMUM_HOST_REF: dsh-v0.2.0-rc.1
+      CURRENT_HOST_VERSION: 0.2.2-rc.5
 
     steps:
       # actions/checkout@v4
@@ -31,7 +32,7 @@ jobs:
       # actions/setup-node@v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 24
+          node-version: 24.22.3
           registry-url: https://registry.npmjs.org
 
       # pnpm/action-setup@v4
@@ -129,18 +130,23 @@ jobs:
         run: node scripts/prepare-published-host.mjs 0.2.2-alpha.2
 
       - name: Check published current API
-        run: pnpm run check:host-api dsh-v0.2.2-rc.1
+        run: pnpm run check:host-api "dsh-v$CURRENT_HOST_VERSION"
 
-      - name: Check previous published RC API
-        run: pnpm run check:host-api dsh-v0.2.1-rc.5
+      - name: Check previous published RC APIs
+        run: |
+          pnpm run check:host-api dsh-v0.2.1-rc.5
+          pnpm run check:host-api dsh-v0.2.2-rc.1
 
       - name: Install exact published current host
         id: current_host
-        run: node scripts/prepare-published-host.mjs 0.2.2-rc.1
+        run: node scripts/prepare-published-host.mjs "$CURRENT_HOST_VERSION"
 
       - name: Verify and pack plugin tarball
         id: pack
         run: node scripts/verify-pack.mjs --keep
+
+      - name: DSH 0.2.3-alpha.3 prompt assembly
+        run: node scripts/check-published-host-prompt.mjs "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.sha256 }}"
 
       - name: Smoke selected release channel
         run: |
@@ -205,7 +211,7 @@ jobs:
           DSH_ROOT: ${{ steps.current_host.outputs.root }}
           DSH_BIN: ${{ steps.current_host.outputs.bin }}
           DSH_HOST_LAYOUT: registry
-          DSH_HOST_VERSION: 0.2.2-rc.1
+          DSH_HOST_VERSION: ${{ env.CURRENT_HOST_VERSION }}
 
       - name: Current packed Map browser acceptance
         run: node scripts/e2e.mjs --smoke --map --install tarball --tarball "${{ steps.pack.outputs.tarball }}" --tarball-sha256 "${{ steps.pack.outputs.sha256 }}" --port 3190
@@ -213,7 +219,7 @@ jobs:
           DSH_ROOT: ${{ steps.current_host.outputs.root }}
           DSH_BIN: ${{ steps.current_host.outputs.bin }}
           DSH_HOST_LAYOUT: registry
-          DSH_HOST_VERSION: 0.2.2-rc.1
+          DSH_HOST_VERSION: ${{ env.CURRENT_HOST_VERSION }}
 
       - name: Archive current release browser evidence
         if: always()
