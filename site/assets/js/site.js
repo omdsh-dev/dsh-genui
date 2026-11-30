@@ -1,18 +1,55 @@
 /* ==========================================================================
    dsh-genui site — shell behaviour
-   nav, reveals, language, plugin menu, hero morph orchestration, small utils
+   theme toggle, i18n, clipboard feedback, sliding tabs, FLIP single-element morph
    ========================================================================== */
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+/* ------------------------------------------------------------------ theme -- */
+const THEME = (() => {
+  const STORAGE_KEY = 'genui.theme';
+  let current = document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light';
 
-/* ------------------------------------------------------------------ i18n -- */
+  function syncChrome() {
+    document.body.toggleAttribute('data-ds-dark-theme', current === 'dark');
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', current === 'dark' ? '#08090C' : '#FFFFFF');
+    const btn = $('[data-theme-toggle]');
+    if (btn) btn.setAttribute('aria-pressed', String(current === 'dark'));
+  }
+
+  async function set(next) {
+    if (next !== 'light' && next !== 'dark') return;
+    current = next;
+    try {
+      localStorage.setItem(STORAGE_KEY, current);
+    } catch {}
+    syncChrome();
+    if (window.GenuiBridge && typeof window.GenuiBridge.setTheme === 'function') {
+      try {
+        await window.GenuiBridge.setTheme(current);
+      } catch (err) {
+        console.warn('[site] bridge theme sync failed', err);
+      }
+    }
+    document.dispatchEvent(new CustomEvent('site:theme', { detail: { theme: current } }));
+  }
+
+  function init() {
+    syncChrome();
+    const btn = $('[data-theme-toggle]');
+    if (btn) btn.addEventListener('click', () => set(current === 'dark' ? 'light' : 'dark'));
+  }
+
+  return { init, set, get current() { return current; } };
+})();
+
+/* ------------------------------------------------------------------- i18n -- */
 const I18N = (() => {
   const DICT_URL = 'assets/i18n/en.json';
   const STORAGE_KEY = 'genui.lang';
-  const zhText = new WeakMap(); // element -> original zh text/attr value
+  const zhText = new WeakMap();
   let en = null;
   let lang = 'zh';
 
@@ -28,10 +65,13 @@ const I18N = (() => {
     for (const pair of spec.split(',')) {
       const [attr, key] = pair.split(':').map((s) => s && s.trim());
       if (!attr || !key) continue;
-      capture(el, attr, `attr:${attr}`);
-      // dictionary keys use the "<attr>:<key>" form, e.g. "aria-label:nav.aria"
-      const value = lang === 'en' ? en[`${attr}:${key}`] ?? en[key] : null;
-      if (lang === 'en' && value) el.setAttribute(attr, value);
+      const store = zhText.get(el) ?? {};
+      if (!(`attr:${attr}` in store)) {
+        store[`attr:${attr}`] = el.getAttribute(attr) ?? el[attr] ?? '';
+        zhText.set(el, store);
+      }
+      const value = lang === 'en' && en ? en[`${attr}:${key}`] ?? en[key] : null;
+      if (lang === 'en' && typeof value === 'string') el.setAttribute(attr, value);
       else if (lang === 'zh') el.setAttribute(attr, zhText.get(el)[`attr:${attr}`]);
     }
   }
@@ -40,7 +80,7 @@ const I18N = (() => {
     const key = el.dataset.i18n;
     if (key) {
       capture(el, 'textContent', 'text');
-      const value = lang === 'en' ? en[key] : null;
+      const value = lang === 'en' && en ? en[key] : null;
       if (lang === 'en' && typeof value === 'string') el.textContent = value;
       else if (lang === 'zh') el.textContent = zhText.get(el).text;
     }
@@ -55,36 +95,14 @@ const I18N = (() => {
     return en;
   }
 
-  async function set(next) {
-    if (next === lang) return;
-    if (next === 'en') {
-      try {
-        await load();
-      } catch (error) {
-        console.warn('[site] English dictionary unavailable', error);
-        return;
-      }
-    }
-    lang = next;
-    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
-    applyMeta();
-    $$('[data-i18n], [data-i18n-attr]').forEach(applyOne);
-    $$('[data-lang]').forEach((button) => {
-      button.setAttribute('aria-pressed', String(button.dataset.lang === lang));
-    });
-    try {
-      localStorage.setItem(STORAGE_KEY, lang);
-    } catch {
-      /* private mode */
-    }
-    document.dispatchEvent(new CustomEvent('site:lang', { detail: { lang } }));
-  }
-
-  const head = { title: document.title, description: document.querySelector('meta[name="description"]')?.getAttribute('content') ?? '' };
+  const head = {
+    title: document.title,
+    description: document.querySelector('meta[name="description"]')?.getAttribute('content') ?? '',
+  };
 
   function applyMeta() {
     const description = document.querySelector('meta[name="description"]');
-    if (lang === 'en') {
+    if (lang === 'en' && en) {
       if (en['meta.title']) document.title = en['meta.title'];
       if (description && en['meta.description']) description.setAttribute('content', en['meta.description']);
     } else {
@@ -93,16 +111,38 @@ const I18N = (() => {
     }
   }
 
+  async function set(next) {
+    if (next === lang) return;
+    if (next === 'en') {
+      try {
+        await load();
+      } catch (err) {
+        console.warn('[site] English dictionary unavailable', err);
+        return;
+      }
+    }
+    lang = next;
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    applyMeta();
+    $$('[data-i18n], [data-i18n-attr]').forEach(applyOne);
+    $$('[data-lang]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.lang === lang));
+    });
+    try {
+      localStorage.setItem(STORAGE_KEY, lang);
+    } catch {}
+    document.dispatchEvent(new CustomEvent('site:lang', { detail: { lang } }));
+    $$('[data-sliding-tabs]').forEach((bar) => bar._repositionTabs && bar._repositionTabs());
+  }
+
   function init() {
-    $$('[data-lang]').forEach((button) => {
-      button.addEventListener('click', () => set(button.dataset.lang));
+    $$('[data-lang]').forEach((btn) => {
+      btn.addEventListener('click', () => set(btn.dataset.lang));
     });
     let saved = null;
     try {
       saved = localStorage.getItem(STORAGE_KEY);
-    } catch {
-      /* private mode */
-    }
+    } catch {}
     const browserLang = (navigator.language || 'zh').toLowerCase();
     const initial = saved ?? (browserLang.startsWith('zh') ? 'zh' : 'en');
     if (initial === 'en') set('en');
@@ -111,199 +151,218 @@ const I18N = (() => {
   return { init, set, get lang() { return lang; } };
 })();
 
-/* ------------------------------------------------------------------- nav -- */
-function initNav() {
-  const nav = $('#nav');
-  if (!nav) return;
-  let ticking = false;
-  const sync = () => {
-    nav.classList.toggle('is-scrolled', window.scrollY > 8);
-    ticking = false;
-  };
-  window.addEventListener(
-    'scroll',
-    () => {
-      if (ticking) return;
-      ticking = true;
-      requestAnimationFrame(sync);
-    },
-    { passive: true },
-  );
-  sync();
-
-  // plugin dropdown
-  const group = $('[data-plugin-menu]');
-  if (group) {
-    const trigger = $('.nav__plugin-btn', group);
-    const setOpen = (open) => {
-      group.dataset.open = String(open);
-      trigger.setAttribute('aria-expanded', String(open));
-    };
-    trigger.addEventListener('click', (event) => {
-      event.stopPropagation();
-      setOpen(group.dataset.open !== 'true');
-    });
-    document.addEventListener('click', (event) => {
-      if (!group.contains(event.target)) setOpen(false);
-    });
-    document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') setOpen(false);
-    });
+/* ----------------------------------------------------------- copy helper -- */
+function markCopied(button) {
+  const label = button.querySelector('[data-copy-label]');
+  if (label && !label.classList.contains('sr-only')) {
+    if (label.dataset.original === undefined) label.dataset.original = label.textContent;
+    label.textContent = I18N.lang === 'en' ? 'Copied' : '已复制';
   }
-
-  // mobile sheet
-  const menu = $('.nav__menu');
-  const sheet = $('#nav-sheet');
-  if (menu && sheet) {
-    const setOpen = (open) => {
-      menu.setAttribute('aria-expanded', String(open));
-      sheet.dataset.open = String(open);
-      document.body.style.overflow = open ? 'hidden' : '';
-    };
-    menu.addEventListener('click', () => setOpen(menu.getAttribute('aria-expanded') !== 'true'));
-    $$('a', sheet).forEach((link) => link.addEventListener('click', () => setOpen(false)));
-    window.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && menu.getAttribute('aria-expanded') === 'true') setOpen(false);
-    });
-    window.matchMedia('(min-width: 1081px)').addEventListener('change', (event) => {
-      if (event.matches) setOpen(false);
-    });
-  }
-}
-
-/* ---------------------------------------------------------------- reveals -- */
-function initReveals() {
-  const items = $$('[data-reveal]');
-  if (!items.length) return;
-  if (prefersReducedMotion || !('IntersectionObserver' in window)) {
-    items.forEach((el) => el.classList.add('is-in'));
-    return;
-  }
-  const io = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        entry.target.classList.add('is-in');
-        io.unobserve(entry.target);
-      }
-    },
-    { rootMargin: '0px 0px -12% 0px', threshold: 0.08 },
-  );
-  items.forEach((el) => io.observe(el));
-}
-
-/* -------------------------------------------------------------- hero morph -- */
-function initHero() {
-  const reply = $('[data-hero-reply]');
-  if (!reply) return;
-  const buttons = $$('[data-hero-mode]', reply);
-  let userTouched = false;
-  let autoTimer = 0;
-
-  const setMode = (mode, { user = false } = {}) => {
-    if (user) userTouched = true;
-    reply.dataset.mode = mode;
-    buttons.forEach((button) => {
-      button.setAttribute('aria-pressed', String(button.dataset.heroMode === mode));
-    });
-    document.dispatchEvent(new CustomEvent('site:hero-mode', { detail: { mode } }));
-  };
-
-  buttons.forEach((button) => {
-    button.addEventListener('click', () => setMode(button.dataset.heroMode, { user: true }));
-  });
-
-  const morphToUi = () => {
-    if (userTouched || prefersReducedMotion) {
-      if (prefersReducedMotion) setMode('ui');
-      return;
+  button.classList.add('is-copied');
+  clearTimeout(button._copyTimer);
+  button._copyTimer = setTimeout(() => {
+    if (label && !label.classList.contains('sr-only') && label.dataset.original !== undefined) {
+      label.textContent = I18N.lang === 'en' ? label.dataset.originalEn || label.dataset.original : label.dataset.original;
     }
-    setMode('ui');
-  };
-
-  // The real interface is mounted by assets/js/genui.js. Morph once it is ready,
-  // or after a generous fallback so the page never stalls in text mode.
-  document.addEventListener(
-    'genui:hero-ready',
-    () => {
-      window.clearTimeout(autoTimer);
-      autoTimer = window.setTimeout(morphToUi, 1500);
-    },
-    { once: true },
-  );
-  autoTimer = window.setTimeout(morphToUi, 4200);
+    button.classList.remove('is-copied');
+  }, 1500);
 }
 
-/* ------------------------------------------------------------------ stars -- */
-async function initStars() {
-  const targets = $$('[data-repo-stars]');
-  if (!targets.length) return;
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
-    const res = await fetch('https://api.github.com/repos/omdsh-dev/dsh-genui', {
-      signal: controller.signal,
-      headers: { Accept: 'application/vnd.github+json' },
-    });
-    clearTimeout(timer);
-    if (!res.ok) return;
-    const data = await res.json();
-    const stars = Number(data.stargazers_count);
-    if (!Number.isFinite(stars)) return;
-    const label = stars >= 1000 ? `${(stars / 1000).toFixed(1)}k` : String(stars);
-    targets.forEach((el) => {
-      el.textContent = label;
-    });
-  } catch {
-    /* keep the baked value */
-  }
-}
-
-/* ------------------------------------------------------------------ misc -- */
 function initCopy() {
   document.addEventListener('click', async (event) => {
-    const button = event.target.closest('[data-copy]');
+    // Allow clicking anywhere on compact docked install pill to copy
+    const dockedPill = document.body.classList.contains('is-docked')
+      ? event.target.closest('[data-morph-el="install"]')
+      : null;
+    const button = event.target.closest('[data-copy], [data-copy-text]') || (dockedPill ? dockedPill.querySelector('[data-copy]') : null);
     if (!button) return;
-    const source = document.getElementById(button.dataset.copy);
+    const source = button.dataset.copy ? document.getElementById(button.dataset.copy) : null;
     const text = source ? source.textContent.trim() : button.dataset.copyText;
     if (!text) return;
     try {
-      await navigator.clipboard.writeText(text);
-      const label = button.querySelector('[data-copy-label]') ?? button;
-      if (label.dataset.original === undefined) label.dataset.original = label.textContent;
-      label.textContent = I18N.lang === 'en' ? 'Copied' : '已复制';
-      button.classList.add('is-copied');
-      clearTimeout(button._copyTimer);
-      button._copyTimer = setTimeout(() => {
-        label.textContent = label.dataset.original;
-        button.classList.remove('is-copied');
-      }, 1600);
-    } catch {
-      /* clipboard unavailable */
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+      markCopied(button);
+    } catch {}
+  });
+}
+
+/* --------------------------------- sliding pill tabs (transitions.dev 16) -- */
+function initSlidingTabs(bar) {
+  if (!bar || bar._slidingInit) return;
+  const pill = bar.querySelector('.t-tabs-pill');
+  const tabs = [...bar.querySelectorAll('.t-tab')];
+  if (!pill || !tabs.length) return;
+  bar._slidingInit = true;
+
+  function activeTab() {
+    return tabs.find((t) => t.getAttribute('aria-selected') === 'true') || tabs[0];
+  }
+
+  function moveTo(tab, animate) {
+    if (!tab) return;
+    if (!animate) {
+      const prev = pill.style.transition;
+      pill.style.transition = 'none';
+      pill.style.transform = `translateX(${tab.offsetLeft}px)`;
+      pill.style.width = `${tab.offsetWidth}px`;
+      void pill.offsetWidth;
+      pill.style.transition = prev;
+    } else {
+      pill.style.transform = `translateX(${tab.offsetLeft}px)`;
+      pill.style.width = `${tab.offsetWidth}px`;
+    }
+  }
+
+  function activateTab(tab, animate = true) {
+    if (!tab) return;
+    tabs.forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+    moveTo(tab, animate);
+  }
+
+  tabs.forEach((tab) => {
+    tab.addEventListener('click', () => activateTab(tab, true));
+  });
+
+  bar._activateTab = activateTab;
+  bar._repositionTabs = () => moveTo(activeTab(), false);
+  requestAnimationFrame(() => moveTo(activeTab(), false));
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => moveTo(activeTab(), false));
+  }
+  window.addEventListener('resize', () => moveTo(activeTab(), false));
+}
+
+/* ---------------------------- Geometry-exact Single-Element Scroll Morph -- */
+function initScrollDock() {
+  const logoEl = $('[data-morph-el="logo"]');
+  const installEl = $('[data-morph-el="install"]');
+  const fromLogo = $('[data-morph-from="logo"]');
+  const fromInstall = $('[data-morph-from="install"]');
+  const toLogo = $('[data-morph-to="logo"]');
+  const toInstall = $('[data-morph-to="install"]');
+  const sentinel = $('[data-dock-sentinel]');
+  const dockWrap = $('.dock-wrap');
+  if (!logoEl || !installEl || !fromLogo || !fromInstall || !toLogo || !toInstall || !sentinel || !dockWrap) return;
+
+  const root = document.documentElement;
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let metrics = null;
+  let rafId = 0;
+
+  const settleTimer = setTimeout(() => {
+    document.body.classList.add('is-morphing');
+  }, 520);
+
+  function boxMetrics(startSlot, endAnchor, dockRect, scrollY) {
+    const s = startSlot.getBoundingClientRect();
+    const e = endAnchor.getBoundingClientRect();
+    return {
+      sx: s.left + s.width / 2,
+      sy: s.top + scrollY + s.height / 2,
+      sw: s.width,
+      sh: s.height,
+      ex: e.left + e.width / 2,
+      ey: e.top - dockRect.top + e.height / 2,
+      ew: e.width,
+      eh: e.height,
+    };
+  }
+
+  function resetInline() {
+    document.body.classList.remove('morph-active', 'is-docked');
+    root.style.setProperty('--morph-t', '0');
+    logoEl.style.transform = '';
+    installEl.style.transform = '';
+    installEl.style.width = '';
+    installEl.style.height = '';
+    metrics = null;
+  }
+
+  function measure() {
+    if (window.innerWidth < 720) {
+      resetInline();
+      return;
+    }
+    const scrollY = window.scrollY || window.pageYOffset || 0;
+    const dockRect = dockWrap.getBoundingClientRect();
+    const sentRect = sentinel.getBoundingClientRect();
+    metrics = {
+      pinDist: Math.max(1, sentRect.top + scrollY),
+      logo: boxMetrics(fromLogo, toLogo, dockRect, scrollY),
+      install: boxMetrics(fromInstall, toInstall, dockRect, scrollY),
+    };
+    document.body.classList.add('morph-active');
+    applyFrame();
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function applyFrame() {
+    rafId = 0;
+    if (!metrics || window.innerWidth < 720) return;
+
+    const y = window.scrollY || window.pageYOffset || 0;
+    if (y > 0) {
+      clearTimeout(settleTimer);
+      document.body.classList.add('is-morphing');
+    }
+
+    const raw = Math.min(Math.max(y / metrics.pinDist, 0), 1);
+    const t = reducedMotion ? (raw >= 0.9 ? 1 : 0) : raw * raw * (3 - 2 * raw);
+
+    // Logo: pure GPU translate + uniform scale centered cleanly on anchor
+    const L = metrics.logo;
+    const lcx = lerp(L.sx, L.ex, t);
+    const lcy = lerp(L.sy - y, L.ey, t);
+    const lScale = lerp(1, L.eh / L.sh, t);
+    logoEl.style.transform =
+      `translate3d(${(lcx - L.sw / 2).toFixed(2)}px, ${(lcy - L.sh / 2).toFixed(2)}px, 0) scale(${lScale.toFixed(4)})`;
+
+    // Install pill: exact interpolated center + crisp pixel dimensions
+    const I = metrics.install;
+    const icx = lerp(I.sx, I.ex, t);
+    const icy = lerp(I.sy - y, I.ey, t);
+    const iw = lerp(I.sw, I.ew, t);
+    const ih = lerp(I.sh, I.eh, t);
+    installEl.style.width = `${iw.toFixed(2)}px`;
+    installEl.style.height = `${ih.toFixed(2)}px`;
+    installEl.style.transform =
+      `translate3d(${(icx - iw / 2).toFixed(2)}px, ${(icy - ih / 2).toFixed(2)}px, 0)`;
+
+    root.style.setProperty('--morph-t', t.toFixed(4));
+    document.body.classList.toggle('is-docked', raw >= 0.96);
+  }
+
+  function onScroll() {
+    if (rafId) return;
+    rafId = requestAnimationFrame(applyFrame);
+  }
+
+  measure();
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', measure, { passive: true });
+  document.addEventListener('site:lang', () => requestAnimationFrame(measure));
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(measure);
+  }
+}
+
+window.__SITE_MARK_COPIED__ = markCopied;
+window.__INIT_SLIDING_TABS__ = initSlidingTabs;
+
+document.addEventListener('DOMContentLoaded', () => {
+  THEME.init();
+  I18N.init();
+  initCopy();
+  $$('[data-sliding-tabs]').forEach(initSlidingTabs);
+  initScrollDock();
+  document.addEventListener('click', (event) => {
+    if (event.target.closest('[data-scroll-top]')) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   });
-}
-
-function initYear() {
-  $$('[data-year]').forEach((el) => {
-    el.textContent = String(new Date().getFullYear());
-  });
-}
-
-/* ------------------------------------------------------------------ boot -- */
-function boot() {
-  I18N.init();
-  initNav();
-  initReveals();
-  initHero();
-  initStars();
-  initCopy();
-  initYear();
-
-  // lets the genui bridge know when to start loading, and keeps the panel sized
-  document.documentElement.classList.add('site-ready');
-  window.__SITE__ = { lang: () => I18N.lang, prefersReducedMotion };
-}
-
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
-else boot();
+});

@@ -88,6 +88,7 @@
   var config = {
     base: baseFromScript().replace(/\/?$/, '/'),
     locale: normalizeLocale(document.documentElement.getAttribute('lang')),
+    theme: null,
     labels: LOAD_LABELS,
     /** ms to wait for the first rendered child before `genui:rendered` fires anyway. */
     renderTimeout: 4000,
@@ -360,6 +361,19 @@
   /* Mount lifecycle                                                    */
   /* ------------------------------------------------------------------ */
 
+  function normalizeTheme(theme) {
+    return theme === 'light' || theme === 'dark' ? theme : null
+  }
+
+  function applyThemeToArtifact(artifact, theme) {
+    var effective = normalizeTheme(theme)
+    if (!effective || !artifact || !isRecord(artifact.presentation)) return artifact
+    if (artifact.presentation.theme === effective) return artifact
+    return Object.assign({}, artifact, {
+      presentation: Object.assign({}, artifact.presentation, { theme: effective }),
+    })
+  }
+
   /**
    * Mount a GenUI artifact into `root`.
    *
@@ -367,9 +381,10 @@
    * @param {object} source              artifact | {zh,en} | artifacts.json spec record
    * @param {object} [options]
    * @param {string} [options.locale]    'zh' | 'en' (default: bridge locale)
+   * @param {string} [options.theme]     'light' | 'dark' (default: bridge theme or artifact theme)
    * @param {string[]} [options.assets]  engines to preload (default: source.requiredAssets / inferred)
    * @param {boolean} [options.showLoading=true]
-   * @returns {Promise<object>} handle: {root, id, assets, artifact, unmount, remount, setLocale}
+   * @returns {Promise<object>} handle: {root, id, assets, artifact, unmount, remount, setLocale, setTheme}
    */
   async function mount(root, source, options) {
     var opts = options || {}
@@ -379,12 +394,14 @@
 
     var record = normalizeSource(source)
     var locale = normalizeLocale(opts.locale || config.locale)
-    var artifact = pickArtifact(record, locale)
-    if (artifact === undefined) {
+    var rawArtifact = pickArtifact(record, locale)
+    if (rawArtifact === undefined) {
       var missing = new Error('GenuiBridge.mount: source has no artifact for locale "' + locale + '"')
       renderError(element, locale, missing)
       throw missing
     }
+    var effectiveTheme = normalizeTheme(opts.theme || config.theme)
+    var artifact = applyThemeToArtifact(rawArtifact, effectiveTheme)
     var assets = Array.isArray(opts.assets) ? opts.assets : record.requiredAssets
     if (!Array.isArray(assets)) assets = inferRequiredAssets(artifact.spec)
 
@@ -410,6 +427,8 @@
       throw error
     }
 
+    // Preserve any theme passed in mount options; setTheme() updates config.theme globally.
+    var handleTheme = opts.theme
     element.dataset.genuiState = 'mounted'
     element.dataset.genuiSpec = record.id || ''
     var handle = {
@@ -427,7 +446,11 @@
       },
       setLocale: function (nextLocale) {
         dispose(false)
-        return mount(element, record.source, Object.assign({}, opts, { locale: nextLocale }))
+        return mount(element, record.source, Object.assign({}, opts, { locale: nextLocale, theme: config.theme || handleTheme }))
+      },
+      setTheme: function (nextTheme) {
+        dispose(false)
+        return mount(element, record.source, Object.assign({}, opts, { locale: config.locale, theme: nextTheme }))
       },
     }
 
@@ -502,7 +525,7 @@
       state.started = true
       if (state.observer) { state.observer.disconnect(); state.observer = undefined }
       button.disabled = true
-      startPromise = mount(element, record.source, Object.assign({}, opts, { locale: locale })).then(function (handle) {
+      startPromise = mount(element, record.source, Object.assign({}, opts, { locale: locale, theme: config.theme || opts.theme })).then(function (handle) {
         state.handle = handle
         if (resolver) resolver(handle)
         return handle
@@ -576,6 +599,22 @@
     emit('genui:locale', { locale: config.locale })
   }
 
+  async function setTheme(theme) {
+    var next = normalizeTheme(theme)
+    if (!next) return
+    config.theme = next
+    document.body.toggleAttribute('data-ds-dark-theme', next === 'dark')
+    var jobs = Array.from(mountedHandles).map(function (handle) {
+      return handle.setTheme(next).catch(function (error) {
+        emit('genui:error', { root: handle.root, error: error })
+        return undefined
+      })
+    })
+    await Promise.all(jobs)
+    document.body.toggleAttribute('data-ds-dark-theme', next === 'dark')
+    emit('genui:theme', { theme: next })
+  }
+
   /* ------------------------------------------------------------------ */
   /* Public API                                                         */
   /* ------------------------------------------------------------------ */
@@ -586,6 +625,7 @@
       config.base = new URL(opts.base, document.baseURI).href.replace(/\/?$/, '/')
     }
     if (opts.locale !== undefined) config.locale = normalizeLocale(opts.locale)
+    if (opts.theme !== undefined) config.theme = normalizeTheme(opts.theme)
     if (isRecord(opts.labels)) {
       config.labels = {
         zh: Object.assign({}, LOAD_LABELS.zh, opts.labels.zh || {}),
@@ -603,6 +643,7 @@
     configureBase: function (base) { return configure({ base: base }) },
     get base() { return config.base },
     get locale() { return config.locale },
+    get theme() { return config.theme },
     get mountedCount() { return mountedHandles.size },
 
     /** Engines + runtime. `load(['mermaid'])` is safe to call repeatedly. */
@@ -615,6 +656,7 @@
     unmount: unmount,
     unmountAll: unmountAll,
     setLocale: setLocale,
+    setTheme: setTheme,
 
     /** Introspection for the harness / site status line. */
     state: function () {
@@ -622,6 +664,7 @@
       return {
         base: config.base,
         locale: config.locale,
+        theme: config.theme,
         runtimeReady: !!(window.__GenuiStandalone__ && typeof window.__GenuiStandalone__.mount === 'function'),
         engines: Object.keys(window.__GenuiAssets__ || {}),
         mounted: handles.length,

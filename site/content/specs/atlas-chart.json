@@ -5,19 +5,19 @@
   "zh": { "title": "chart · 四点对比", "items": [
     { "type": "chart", "kind": "bars", "data": [
       { "label": "布局", "value": 10 },
-      { "label": "展示", "value": 22 },
+      { "label": "展示", "value": 24 },
       { "label": "交互", "value": 18 },
-      { "label": "高级", "value": 7 }
+      { "label": "高级", "value": 9 }
     ] },
-    { "type": "text", "size": "caption", "content": "五组白名单节点中的四组；图表数据来自 schema 注册表计数。" }
+    { "type": "text", "size": "caption", "content": "五组白名单节点中的四组（另有 3 个图表组件）；数据来自 schema 注册表计数。" }
   ] },
   "en": { "title": "chart · four points", "items": [
     { "type": "chart", "kind": "bars", "data": [
       { "label": "Layout", "value": 10 },
-      { "label": "Display", "value": 22 },
+      { "label": "Display", "value": 24 },
       { "label": "Interactive", "value": 18 },
-      { "label": "Advanced", "value": 7 }
+      { "label": "Advanced", "value": 9 }
     ] },
-    { "type": "text", "size": "caption", "content": "Four of the five whitelist groups; counts come from the schema registry." }
+    { "type": "text", "size": "caption", "content": "Four of the five whitelist groups (plus 3 chart nodes); counts come from the schema registry." }
   ] }
 }

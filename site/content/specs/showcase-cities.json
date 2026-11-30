@@ -1,0 +1,149 @@
+{
+  "id": "showcase-cities",
+  "category": "showcase",
+  "note": "亚洲五座旅行城市速览：支持即时检索、排序、百分比条与明细展开。",
+  "zh": {
+    "gap": 10,
+    "items": [
+      {
+        "type": "input",
+        "label": "筛选城市或季节",
+        "placeholder": "输入京都、春、咖啡...",
+        "id": "city-filter"
+      },
+      {
+        "type": "table",
+        "export": true,
+        "filter": "city-filter",
+        "columns": ["城市", "飞行参考", "步行友好", "推荐季节"],
+        "types": ["text", "text", "bar", "badge"],
+        "rows": [
+          ["京都", "3.5 h", "94", "春 / 秋"],
+          ["台北", "2.0 h", "91", "冬 / 春"],
+          ["首尔", "2.2 h", "89", "秋"],
+          ["新加坡", "5.5 h", "86", "四季"],
+          ["成都", "3.0 h", "84", "春 / 秋"]
+        ],
+        "details": [
+          [
+            {
+              "type": "keyvalue",
+              "pairs": [
+                { "key": "适合天数", "value": "4–6 天，鸭川散步与独立咖啡馆" },
+                { "key": "出行", "value": "市内公交与步行即可覆盖主要街区" }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "keyvalue",
+              "pairs": [
+                { "key": "适合天数", "value": "3–5 天，夜市与山海短途" },
+                { "key": "出行", "value": "捷运线路密集，雨天也顺畅" }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "keyvalue",
+              "pairs": [
+                { "key": "适合天数", "value": "3–4 天，汉江骑行与延南洞" },
+                { "key": "出行", "value": "地铁换乘高效，夜生活便利" }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "keyvalue",
+              "pairs": [
+                { "key": "适合天数", "value": "3–4 天，花园步道与南洋饮食" },
+                { "key": "出行", "value": "连廊遮阳避雨，英文标识友好" }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "keyvalue",
+              "pairs": [
+                { "key": "适合天数", "value": "3–5 天，茶馆慢游与川西延伸" },
+                { "key": "出行", "value": "节奏松弛，适合无目的闲逛" }
+              ]
+            }
+          ]
+        ]
+      }
+    ]
+  },
+  "en": {
+    "gap": 10,
+    "items": [
+      {
+        "type": "input",
+        "label": "Filter city or season",
+        "placeholder": "Try Kyoto, Autumn, 94...",
+        "id": "city-filter"
+      },
+      {
+        "type": "table",
+        "export": true,
+        "filter": "city-filter",
+        "columns": ["City", "Flight", "Walkability", "Best season"],
+        "types": ["text", "text", "bar", "badge"],
+        "rows": [
+          ["Kyoto", "3.5 h", "94", "Spring / Autumn"],
+          ["Taipei", "2.0 h", "91", "Winter / Spring"],
+          ["Seoul", "2.2 h", "89", "Autumn"],
+          ["Singapore", "5.5 h", "86", "Year-round"],
+          ["Chengdu", "3.0 h", "84", "Spring / Autumn"]
+        ],
+        "details": [
+          [
+            {
+              "type": "keyvalue",
+              "pairs": [
+                { "key": "Stay", "value": "4–6 days along the Kamo River and backstreets" },
+                { "key": "Getting around", "value": "Easy on foot plus frequent local buses" }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "keyvalue",
+              "pairs": [
+                { "key": "Stay", "value": "3–5 days of night markets and coastal hikes" },
+                { "key": "Getting around", "value": "Dense MRT coverage keeps transit effortless" }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "keyvalue",
+              "pairs": [
+                { "key": "Stay", "value": "3–4 days around Yeonnam-dong and Han River" },
+                { "key": "Getting around", "value": "Fast subway transfers till late evening" }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "keyvalue",
+              "pairs": [
+                { "key": "Stay", "value": "3–4 days exploring gardens and hawker centers" },
+                { "key": "Getting around", "value": "Covered walkways handle tropical rain cleanly" }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "keyvalue",
+              "pairs": [
+                { "key": "Stay", "value": "3–5 days of teahouses and nearby mountains" },
+                { "key": "Getting around", "value": "Laid-back neighborhoods made for slow walks" }
+              ]
+            }
+          ]
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "id": "showcase-pipeline",
+  "category": "showcase",
+  "note": "一段回答怎样长成界面：点击任意节点查看细节。",
+  "zh": {
+    "items": [
+      {
+        "type": "diagram",
+        "kind": "architecture",
+        "title": "一条围栏的旅程",
+        "nodes": [
+          {
+            "id": "prompt",
+            "label": "提问",
+            "sub": "reply",
+            "type": "external",
+            "x": 20,
+            "y": 40,
+            "w": 148,
+            "h": 52,
+            "description": "在 DSH 对话里像平常一样提需求，模型判断是否输出结构化围栏。"
+          },
+          {
+            "id": "fence",
+            "label": "dsh-ui",
+            "sub": "json fence",
+            "type": "focal",
+            "x": 212,
+            "y": 40,
+            "w": 152,
+            "h": 52,
+            "description": "纯声明式 JSON 描述界面；没有插件时自然回退为干净代码块。"
+          },
+          {
+            "id": "guard",
+            "label": "校验",
+            "sub": "guard",
+            "type": "backend",
+            "x": 408,
+            "y": 40,
+            "w": 148,
+            "h": 52,
+            "description": "自动修复流式缺口，只放行白名单节点，过滤风险链接与密钥。"
+          },
+          {
+            "id": "ui",
+            "label": "界面",
+            "sub": "local dom",
+            "type": "store",
+            "x": 600,
+            "y": 40,
+            "w": 148,
+            "h": 52,
+            "description": "表格排序、滑动计算与图表交互都在浏览器本地即时响应。"
+          }
+        ],
+        "edges": [
+          { "from": "prompt", "to": "fence" },
+          { "from": "fence", "to": "guard" },
+          { "from": "guard", "to": "ui", "kind": "accent" }
+        ]
+      }
+    ]
+  },
+  "en": {
+    "items": [
+      {
+        "type": "diagram",
+        "kind": "architecture",
+        "title": "From reply to live UI",
+        "nodes": [
+          {
+            "id": "prompt",
+            "label": "Prompt",
+            "sub": "reply",
+            "type": "external",
+            "x": 20,
+            "y": 40,
+            "w": 148,
+            "h": 52,
+            "description": "Ask naturally in DSH; the model decides when structured UI beats walls of text."
+          },
+          {
+            "id": "fence",
+            "label": "dsh-ui",
+            "sub": "json fence",
+            "type": "focal",
+            "x": 212,
+            "y": 40,
+            "w": 152,
+            "h": 52,
+            "description": "Declarative JSON tree that degrades cleanly to readable code without the plugin."
+          },
+          {
+            "id": "guard",
+            "label": "Guard",
+            "sub": "validate",
+            "type": "backend",
+            "x": 408,
+            "y": 40,
+            "w": 148,
+            "h": 52,
+            "description": "Repairs streaming JSON and permits only whitelisted nodes with safe URLs."
+          },
+          {
+            "id": "ui",
+            "label": "Live UI",
+            "sub": "local dom",
+            "type": "store",
+            "x": 600,
+            "y": 40,
+            "w": 148,
+            "h": 52,
+            "description": "Sorting, sliders, formulas and charts run instantaneously in local browser state."
+          }
+        ],
+        "edges": [
+          { "from": "prompt", "to": "fence" },
+          { "from": "fence", "to": "guard" },
+          { "from": "guard", "to": "ui", "kind": "accent" }
+        ]
+      }
+    ]
+  }
+}

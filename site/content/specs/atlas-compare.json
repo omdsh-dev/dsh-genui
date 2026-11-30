@@ -1,19 +1,61 @@
 {
   "id": "atlas-compare",
   "category": "atlas",
-  "note": "compare：两张图成对呈现，mode 可选 side/stack/slider；用仓库自带 icon 与 logo 两个 MIT 素材，固定 commit 的 raw 地址。",
-  "zh": { "title": "compare · 成对读两张图", "items": [
-    { "type": "compare", "title": "方标 vs 横向标志", "mode": "side", "height": 200,
-      "before": { "src": "assets/img/media/genui-icon.svg", "label": "方标", "alt": "GenUI 方形图标", "caption": "36 × 36，方形场景" },
-      "after": { "src": "assets/img/media/genui-logo.svg", "label": "横向标志", "alt": "GenUI 横向标志", "caption": "284 × 64，页头场景" }
-    },
-    { "type": "text", "size": "caption", "content": "缺 before 或 after 任一侧，整个节点会被丢弃，不会降级成单图。" }
-  ] },
-  "en": { "title": "compare · read two images as a pair", "items": [
-    { "type": "compare", "title": "Square mark vs horizontal lockup", "mode": "side", "height": 200,
-      "before": { "src": "assets/img/media/genui-icon.svg", "label": "Square mark", "alt": "GenUI square icon", "caption": "36 × 36, square contexts" },
-      "after": { "src": "assets/img/media/genui-logo.svg", "label": "Horizontal lockup", "alt": "GenUI horizontal logo", "caption": "284 × 64, header contexts" }
-    },
-    { "type": "text", "size": "caption", "content": "Missing either side drops the whole node — it never degrades into a single image." }
-  ] }
+  "note": "compare：成对对比组件，用 slider 模式拖动分割线对比同一宿主下的模板中心与指标面板截图。",
+  "zh": {
+    "title": "compare · 拖动对比两版界面",
+    "items": [
+      {
+        "type": "compare",
+        "title": "入口网格 vs 指标面板",
+        "mode": "slider",
+        "height": 280,
+        "before": {
+          "src": "assets/img/media/template-center.png",
+          "label": "入口网格",
+          "alt": "宿主面板中的模板中心：九张模板卡按三列排布",
+          "caption": "九张卡片总览，适合快速浏览与挑选"
+        },
+        "after": {
+          "src": "assets/img/media/achievements.png",
+          "label": "指标面板",
+          "alt": "宿主面板中的探索成就：三个指标、一条进度和三行成就条目",
+          "caption": "核心指标加进度条，适合一眼看状态"
+        }
+      },
+      {
+        "type": "text",
+        "size": "caption",
+        "content": "支持并排（side）、上下（stack）与拖动分割（slider），点击图片可原位放大核对细节。"
+      }
+    ]
+  },
+  "en": {
+    "title": "compare · interactive before / after slider",
+    "items": [
+      {
+        "type": "compare",
+        "title": "Entry grid vs metrics panel",
+        "mode": "slider",
+        "height": 280,
+        "before": {
+          "src": "assets/img/media/template-center.png",
+          "label": "Entry grid",
+          "alt": "A template centre inside a host panel: nine template cards in three columns",
+          "caption": "Nine-card overview built for browsing and picking"
+        },
+        "after": {
+          "src": "assets/img/media/achievements.png",
+          "label": "Metrics panel",
+          "alt": "An achievement panel inside a host panel: three metrics, one progress bar and three rows",
+          "caption": "Key metrics plus progress bar built for quick status checks"
+        }
+      },
+      {
+        "type": "text",
+        "size": "caption",
+        "content": "Supports side, stack, and draggable slider modes with native click-to-zoom inspection."
+      }
+    ]
+  }
 }

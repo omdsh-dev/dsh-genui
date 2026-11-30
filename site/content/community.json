@@ -1,0 +1,102 @@
+{
+  "syncedAt": "2026-11-30",
+  "repo": {
+    "owner": "omdsh-dev",
+    "name": "dsh-genui",
+    "stars": 1076,
+    "latestVersion": "v0.17.0",
+    "npmPackage": "@changfenhuang/dsh-genui",
+    "url": "https://github.com/omdsh-dev/dsh-genui",
+    "issuesUrl": "https://github.com/omdsh-dev/dsh-genui/issues",
+    "newIssueUrl": "https://github.com/omdsh-dev/dsh-genui/issues/new",
+    "discussionsUrl": "https://github.com/omdsh-dev/dsh-genui/discussions",
+    "newDiscussionUrl": "https://github.com/omdsh-dev/dsh-genui/discussions/new",
+    "newIdeaUrl": "https://github.com/omdsh-dev/dsh-genui/discussions/new?category=ideas"
+  },
+  "issues": [
+    {
+      "number": 475,
+      "title": "Question: why was PR #424 closed, and is fence DOM performance work still welcome on 0.17.0?",
+      "url": "https://github.com/omdsh-dev/dsh-genui/issues/475",
+      "comments": 0,
+      "labels": [],
+      "updatedAt": "2026-11-28T15:57:32Z",
+      "kind": "question"
+    },
+    {
+      "number": 474,
+      "title": "[性能] mermaid.js (3.3 MB) 与 three.js (0.7 MB) 在未渲染任何图表时仍于启动阶段加载",
+      "url": "https://github.com/omdsh-dev/dsh-genui/issues/474",
+      "comments": 0,
+      "labels": [],
+      "updatedAt": "2026-11-28T11:28:14Z",
+      "kind": "perf"
+    },
+    {
+      "number": 454,
+      "title": "[Discussion] 0.16.0 装好后围栏触发率仅 0.41%：判断题替代强制规则后，缺一个让用户调回来的旋钮",
+      "url": "https://github.com/omdsh-dev/dsh-genui/issues/454",
+      "comments": 1,
+      "labels": [],
+      "updatedAt": "2026-11-18T08:27:59Z",
+      "kind": "discussion"
+    },
+    {
+      "number": 450,
+      "title": "[Bug] 启用 dsh-genui 后 DSH 内置“引用文本”选区操作消失",
+      "url": "https://github.com/omdsh-dev/dsh-genui/issues/450",
+      "comments": 5,
+      "labels": [],
+      "updatedAt": "2026-11-18T09:05:14Z",
+      "kind": "bug"
+    },
+    {
+      "number": 443,
+      "title": "[性能] 单张 mermaid 图渲染阻塞主线程 4615 ms：241 张样式表下的强制同步布局（独立复现 #303，渲染环境未变）",
+      "url": "https://github.com/omdsh-dev/dsh-genui/issues/443",
+      "comments": 1,
+      "labels": [],
+      "updatedAt": "2026-11-18T08:28:00Z",
+      "kind": "perf"
+    },
+    {
+      "number": 398,
+      "title": "[Bug] 页面背景非纯色时（背景图/玻璃态外观）card / callout / table 底色完全透明，文字压花纹不可读",
+      "url": "https://github.com/omdsh-dev/dsh-genui/issues/398",
+      "comments": 5,
+      "labels": [],
+      "updatedAt": "2026-11-18T08:28:05Z",
+      "kind": "bug"
+    },
+    {
+      "number": 259,
+      "title": "[Discussion] 零交付回合的宿主层自动恢复：EMPTY_RESPONSE 策略与逐字节重放检测（承接 #242 调查）",
+      "url": "https://github.com/omdsh-dev/dsh-genui/issues/259",
+      "comments": 2,
+      "labels": ["enhancement", "question"],
+      "updatedAt": "2026-11-18T08:28:14Z",
+      "kind": "discussion"
+    }
+  ],
+  "discussions": [],
+  "releases": [
+    {
+      "tag": "v0.17.0",
+      "name": "GenUI 0.17.0",
+      "url": "https://github.com/omdsh-dev/dsh-genui/releases/tag/v0.17.0",
+      "publishedAt": "2026-11-22T03:48:53Z"
+    },
+    {
+      "tag": "v0.16.0",
+      "name": "GenUI 0.16.0",
+      "url": "https://github.com/omdsh-dev/dsh-genui/releases/tag/v0.16.0",
+      "publishedAt": "2026-11-09T07:56:51Z"
+    },
+    {
+      "tag": "v0.15.0",
+      "name": "GenUI 0.15.0",
+      "url": "https://github.com/omdsh-dev/dsh-genui/releases/tag/v0.15.0",
+      "publishedAt": "2026-10-28T05:01:18Z"
+    }
+  ]
+}

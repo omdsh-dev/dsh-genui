@@ -86,7 +86,7 @@
                 "variant": "ring",
                 "value": 78,
                 "target": 90,
-                "label": "清单完成度"
+                "label": "完成度"
               },
               {
                 "type": "list",

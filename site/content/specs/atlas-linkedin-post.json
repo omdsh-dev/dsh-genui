@@ -1,0 +1,39 @@
+{
+  "id": "atlas-linkedin-post",
+  "category": "atlas",
+  "note": "linkedin-post：LinkedIn 信息流草稿预览，展示折叠估算（约 210 桌面 / 140 手机字符或前 3 行）、展开收起与设备切换。",
+  "zh": {
+    "title": "linkedin-post · LinkedIn 信息流预览",
+    "items": [
+      {
+        "type": "linkedin-post",
+        "author": {
+          "name": "GenUI 团队",
+          "headline": "开源对话式生成界面插件 · dsh-genui",
+          "avatar": "assets/img/media/genui-icon.svg"
+        },
+        "device": "desktop",
+        "timestamp": "1 小时前",
+        "text": "为什么把 AI 输出做成纯文字常常还不够？当用户需要核对图表、日程或对比截图时，交互界面能省掉大量来回确认。\n\n我们把 dsh-genui 的 64 个组件从插件源码同步到了官网文档与预览沙盒。\n\n现在不仅有甘特图与周日程，连发布前的 X 串推和 LinkedIn 长帖折叠效果都能原地校准；点击右下角可展开完整正文并切换桌面或手机视口。",
+        "images": ["assets/img/media/template-center.png"]
+      }
+    ]
+  },
+  "en": {
+    "title": "linkedin-post · LinkedIn feed preview",
+    "items": [
+      {
+        "type": "linkedin-post",
+        "author": {
+          "name": "GenUI Team",
+          "headline": "Open-source interactive UI for AI agents · dsh-genui",
+          "avatar": "assets/img/media/genui-icon.svg"
+        },
+        "device": "desktop",
+        "timestamp": "1h",
+        "text": "Why isn't plain Markdown enough when users need to compare screenshots, verify a schedule, or tune release copy?\n\nWe synced all 64 whitelisted components from the plugin runtime straight into this interactive gallery.\n\nAlongside gantt timelines and week schedules, you can preview X threads and LinkedIn feed folds before posting—click “see more” or switch desktop/mobile to check how the hook reads above the fold.",
+        "images": ["assets/img/media/template-center.png"]
+      }
+    ]
+  }
+}

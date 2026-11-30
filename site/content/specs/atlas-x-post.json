@@ -1,0 +1,65 @@
+{
+  "id": "atlas-x-post",
+  "category": "atlas",
+  "note": "x-post：X 推文与串推草稿预览，使用本地媒体路径展示配图、引用帖、t.co 链接缩短与加权字数环。",
+  "zh": {
+    "title": "x-post · X 推文与串推预览",
+    "items": [
+      {
+        "type": "x-post",
+        "author": {
+          "name": "GenUI",
+          "handle": "dsh_genui",
+          "avatar": "assets/img/media/genui-icon.svg",
+          "verified": true
+        },
+        "timestamp": "草稿",
+        "limit": 280,
+        "posts": [
+          {
+            "text": "GenUI v0.17.0 现已支持 64 种声明式交互组件，直接渲染在对话流中。\n\n完整示例与源码见 https://github.com/omdsh-dev/dsh-genui",
+            "images": ["assets/img/media/showcase.png"]
+          },
+          {
+            "text": "发布前直接预览 X 串推衔接线、链接缩短与 280 字符加权计数环，确认后再发。",
+            "quote": {
+              "name": "DeepSeek Harness",
+              "handle": "omdsh_dev",
+              "text": "通过 dsh-ui 围栏把模型输出的 JSON 原地变成可交互图形、表单与草稿预览。"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "en": {
+    "title": "x-post · X post and thread preview",
+    "items": [
+      {
+        "type": "x-post",
+        "author": {
+          "name": "GenUI",
+          "handle": "dsh_genui",
+          "avatar": "assets/img/media/genui-icon.svg",
+          "verified": true
+        },
+        "timestamp": "Draft",
+        "limit": 280,
+        "posts": [
+          {
+            "text": "GenUI v0.17.0 now renders 64 interactive declarative components inline inside chat.\n\nExplore the live specs at https://github.com/omdsh-dev/dsh-genui",
+            "images": ["assets/img/media/showcase.png"]
+          },
+          {
+            "text": "Review thread connectors, t.co link shortening, and weighted character budgets before publishing.",
+            "quote": {
+              "name": "DeepSeek Harness",
+              "handle": "omdsh_dev",
+              "text": "Turn model JSON fences into live charts, forms, schedules, and post previews locally."
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

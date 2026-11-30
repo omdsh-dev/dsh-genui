@@ -9,9 +9,9 @@
       "imageAlt": "GenUI 图标",
       "description": "把 dsh-ui 围栏里的 JSON 渲染成可交互界面的 DSH 插件。",
       "metadata": [
-        { "label": "版本", "value": "0.16.0" },
+        { "label": "版本", "value": "0.17.0" },
         { "label": "授权", "value": "MIT" },
-        { "label": "节点", "value": "60 种" }
+        { "label": "节点", "value": "64 种" }
       ],
       "href": "https://github.com/omdsh-dev/dsh-genui",
       "sourceLabel": "GitHub",
@@ -25,9 +25,9 @@
       "imageAlt": "GenUI icon",
       "description": "A DSH plugin that renders the JSON inside a dsh-ui fence as an interactive interface.",
       "metadata": [
-        { "label": "Version", "value": "0.16.0" },
+        { "label": "Version", "value": "0.17.0" },
         { "label": "License", "value": "MIT" },
-        { "label": "Nodes", "value": "60 types" }
+        { "label": "Nodes", "value": "64 types" }
       ],
       "href": "https://github.com/omdsh-dev/dsh-genui",
       "sourceLabel": "GitHub",

@@ -17,8 +17,8 @@
             "delta": "+6",
             "spark": [8, 11, 9, 14, 13, 17, 18]
           },
-          { "type": "stat", "label": "平均周期", "value": "3.4 天", "delta": "-0.6" },
-          { "type": "stat", "label": "延期", "value": "2", "delta": "-1" }
+          { "type": "stat", "label": "平均周期", "value": "3.4 天", "delta": "-0.6", "spark": [4.6, 4.3, 4.0, 3.8, 3.7, 3.5, 3.4] },
+          { "type": "stat", "label": "延期", "value": "2", "delta": "-1", "spark": [4, 4, 3, 3, 2, 3, 2] }
         ]
       },
       {
@@ -55,8 +55,8 @@
             "delta": "+6",
             "spark": [8, 11, 9, 14, 13, 17, 18]
           },
-          { "type": "stat", "label": "Cycle time", "value": "3.4 d", "delta": "-0.6" },
-          { "type": "stat", "label": "Slipped", "value": "2", "delta": "-1" }
+          { "type": "stat", "label": "Cycle time", "value": "3.4 d", "delta": "-0.6", "spark": [4.6, 4.3, 4.0, 3.8, 3.7, 3.5, 3.4] },
+          { "type": "stat", "label": "Slipped", "value": "2", "delta": "-1", "spark": [4, 4, 3, 3, 2, 3, 2] }
         ]
       },
       {

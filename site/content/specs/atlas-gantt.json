@@ -1,0 +1,63 @@
+{
+  "id": "atlas-gantt",
+  "category": "atlas",
+  "note": "gantt：多日甘特图，展示可折叠分组、汇总跨度条、完成进度百分比、now 参考线与里程碑菱形。",
+  "zh": {
+    "title": "gantt · 多阶段甘特图",
+    "items": [
+      {
+        "type": "gantt",
+        "title": "GenUI 0.17.0 迭代路线图",
+        "axis": { "start": "2026-11-16", "end": "2026-12-02" },
+        "now": "2026-11-25",
+        "nowLabel": "今日",
+        "rows": [
+          {
+            "group": "阶段一 · 核心节点扩展",
+            "items": [
+              { "label": "社媒预览卡 (x / linkedin)", "start": "2026-11-16", "end": "2026-11-21", "progress": 100, "hint": "PR #470", "tone": "success" },
+              { "label": "v0.17.0 发布", "start": "2026-11-22", "milestone": true, "hint": "npm + GitHub", "tone": "warning" },
+              { "label": "时间轴排期与甘特图", "start": "2026-11-23", "end": "2026-11-28", "progress": 100, "hint": "PR #473", "tone": "success" }
+            ]
+          },
+          {
+            "group": "阶段二 · 官网与兼容性验收",
+            "items": [
+              { "label": "DSH 0.2.3 宿主适配", "start": "2026-11-24", "end": "2026-11-29", "progress": 90, "hint": "PR #477", "tone": "accent" },
+              { "label": "官网 64 组件同步验收", "start": "2026-11-26", "end": "2026-12-01", "progress": 75, "hint": "独立运行时", "color": "#5b8af5" }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "en": {
+    "title": "gantt · phased release roadmap",
+    "items": [
+      {
+        "type": "gantt",
+        "title": "GenUI 0.17.0 Release Roadmap",
+        "axis": { "start": "2026-11-16", "end": "2026-12-02" },
+        "now": "2026-11-25",
+        "nowLabel": "Today",
+        "rows": [
+          {
+            "group": "Phase 1 · New Node Types",
+            "items": [
+              { "label": "Social post previews", "start": "2026-11-16", "end": "2026-11-21", "progress": 100, "hint": "PR #470", "tone": "success" },
+              { "label": "v0.17.0 Release", "start": "2026-11-22", "milestone": true, "hint": "npm + GitHub", "tone": "warning" },
+              { "label": "Schedule & Gantt blocks", "start": "2026-11-23", "end": "2026-11-28", "progress": 100, "hint": "PR #473", "tone": "success" }
+            ]
+          },
+          {
+            "group": "Phase 2 · Host & Site Sync",
+            "items": [
+              { "label": "DSH 0.2.3 compatibility", "start": "2026-11-24", "end": "2026-11-29", "progress": 90, "hint": "PR #477", "tone": "accent" },
+              { "label": "64-component gallery sync", "start": "2026-11-26", "end": "2026-12-01", "progress": 75, "hint": "Standalone", "color": "#5b8af5" }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

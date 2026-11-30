@@ -1,692 +1,686 @@
 /*!
- * genui.js — site integration for the real GenUI renderer.
- *
- * Owns: loading artifacts.json, mounting every demo on the page through
- * window.GenuiBridge, the surfaces scrollytelling, the playground editor,
- * the component atlas wall, and reacting to the site language switch.
- *
- * The bridge (genui-bridge.js) is technology; this file is the page.
+ * genui.js — Shared-Hairline Architectural Gallery (Showcase-First Order),
+ * Museum-Plaque Footers, Guaranteed 64/64 Eager Staggered Mounting & Scroll-Spy.
  */
 (function () {
   'use strict';
 
   var B = window.GenuiBridge;
   if (!B) {
-    console.warn('[genui] bridge missing — demos stay as skeletons');
+    console.warn('[genui] bridge missing');
     return;
   }
 
   var ARTIFACTS_URL = 'assets/genui/artifacts.json';
   var COMPONENTS_URL = 'content/components.json';
 
-  /** @type {{data:object|null, byId:Object, components:Object|null}} */
-  var store = { data: null, byId: Object.create(null), components: null };
+  var SPEC_OVERRIDES = {
+    table: 'showcase-cities',
+    plot: 'showcase-wave',
+    echart: 'showcase-rhythm',
+    diagram: 'showcase-pipeline',
+  };
 
-  var HEAVY_ASSETS = ['mermaid', 'three', 'maplibre', 'echarts-full'];
+  /* Highest visual impact first: Charts -> Advanced Visuals -> Display -> Interactive -> Layout */
+  var CHAPTER_ORDER = ['chart', 'advanced', 'display', 'interactive', 'layout'];
 
-  /** The composition gallery is curated: these eight read best at 590px wide. */
-  var CURATED_SHOWCASE = [
-    'showcase-bento',
-    'showcase-compare',
-    'showcase-explain',
-    'showcase-pr',
-    'showcase-kpi',
-    'showcase-timeline',
-    'showcase-risk',
-    'showcase-charts',
-  ];
+  /* Every desktop row sums cleanly to 12; all 64 whitelisted node types accounted for */
+  var CHAPTER_LAYOUT = {
+    chart: [
+      { type: 'chart', span: 6 },
+      { type: 'echart', span: 6 },
+      { type: 'plot', span: 12 },
+    ],
+    advanced: [
+      { type: 'x-post', span: 6 },
+      { type: 'linkedin-post', span: 6 },
+      { type: 'scene3d', span: 6 },
+      { type: 'entity-card', span: 6 },
+      { type: 'mermaid', span: 6 },
+      { type: 'quiz', span: 6 },
+      { type: 'svg', span: 6 },
+      { type: 'map', span: 6 },
+      { type: 'diagram', span: 12 },
+    ],
+    display: [
+      { type: 'gantt', span: 12 },
+      { type: 'schedule', span: 12 },
+      { type: 'table', span: 12 },
+      { type: 'compare', span: 6 },
+      { type: 'blocks', span: 6 },
+      { type: 'steps', span: 6 },
+      { type: 'code', span: 6 },
+      { type: 'diff', span: 6 },
+      { type: 'json', span: 6 },
+      { type: 'image', span: 6 },
+      { type: 'video', span: 6 },
+      { type: 'image-group', span: 12 },
+      { type: 'stat', span: 4 },
+      { type: 'progress', span: 4 },
+      { type: 'badge', span: 4, compact: true },
+      { type: 'avatar', span: 4, compact: true },
+      { type: 'icon', span: 4, compact: true },
+      { type: 'breadcrumb', span: 4, compact: true },
+      { type: 'callout', span: 4 },
+      { type: 'keyvalue', span: 4 },
+      { type: 'audio', span: 4 },
+      { type: 'list', span: 4 },
+      { type: 'timeline', span: 4 },
+      { type: 'file-tree', span: 4 },
+    ],
+    interactive: [
+      { type: 'choices', span: 12 },
+      { type: 'editor', span: 6 },
+      { type: 'date-picker', span: 6 },
+      { type: 'segmented-control', span: 4, compact: true },
+      { type: 'slider', span: 4, compact: true },
+      { type: 'switch', span: 4, compact: true },
+      { type: 'tabs', span: 4 },
+      { type: 'accordion', span: 4 },
+      { type: 'popover', span: 4, compact: true },
+      { type: 'button', span: 4, compact: true },
+      { type: 'input', span: 4 },
+      { type: 'select', span: 4 },
+      { type: 'checkbox', span: 4, compact: true },
+      { type: 'radio', span: 4 },
+      { type: 'copy', span: 4, compact: true },
+      { type: 'textarea', span: 4 },
+      { type: 'submit', span: 4 },
+      { type: 'link', span: 4, compact: true, tabletFull: true },
+    ],
+    layout: [
+      { type: 'hero', span: 6 },
+      { type: 'carousel', span: 6 },
+      { type: 'grid', span: 6 },
+      { type: 'card', span: 6 },
+      { type: 'text', span: 4 },
+      { type: 'row', span: 4 },
+      { type: 'col', span: 4 },
+      { type: 'divider', span: 4 },
+      { type: 'arrow', span: 4, compact: true },
+      { type: 'spacer', span: 4, compact: true },
+    ],
+  };
 
-  function lang() {
-    var value = (document.documentElement.lang || 'zh').toLowerCase();
-    return value.indexOf('zh') === 0 ? 'zh' : 'en';
+  var SPECIFIC_TYPE_RE =
+    /\b(mermaid|card|callout|table|diagram|scene3d|echart|plot|chart|quiz|choices|editor|popover|date-picker|segmented-control|entity-card|file-tree|image-group|compare|carousel|timeline|schedule|gantt|x-post|linkedin-post|accordion|breadcrumb|keyvalue|badge|avatar|progress|steps|blocks|diff|video|audio|slider|switch|checkbox|radio|select|textarea|tabs)\b/gi;
+
+  var store = {
+    data: null,
+    byId: Object.create(null),
+    groups: [],
+    byGroupId: Object.create(null),
+    components: [],
+    byType: Object.create(null),
+    wallReady: false,
+    pendingIssues: null,
+  };
+
+  function currentLang() {
+    var v = (document.documentElement.lang || 'zh').toLowerCase();
+    return v.indexOf('zh') === 0 ? 'zh' : 'en';
+  }
+
+  function currentTheme() {
+    return document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light';
   }
 
   function isEn() {
-    return lang() === 'en';
+    return currentLang() === 'en';
   }
 
-  B.configure({ base: 'assets/genui/', locale: lang() });
+  B.configure({
+    base: 'assets/genui/',
+    locale: currentLang(),
+    theme: currentTheme(),
+  });
 
-  /* ---------------------------------------------------------------- data -- */
+  function pad2(n) {
+    return n < 10 ? '0' + n : String(n);
+  }
+
+  function escHtml(str) {
+    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function highlightJson(text) {
+    return escHtml(text).replace(
+      /("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(?:\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?|[{}\[\],:])/g,
+      function (match) {
+        if (match[0] === '"') {
+          if (/:$/.test(match)) {
+            return '<span class="hl-key">' + match.slice(0, -1) + '</span><span class="hl-punc">:</span>';
+          }
+          return '<span class="hl-str">' + match + '</span>';
+        }
+        if (/^(true|false|null)$/.test(match)) return '<span class="hl-bool">' + match + '</span>';
+        if (/^[{}\[\],:]$/.test(match)) return '<span class="hl-punc">' + match + '</span>';
+        return '<span class="hl-num">' + match + '</span>';
+      },
+    );
+  }
 
   function ensureData() {
     if (store.data !== null) return Promise.resolve(store.data);
     return fetch(ARTIFACTS_URL, { cache: 'no-cache' })
-      .then(function (res) {
-        if (!res.ok) throw new Error('artifacts.json: HTTP ' + res.status);
-        return res.json();
+      .then(function (r) {
+        if (!r.ok) throw new Error('artifacts.json HTTP ' + r.status);
+        return r.json();
       })
       .then(function (data) {
         store.data = data;
-        (data.specs || []).forEach(function (record) {
-          store.byId[record.id] = record;
+        (data.specs || []).forEach(function (rec) {
+          store.byId[rec.id] = rec;
         });
         return data;
       });
   }
 
-  function record(id) {
-    return store.byId[id];
-  }
-
-  function specJson(id, locale) {
-    var rec = record(id);
-    if (!rec) return null;
-    var artifact = rec.artifacts[locale] || rec.artifacts.zh || rec.artifacts.en;
-    if (!artifact) return null;
-    return artifact.spec;
-  }
-
   function ensureComponents() {
-    if (store.components !== null) return Promise.resolve(store.components);
+    if (store.components.length) return Promise.resolve(store.components);
     return fetch(COMPONENTS_URL, { cache: 'no-cache' })
-      .then(function (res) {
-        if (!res.ok) throw new Error('components.json: HTTP ' + res.status);
-        return res.json();
+      .then(function (r) {
+        if (!r.ok) throw new Error('components.json HTTP ' + r.status);
+        return r.json();
       })
-      .then(function (data) {
-        store.components = data;
-        return data;
-      })
-      .catch(function () {
-        store.components = { types: [], typesByType: {} };
+      .then(function (json) {
+        store.groups = json.groups || [];
+        store.groups.forEach(function (g) {
+          store.byGroupId[g.id] = g;
+        });
+        store.components = json.components || [];
+        store.components.forEach(function (item) {
+          store.byType[item.type] = item;
+        });
         return store.components;
       });
   }
 
-  /* ---------------------------------------------------------------- hero -- */
+  function specIdFor(type) {
+    return SPEC_OVERRIDES[type] || 'atlas-' + type;
+  }
 
-  function initHero() {
-    var host = document.querySelector('[data-hero-ui]');
-    if (!host) return;
-    ensureData()
+  function specOf(id) {
+    var rec = store.byId[id];
+    if (!rec || !rec.artifacts) return null;
+    var loc = currentLang();
+    var art = rec.artifacts[loc] || rec.artifacts.zh || rec.artifacts.en;
+    return art ? art.spec : null;
+  }
+
+  function specJson(id) {
+    var spec = specOf(id);
+    return spec ? JSON.stringify(spec, null, 2) : '';
+  }
+
+  function attachIssueBadges(issues) {
+    store.pendingIssues = issues;
+    if (!store.wallReady || !Array.isArray(issues)) return;
+
+    document.querySelectorAll('.specimen__issue-pill').forEach(function (el) {
+      el.remove();
+    });
+
+    var byNode = Object.create(null);
+    issues.forEach(function (iss) {
+      var title = String(iss.title || '');
+      var matches = title.match(SPECIFIC_TYPE_RE) || [];
+      var tickMatches = title.match(/`([a-z0-9-]+)`/g) || [];
+      var hit = Object.create(null);
+
+      matches.forEach(function (m) {
+        hit[m.toLowerCase()] = true;
+      });
+      tickMatches.forEach(function (m) {
+        var name = m.slice(1, -1).toLowerCase();
+        if (store.byType[name]) hit[name] = true;
+      });
+
+      Object.keys(hit).forEach(function (t) {
+        if (!byNode[t]) byNode[t] = iss;
+      });
+    });
+
+    Object.keys(byNode).forEach(function (type) {
+      var iss = byNode[type];
+      var meta = document.querySelector('.specimen[data-node-type="' + type + '"] .specimen__meta');
+      if (!meta) return;
+      var pill = document.createElement('a');
+      pill.className = 'specimen__issue-pill';
+      pill.href = iss.url;
+      pill.target = '_blank';
+      pill.rel = 'noopener';
+      pill.title = iss.title;
+      pill.textContent = '#' + iss.number;
+      meta.appendChild(pill);
+    });
+  }
+
+  window.__GENUI_WALL__ = {
+    specIdFor: specIdFor,
+    getSpecJson: specJson,
+    attachIssueBadges: attachIssueBadges,
+    getAllTypes: function () {
+      return store.components.map(function (c) {
+        return c.type;
+      });
+    },
+  };
+
+  function populateNodeDatalist() {
+    var datalist = document.getElementById('genui-node-datalist');
+    if (!datalist) return;
+    datalist.replaceChildren();
+    store.components.forEach(function (c) {
+      var opt = document.createElement('option');
+      opt.value = c.type;
+      opt.label = isEn() ? c.enLabel : c.zhLabel;
+      datalist.appendChild(opt);
+    });
+  }
+
+  function fillSourceOverlay(specimenEl, specId) {
+    var code = specimenEl.querySelector('[data-source-code]');
+    var text = specJson(specId);
+    if (code) code.innerHTML = text ? highlightJson(text) : '';
+  }
+
+  function mountSpecimen(specimenEl) {
+    var specId = specimenEl.dataset.specId;
+    var stage = specimenEl.querySelector('[data-specimen-stage]');
+    if (!specId || !stage) return Promise.resolve();
+    if (specimenEl.dataset.mounted === '1' || specimenEl.dataset.mounting === '1') return Promise.resolve();
+    specimenEl.dataset.mounting = '1';
+
+    return ensureData()
       .then(function () {
-        var rec = record('hero-answer');
-        if (!rec) throw new Error('hero-answer spec missing');
-        return B.mount(host, rec, { showLoading: false });
+        var rec = store.byId[specId];
+        if (!rec) {
+          delete specimenEl.dataset.mounting;
+          stage.textContent = isEn() ? 'Specimen unavailable.' : '示例暂缺。';
+          return null;
+        }
+        return B.mount(stage, rec, {
+          locale: currentLang(),
+          theme: currentTheme(),
+        });
       })
-      .then(function () {
-        document.dispatchEvent(new CustomEvent('genui:hero-ready'));
+      .then(function (handle) {
+        delete specimenEl.dataset.mounting;
+        if (!handle) return;
+        specimenEl.dataset.mounted = '1';
+        if (specimenEl.classList.contains('is-source-open')) fillSourceOverlay(specimenEl, specId);
       })
-      .catch(function (error) {
-        console.warn('[genui] hero mount failed', error);
-        host.innerHTML = '<p class="genui-fallback">' + (isEn() ? 'The renderer could not start in this browser.' : '当前浏览器未能启动渲染器。') + '</p>';
+      .catch(function (err) {
+        delete specimenEl.dataset.mounting;
+        console.warn('[genui] failed to mount', specId, err);
       });
   }
 
-  /* ------------------------------------------------------------ surfaces -- */
+  function setTileSourceOpen(specimenEl, open) {
+    var overlay = specimenEl.querySelector('[data-specimen-source]');
+    var btn = specimenEl.querySelector('[data-toggle-source]');
+    specimenEl.classList.toggle('is-source-open', open);
+    if (btn) btn.setAttribute('aria-expanded', String(open));
+    if (overlay) overlay.setAttribute('aria-hidden', String(!open));
+    if (open) {
+      ensureData().then(function () {
+        fillSourceOverlay(specimenEl, specimenEl.dataset.specId);
+      });
+    }
+  }
 
-  function initSurfaces() {
-    var track = document.querySelector('[data-scrolly]');
-    if (!track) return;
-    var pin = track.querySelector('.scrolly__pin');
-    var steps = Array.prototype.slice.call(track.querySelectorAll('[data-step]'));
-    var panes = Array.prototype.slice.call(track.querySelectorAll('[data-pane]'));
-    var narrow = window.matchMedia('(max-width: 900px)');
-    var current = -1;
-    var handles = Object.create(null);
-    var mountedPanes = Object.create(null);
+  function buildSpecimenCard(comp, cfg) {
+    var span = (cfg && cfg.span) || 6;
+    var compact = Boolean(cfg && cfg.compact);
+    var specId = specIdFor(comp.type);
 
-    function mountPane(index) {
-      if (mountedPanes[index]) return;
-      var pane = panes[index];
-      if (!pane) return;
-      var mount = pane.querySelector('[data-genui-spec]');
-      if (!mount) return;
-      mountedPanes[index] = true;
-      ensureData()
+    var article = document.createElement('article');
+    article.className = 'specimen specimen--' + span + (compact ? ' specimen--compact' : '');
+    article.dataset.nodeType = comp.type;
+    article.dataset.specId = specId;
+    if (cfg && cfg.tabletFull) article.dataset.tabletFull = '1';
+
+    /* Live specimen stage FIRST */
+    var body = document.createElement('div');
+    body.className = 'specimen__body';
+
+    var stage = document.createElement('div');
+    stage.className = 'specimen__stage';
+    stage.dataset.specimenStage = '';
+    var loading = document.createElement('div');
+    loading.className = 'specimen__loading mono';
+    loading.textContent = comp.type;
+    stage.appendChild(loading);
+    body.appendChild(stage);
+
+    /* In-tile JSON overlay inside body (zero row reflow) */
+    var overlay = document.createElement('div');
+    overlay.className = 'specimen__code';
+    overlay.dataset.specimenSource = '';
+    overlay.setAttribute('aria-hidden', 'true');
+
+    var srcBar = document.createElement('div');
+    srcBar.className = 'specimen__code-bar';
+
+    var srcTitle = document.createElement('span');
+    srcTitle.className = 'mono';
+    srcTitle.textContent = 'dsh-ui · ' + specId;
+    srcBar.appendChild(srcTitle);
+
+    var codeActions = document.createElement('div');
+    codeActions.className = 'specimen__code-actions';
+
+    var copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'micro-btn';
+    copyBtn.dataset.copySource = '';
+    var copyLbl = document.createElement('span');
+    copyLbl.dataset.copyLabel = '';
+    copyLbl.textContent = isEn() ? 'Copy' : '复制';
+    copyBtn.appendChild(copyLbl);
+    copyBtn.addEventListener('click', function () {
+      var text = specJson(specId);
+      if (!text || !navigator.clipboard || !navigator.clipboard.writeText) return;
+      navigator.clipboard
+        .writeText(text)
         .then(function () {
-          var id = mount.getAttribute('data-genui-spec');
-          var rec = record(id);
-          if (!rec) throw new Error('missing spec ' + id);
-          return B.mount(mount, rec, { showLoading: true });
+          if (window.__SITE_MARK_COPIED__) window.__SITE_MARK_COPIED__(copyBtn);
         })
-        .then(function (handle) {
-          handles[index] = handle;
-        })
-        .catch(function (error) {
-          mountedPanes[index] = false;
-          console.warn('[genui] surface mount failed', error);
+        .catch(function () {});
+    });
+    codeActions.appendChild(copyBtn);
+
+    var closeSrcBtn = document.createElement('button');
+    closeSrcBtn.type = 'button';
+    closeSrcBtn.className = 'micro-btn';
+    closeSrcBtn.setAttribute('aria-label', isEn() ? 'Close JSON' : '关闭源码');
+    closeSrcBtn.textContent = '×';
+    closeSrcBtn.addEventListener('click', function () {
+      setTileSourceOpen(article, false);
+    });
+    codeActions.appendChild(closeSrcBtn);
+
+    srcBar.appendChild(codeActions);
+    overlay.appendChild(srcBar);
+
+    var pre = document.createElement('pre');
+    var code = document.createElement('code');
+    code.className = 'mono';
+    code.dataset.sourceCode = '';
+    pre.appendChild(code);
+    overlay.appendChild(pre);
+
+    body.appendChild(overlay);
+    article.appendChild(body);
+
+    /* Quiet museum-plaque bottom label & micro actions */
+    var foot = document.createElement('footer');
+    foot.className = 'specimen__foot';
+
+    var meta = document.createElement('div');
+    meta.className = 'specimen__meta';
+
+    var codeType = document.createElement('code');
+    codeType.className = 'specimen__type mono';
+    codeType.textContent = comp.type;
+    meta.appendChild(codeType);
+
+    var label = document.createElement('span');
+    label.className = 'specimen__label';
+    label.textContent = isEn() ? comp.enLabel : comp.zhLabel;
+    meta.appendChild(label);
+
+    foot.appendChild(meta);
+
+    var actions = document.createElement('div');
+    actions.className = 'specimen__actions';
+
+    var srcBtn = document.createElement('button');
+    srcBtn.type = 'button';
+    srcBtn.className = 'micro-btn';
+    srcBtn.setAttribute('aria-expanded', 'false');
+    srcBtn.dataset.toggleSource = '';
+    var srcLabel = document.createElement('span');
+    srcLabel.dataset.srcLabel = '';
+    srcLabel.textContent = isEn() ? 'JSON' : '源码';
+    srcBtn.appendChild(srcLabel);
+    actions.appendChild(srcBtn);
+
+    var issueBtn = document.createElement('button');
+    issueBtn.type = 'button';
+    issueBtn.className = 'micro-btn';
+    issueBtn.textContent = 'Issue';
+    issueBtn.addEventListener('click', function () {
+      if (window.__OPEN_FEEDBACK__) {
+        window.__OPEN_FEEDBACK__({ mode: 'issue', type: comp.type, specId: specId });
+      }
+    });
+    actions.appendChild(issueBtn);
+
+    var discBtn = document.createElement('button');
+    discBtn.type = 'button';
+    discBtn.className = 'micro-btn';
+    discBtn.textContent = 'Discuss';
+    discBtn.addEventListener('click', function () {
+      if (window.__OPEN_FEEDBACK__) {
+        window.__OPEN_FEEDBACK__({ mode: 'discussion', category: 'general', type: comp.type, specId: specId });
+      }
+    });
+    actions.appendChild(discBtn);
+
+    foot.appendChild(actions);
+    article.appendChild(foot);
+
+    srcBtn.addEventListener('click', function () {
+      setTileSourceOpen(article, !article.classList.contains('is-source-open'));
+    });
+
+    return article;
+  }
+
+  function orderedChapterComponents(groupId) {
+    var byGroup = store.components.filter(function (c) {
+      return c.group === groupId;
+    });
+    var seen = Object.create(null);
+    var out = [];
+
+    (CHAPTER_LAYOUT[groupId] || []).forEach(function (cfg) {
+      var comp = store.byType[cfg.type];
+      if (!comp || comp.group !== groupId) return;
+      seen[comp.type] = true;
+      out.push({ comp: comp, cfg: cfg });
+    });
+
+    byGroup.forEach(function (comp) {
+      if (seen[comp.type]) return;
+      out.push({ comp: comp, cfg: { type: comp.type, span: 6, compact: false } });
+    });
+
+    return out;
+  }
+
+  function initScrollSpy() {
+    var bar = document.querySelector('[data-spy-tabs]');
+    if (!bar || !('IntersectionObserver' in window)) return;
+    var targets = CHAPTER_ORDER.map(function (id) {
+      return document.getElementById('group-' + id);
+    }).filter(Boolean);
+    if (!targets.length) return;
+
+    var spyObserver = new IntersectionObserver(
+      function (entries) {
+        var visible = entries.filter(function (e) {
+          return e.isIntersecting;
         });
-    }
-
-    function setStep(index) {
-      if (index === current) return;
-      current = index;
-      steps.forEach(function (step) {
-        step.classList.toggle('is-active', Number(step.getAttribute('data-step')) === index);
-      });
-      panes.forEach(function (pane) {
-        pane.classList.toggle('is-active', Number(pane.getAttribute('data-pane')) === index);
-      });
-      mountPane(index);
-    }
-
-    var ticking = false;
-    function sync() {
-      ticking = false;
-      if (narrow.matches) return;
-      var rect = track.getBoundingClientRect();
-      var total = track.offsetHeight - (pin ? pin.offsetHeight : 0);
-      if (total <= 0) return;
-      var progress = Math.min(1, Math.max(0, -rect.top / total));
-      setStep(progress < 0.34 ? 0 : progress < 0.68 ? 1 : 2);
-    }
-
-    window.addEventListener(
-      'scroll',
-      function () {
-        if (ticking) return;
-        ticking = true;
-        requestAnimationFrame(sync);
+        if (!visible.length) return;
+        visible.sort(function (a, b) {
+          return Math.abs(a.boundingClientRect.top) - Math.abs(b.boundingClientRect.top);
+        });
+        var id = visible[0].target.id;
+        var link = bar.querySelector('[data-spy-link="' + id + '"]');
+        if (link && bar._activateTab) bar._activateTab(link, true);
       },
-      { passive: true },
+      { rootMargin: '-20% 0px -65% 0px', threshold: 0 },
     );
-    window.addEventListener('resize', sync, { passive: true });
 
-    if (narrow.matches) {
-      // stacked layout: mount all three panes when the section approaches
-      if (typeof IntersectionObserver === 'function') {
-        var io = new IntersectionObserver(
-          function (entries) {
-            if (entries.some(function (entry) { return entry.isIntersecting })) {
-              [0, 1, 2].forEach(mountPane);
-              io.disconnect();
-            }
-          },
-          { rootMargin: '300px 0px' },
-        );
-        io.observe(track);
-      } else {
-        [0, 1, 2].forEach(mountPane);
-      }
-      return;
-    }
-    sync();
+    targets.forEach(function (t) {
+      spyObserver.observe(t);
+    });
   }
 
-  /* ---------------------------------------------------------- playground -- */
-
-  function countNodes(value) {
-    var count = 0;
-    (function walk(node) {
-      if (Array.isArray(node)) {
-        node.forEach(walk);
-        return;
-      }
-      if (node === null || typeof node !== 'object') return;
-      if (typeof node.type === 'string') count += 1;
-      Object.keys(node).forEach(function (key) {
-        var child = node[key];
-        if (child !== null && typeof child === 'object') walk(child);
-      });
-    })(value);
-    return count;
-  }
-
-  function initPlayground() {
-    var root = document.querySelector('[data-playground]');
-    if (!root) return;
-    var code = root.querySelector('[data-pg-code]');
-    var stage = root.querySelector('[data-pg-stage]');
-    var status = root.querySelector('[data-pg-status]');
-    var copyButton = root.querySelector('[data-pg-copy]');
-    var resetButton = root.querySelector('[data-pg-reset]');
-    var presetButtons = Array.prototype.slice.call(root.querySelectorAll('[data-preset]'));
-    if (!code || !stage || !status) return;
-
-    var handle = null;
-    var currentPreset = 'preset-dashboard';
-    var dirty = false;
-    var timer = 0;
-    var lastError = null;
-
-    var editorPanel = root.querySelector('.pg__panel--editor');
-    var previewPanel = root.querySelector('.pg__panel--preview');
-
-    function setStatus(kind, text) {
-      status.className = 'pg__status mono' + (kind === 'ok' ? '' : ' is-' + kind);
-      status.textContent = text;
-      if (editorPanel) editorPanel.classList.toggle('is-error', kind === 'error');
-      if (previewPanel) previewPanel.classList.toggle('is-stale', kind === 'error');
-    }
-
-    function localeSpec(id) {
-      return specJson(id, lang());
-    }
-
-    function fillPreset(id, silent) {
-      var spec = localeSpec(id);
-      if (!spec) return false;
-      code.value = JSON.stringify(spec, null, 2);
-      dirty = false;
-      presetButtons.forEach(function (button) {
-        button.classList.toggle('is-active', button.getAttribute('data-preset') === id);
-      });
-      if (!silent) render();
-      return true;
-    }
-
-    function unmountCurrent() {
-      if (handle && typeof handle.unmount === 'function') {
-        try {
-          handle.unmount();
-        } catch (error) {
-          console.warn('[genui] playground unmount failed', error);
-        }
-      }
-      handle = null;
-    }
-
-    function render() {
-      window.clearTimeout(timer);
-      var text = code.value.trim();
-      if (text === '') {
-        setStatus('error', isEn() ? 'empty spec' : '规格为空');
-        return;
-      }
-      var spec;
-      try {
-        spec = JSON.parse(text);
-      } catch (error) {
-        lastError = error;
-        setStatus('error', (isEn() ? 'JSON error: ' : 'JSON 有误：') + error.message.split('\n')[0]);
-        return;
-      }
-      if (spec === null || typeof spec !== 'object' || !Array.isArray(spec.items)) {
-        setStatus('error', isEn() ? 'a spec needs an "items" array' : '规格需要一个 "items" 数组');
-        return;
-      }
-      lastError = null;
-      setStatus('busy', isEn() ? 'rendering…' : '渲染中…');
-      unmountCurrent();
-      var artifact = {
-        format: 'dsh-genui',
-        version: 1,
-        spec: spec,
-        presentation: { locale: lang(), theme: 'dark' },
-      };
-      B.mount(stage, artifact, { showLoading: true })
-        .then(function (nextHandle) {
-          handle = nextHandle;
-          var nodes = countNodes(spec);
-          setStatus('ok', (isEn() ? 'valid · ' : '合法 · ') + nodes + (isEn() ? ' nodes' : ' 个节点'));
-        })
-        .catch(function (error) {
-          setStatus('error', (isEn() ? 'renderer rejected it: ' : '渲染器拒绝了这段规格：') + String(error.message || error).split('\n')[0]);
-        });
-    }
-
-    function scheduleRender() {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(render, 420);
-    }
-
-    code.addEventListener('input', function () {
-      dirty = true;
-      presetButtons.forEach(function (button) { button.classList.remove('is-active'); });
-      scheduleRender();
+  function syncWallLanguage() {
+    store.groups.forEach(function (g) {
+      var h = document.querySelector('#group-' + g.id + ' .chapter__title');
+      if (h) h.textContent = isEn() ? g.en : g.zh;
     });
 
-    code.addEventListener('keydown', function (event) {
-      if (event.key !== 'Tab') return;
-      event.preventDefault();
-      var start = code.selectionStart;
-      var end = code.selectionEnd;
-      code.value = code.value.slice(0, start) + '  ' + code.value.slice(end);
-      code.selectionStart = code.selectionEnd = start + 2;
-      dirty = true;
-      scheduleRender();
+    document.querySelectorAll('.specimen[data-node-type]').forEach(function (el) {
+      var comp = store.byType[el.dataset.nodeType];
+      if (!comp) return;
+      var lbl = el.querySelector('.specimen__label');
+      if (lbl) lbl.textContent = isEn() ? comp.enLabel : comp.zhLabel;
+      var srcLbl = el.querySelector('[data-src-label]');
+      if (srcLbl) srcLbl.textContent = isEn() ? 'JSON' : '源码';
+      var copyLbl = el.querySelector('[data-copy-source] [data-copy-label]');
+      if (copyLbl) copyLbl.textContent = isEn() ? 'Copy' : '复制';
+      if (el.classList.contains('is-source-open')) fillSourceOverlay(el, el.dataset.specId);
     });
-
-    presetButtons.forEach(function (button) {
-      button.addEventListener('click', function () {
-        currentPreset = button.getAttribute('data-preset');
-        if (!fillPreset(currentPreset)) {
-          setStatus('error', isEn() ? 'preset not available' : '预设暂不可用');
-        }
-      });
-    });
-
-    if (resetButton) {
-      resetButton.addEventListener('click', function () {
-        fillPreset(currentPreset);
-      });
-    }
-
-    if (copyButton) {
-      copyButton.addEventListener('click', function () {
-        var text = '```dsh-ui\n' + code.value.trim() + '\n```';
-        var label = copyButton.querySelector('[data-copy-label]') || copyButton;
-        if (!navigator.clipboard || !navigator.clipboard.writeText) return;
-        navigator.clipboard.writeText(text).then(function () {
-          if (label.dataset.original === undefined) label.dataset.original = label.textContent;
-          label.textContent = isEn() ? 'Copied' : '已复制';
-          copyButton.classList.add('is-copied');
-          window.clearTimeout(copyButton._timer);
-          copyButton._timer = window.setTimeout(function () {
-            label.textContent = label.dataset.original;
-            copyButton.classList.remove('is-copied');
-          }, 1600);
-        });
-      });
-    }
-
-    document.addEventListener('site:lang', function () {
-      if (dirty) return;
-      window.clearTimeout(timer);
-      timer = window.setTimeout(function () {
-        if (fillPreset(currentPreset)) setStatus('ok', isEn() ? 'preset loaded' : '已载入预设');
-      }, 60);
-    });
-
-    ensureData()
-      .then(function () {
-        if (!fillPreset(currentPreset)) {
-          setStatus('error', isEn() ? 'specs unavailable' : '规格不可用');
-          return;
-        }
-        setStatus('ok', isEn() ? 'preset loaded' : '已载入预设');
-        // first render only when the section is close to the viewport
-        if (!('IntersectionObserver' in window)) return render();
-        var io = new IntersectionObserver(
-          function (entries) {
-            if (!entries.some(function (entry) { return entry.isIntersecting })) return;
-            io.disconnect();
-            render();
-          },
-          { rootMargin: '400px 0px' },
-        );
-        io.observe(root);
-      })
-      .catch(function (error) {
-        console.warn('[genui] playground specs failed', error);
-        setStatus('error', isEn() ? 'specs unavailable' : '规格不可用');
-      });
   }
 
-  /* --------------------------------------------------------------- atlas -- */
+  /* Guarantee all 64 components mount cleanly even during fast scroll or hash jumps */
+  function startMountingPipeline(allSpecimens) {
+    allSpecimens.slice(0, 6).forEach(mountSpecimen);
+    var rest = allSpecimens.slice(6);
+    if (!rest.length) return;
 
-  /** Resolve the content inventory entry for a node type (two known shapes). */
-  function componentEntry(type) {
-    var inventory = store.components;
-    if (!inventory) return null;
-    if (inventory.typesByType && inventory.typesByType[type]) return inventory.typesByType[type];
-    var list = inventory.components || inventory.types || [];
-    for (var i = 0; i < list.length; i += 1) {
-      if (list[i].type === type) return list[i];
-    }
-    return null;
-  }
-
-  function groupOf(type) {
-    var entry = componentEntry(type);
-    return (entry && entry.group) || 'display';
-  }
-
-  function labelOf(type) {
-    var entry = componentEntry(type);
-    if (!entry) return type;
-    return (isEn() ? entry.enLabel : entry.zhLabel) || entry.zhLabel || type;
-  }
-
-  function isHeavy(rec) {
-    var assets = rec.requiredAssets || [];
-    return assets.some(function (name) { return HEAVY_ASSETS.indexOf(name) !== -1; });
-  }
-
-  function initAtlas() {
-    var wall = document.querySelector('[data-atlas-wall]');
-    var showcaseWall = document.querySelector('[data-atlas-showcase]');
-    if (!wall) return;
-    var filterBar = document.querySelector('[data-atlas-filters]');
-    var mounted = Object.create(null);
-    var handles = [];
     var observer = null;
-    var cards = [];
-    var nodeItems = [];
-    var expanded = false;
-    var activeFilter = 'all';
-    var moreButton = document.querySelector('[data-atlas-more]');
-    var moreLabel = moreButton && moreButton.querySelector('[data-atlas-more-label]');
-    var narrow = window.matchMedia('(max-width: 720px)').matches;
-    var PREVIEW_COUNT = narrow ? 8 : 16;
-
-    function typeOf(rec) {
-      var match = /^atlas-(.+)$/.exec(rec.id);
-      return match ? match[1] : rec.id.replace(/^showcase-/, '');
-    }
-
-    function showcaseTitle(rec) {
-      var artifact = rec.artifacts[lang()] || rec.artifacts.zh || rec.artifacts.en;
-      return (artifact && artifact.spec && artifact.spec.title) || rec.id.replace(/^showcase-/, '');
-    }
-
-    function makeCard(rec, wide) {
-      var id = rec.id;
-      var type = typeOf(rec);
-      var isShowcase = rec.category === 'showcase';
-      var group = isShowcase ? 'showcase' : groupOf(type);
-      var label = isShowcase ? showcaseTitle(rec) : labelOf(type);
-      var card = document.createElement('figure');
-      card.className = 'specimen' + (wide ? ' is-wide' : '');
-      card.setAttribute('data-group', group);
-      card.setAttribute('data-id', id);
-      var stage = document.createElement('div');
-      stage.className = 'specimen__stage is-empty';
-      var hint = document.createElement('span');
-      hint.className = 'specimen__hint';
-      hint.innerHTML = '<i></i>' + (isEn() ? 'render on scroll' : '滚动到此处渲染');
-      stage.append(hint);
-      card.append(stage);
-
-      var caption = document.createElement('figcaption');
-      var name = document.createElement('span');
-      name.textContent = label;
-      var code = document.createElement('span');
-      code.className = 'mono';
-      code.textContent = isHeavy(rec) ? type + ' · heavy' : type;
-      caption.append(name, code);
-      card.append(caption);
-
-      var drawer = document.createElement('div');
-      drawer.className = 'specimen__code';
-      var pre = document.createElement('pre');
-      var artifact = rec.artifacts[lang()] || rec.artifacts.zh || rec.artifacts.en;
-      pre.textContent = JSON.stringify(artifact.spec, null, 2);
-      drawer.append(pre);
-      card.append(drawer);
-
-      caption.setAttribute('role', 'button');
-      caption.setAttribute('tabindex', '0');
-      caption.setAttribute('aria-expanded', 'false');
-      caption.addEventListener('keydown', function (event) {
-        if (event.key !== 'Enter' && event.key !== ' ') return;
-        event.preventDefault();
-        card.classList.toggle('is-open');
-        caption.setAttribute('aria-expanded', String(card.classList.contains('is-open')));
+    if ('IntersectionObserver' in window) {
+      observer = new IntersectionObserver(
+        function (entries) {
+          entries.forEach(function (entry) {
+            if (!entry.isIntersecting) return;
+            observer.unobserve(entry.target);
+            mountSpecimen(entry.target);
+          });
+        },
+        { rootMargin: '1200px 0px' },
+      );
+      rest.forEach(function (el) {
+        observer.observe(el);
       });
-      caption.addEventListener('click', function () {
-        var open = card.classList.toggle('is-open');
-        caption.setAttribute('aria-expanded', String(open));
-      });
-      caption.style.cursor = 'pointer';
-      caption.setAttribute('title', isEn() ? 'Show the dsh-ui source' : '查看 dsh-ui 写法');
-
-      return { card: card, stage: stage, rec: rec, heavy: isHeavy(rec), wide: !!wide };
     }
 
-    function mountSpecimen(item) {
-      if (mounted[item.rec.id]) return;
-      mounted[item.rec.id] = true;
-      item.stage.classList.remove('is-empty');
-      if (item.heavy) {
-        item.stage.replaceChildren();
-        var deferred = B.mountDeferred(item.stage, item.rec, {
-          title: isEn() ? 'needs an extra engine' : '需要额外引擎',
-          meta: (item.rec.requiredAssets || []).join(' + '),
-          label: isEn() ? 'Render' : '渲染',
-          // curated compositions sit far below the fold: by the time they are
-          // visible, loading their engine is exactly what the reader wants
-          trigger: item.wide ? 'visible' : 'click',
-        });
-        handles.push(deferred);
-        return;
+    var idx = 0;
+    function pumpBatch() {
+      var count = 0;
+      while (idx < rest.length && count < 4) {
+        var el = rest[idx++];
+        if (el.dataset.mounted !== '1' && el.dataset.mounting !== '1') {
+          if (observer) observer.unobserve(el);
+          mountSpecimen(el);
+          count++;
+        }
       }
-      B.mount(item.stage, item.rec, { showLoading: false })
-        .then(function (handle) {
-          handles.push(handle);
-          window.setTimeout(function () {
-            var stage = item.stage;
-            var painted = stage.querySelector('svg, canvas, img, input, textarea, video, table, button, [class*="stat"], [class*="text"]');
-            if (painted) return;
-            if (stage.textContent.trim() !== '') return;
-            // The vendored renderer predates this node type. CI rebuilds the plugin
-            // before vendoring, so this only happens on a stale local build.
-            var note = document.createElement('p');
-            note.className = 'specimen__fallback';
-            note.textContent = isEn()
-              ? 'This node needs a newer renderer build — CI rebuilds it on deploy.'
-              : '此节点需要更新一版渲染器构建；CI 部署时会重新构建。';
-            stage.append(note);
-          }, 700);
-        })
-        .catch(function (error) {
-          console.warn('[genui] atlas mount failed', item.rec.id, error);
-          mounted[item.rec.id] = false;
-        });
-    }
-
-    function observeItems(items) {
-      if (!('IntersectionObserver' in window)) {
-        items.slice(0, 12).forEach(mountSpecimen);
-        return;
+      if (idx < rest.length) {
+        setTimeout(pumpBatch, 32);
       }
-      items.forEach(function (item) { observer.observe(item.card); });
     }
+    setTimeout(pumpBatch, 60);
+  }
 
-    function build() {
-      handles.forEach(function (handle) {
-        if (handle && typeof handle.cancel === 'function') handle.cancel();
-        else if (handle && typeof handle.unmount === 'function') handle.unmount();
-      });
-      handles = [];
-      mounted = Object.create(null);
-      wall.replaceChildren();
-      if (showcaseWall) showcaseWall.replaceChildren();
-      if (observer) observer.disconnect();
-      observer = 'IntersectionObserver' in window
-        ? new IntersectionObserver(
-            function (entries) {
-              entries.forEach(function (entry) {
-                if (!entry.isIntersecting) return;
-                var item = cards.filter(function (candidate) { return candidate.card === entry.target })[0];
-                if (item) mountSpecimen(item);
-                observer.unobserve(entry.target);
-              });
-            },
-            { rootMargin: '280px 0px' },
-          )
-        : null;
+  function buildWall() {
+    var root = document.querySelector('[data-wall-root]');
+    if (!root) return;
 
-      var specs = store.data.specs || [];
-      nodeItems = specs
-        .filter(function (rec) { return rec.category === 'atlas'; })
-        .sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0 })
-        .map(function (rec) { return makeCard(rec, false); });
-      var curated = narrow ? CURATED_SHOWCASE.slice(0, 4) : CURATED_SHOWCASE;
-      var showItems = curated.map(function (id) {
-        return specs.filter(function (rec) { return rec.id === id; })[0];
+    Promise.all([ensureComponents(), ensureData()])
+      .then(function () {
+        populateNodeDatalist();
+        root.replaceChildren();
+
+        var orderedIds = CHAPTER_ORDER.slice();
+        store.groups.forEach(function (g) {
+          if (orderedIds.indexOf(g.id) === -1) orderedIds.push(g.id);
+        });
+
+        var allSpecimens = [];
+        var runningStart = 1;
+
+        orderedIds.forEach(function (groupId, chIdx) {
+          var group = store.byGroupId[groupId];
+          if (!group) return;
+          var entries = orderedChapterComponents(groupId);
+          if (!entries.length) return;
+
+          var rangeStart = runningStart;
+          var rangeEnd = runningStart + entries.length - 1;
+          runningStart = rangeEnd + 1;
+
+          var section = document.createElement('section');
+          section.className = 'chapter';
+          section.id = 'group-' + group.id;
+
+          var head = document.createElement('header');
+          head.className = 'chapter__head';
+
+          var left = document.createElement('div');
+          left.className = 'chapter__head-left';
+
+          var num = document.createElement('span');
+          num.className = 'chapter__num mono';
+          num.textContent = pad2(chIdx + 1);
+          left.appendChild(num);
+
+          var h2 = document.createElement('h2');
+          h2.className = 'chapter__title';
+          h2.textContent = isEn() ? group.en : group.zh;
+          left.appendChild(h2);
+
+          var count = document.createElement('span');
+          count.className = 'count-pill mono';
+          count.textContent = String(entries.length);
+          left.appendChild(count);
+
+          head.appendChild(left);
+
+          var range = document.createElement('span');
+          range.className = 'chapter__range mono';
+          range.textContent = pad2(rangeStart) + ' — ' + pad2(rangeEnd);
+          head.appendChild(range);
+
+          section.appendChild(head);
+
+          var grid = document.createElement('div');
+          grid.className = 'chapter__grid';
+
+          entries.forEach(function (entry) {
+            var card = buildSpecimenCard(entry.comp, entry.cfg);
+            grid.appendChild(card);
+            allSpecimens.push(card);
+          });
+
+          section.appendChild(grid);
+          root.appendChild(section);
+        });
+
+        store.wallReady = true;
+        if (store.pendingIssues) attachIssueBadges(store.pendingIssues);
+
+        startMountingPipeline(allSpecimens);
+        initScrollSpy();
       })
-        .filter(Boolean)
-        .map(function (rec) { return makeCard(rec, true); });
-
-      cards = nodeItems.concat(showItems);
-      nodeItems.forEach(function (item) { wall.append(item.card); });
-      if (showcaseWall) showItems.forEach(function (item) { showcaseWall.append(item.card); });
-
-      observeItems(nodeItems);
-      showItems.forEach(mountSpecimen);
-      applyVisibility();
-    }
-
-    function applyVisibility() {
-      nodeItems.forEach(function (item, index) {
-        var matches = activeFilter === 'all' || item.card.getAttribute('data-group') === activeFilter;
-        var withinPreview = activeFilter !== 'all' || expanded || index < PREVIEW_COUNT;
-        item.card.hidden = !(matches && withinPreview);
-      });
-      if (moreButton) {
-        moreButton.hidden = activeFilter !== 'all' || nodeItems.length <= PREVIEW_COUNT;
-        moreButton.setAttribute('aria-expanded', String(expanded));
-        if (moreLabel) {
-          if (isEn()) moreLabel.textContent = expanded ? 'Show less' : 'Show all 60 nodes';
-          else moreLabel.textContent = expanded ? '收起' : '展开全部 60 个节点';
-        }
-      }
-    }
-
-    if (moreButton) {
-      moreButton.addEventListener('click', function () {
-        expanded = !expanded;
-        applyVisibility();
-        if (!expanded) {
-          var section = document.querySelector('#atlas');
-          if (section) {
-            var top = section.getBoundingClientRect().top + window.scrollY - 90;
-            window.scrollTo({ top: top, behavior: prefersReduced() ? 'auto' : 'smooth' });
-          }
-        }
-      });
-    }
-
-    if (filterBar) {
-      filterBar.addEventListener('click', function (event) {
-        var button = event.target.closest('[data-filter]');
-        if (!button) return;
-        Array.prototype.forEach.call(filterBar.querySelectorAll('[data-filter]'), function (candidate) {
-          var active = candidate === button;
-          candidate.classList.toggle('is-active', active);
-          candidate.setAttribute('aria-selected', String(active));
-        });
-        activeFilter = button.getAttribute('data-filter') || 'all';
-        applyVisibility();
-      });
-    }
-
-    function prefersReduced() {
-      return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    }
-
-    window.__ATLAS_REBUILD__ = build;
-
-    ensureData()
-      .then(function () { return ensureComponents(); })
-      .then(build)
-      .catch(function (error) {
-        console.warn('[genui] atlas failed', error);
+      .catch(function (err) {
+        console.warn('[genui] wall boot failed', err);
       });
   }
 
-  /* ------------------------------------------------------------- locale -- */
+  document.addEventListener('site:lang', function () {
+    var lang = currentLang();
+    B.setLocale(lang);
+    populateNodeDatalist();
+    syncWallLanguage();
+  });
 
-  function onLanguage(next) {
-    B.setLocale(next);
-    if (typeof window.__ATLAS_REBUILD__ === 'function') window.__ATLAS_REBUILD__();
-  }
-
-  /* --------------------------------------------------------------- boot -- */
-
-  function boot() {
-    initHero();
-    initSurfaces();
-    initPlayground();
-    initAtlas();
-    document.addEventListener('site:lang', function (event) {
-      onLanguage(event.detail && event.detail.lang === 'en' ? 'en' : 'zh');
-    });
-  }
-
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
-  else boot();
+  document.addEventListener('DOMContentLoaded', buildWall);
 })();

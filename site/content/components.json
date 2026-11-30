@@ -1,14 +1,14 @@
 {
   "$schema": "internal-content-inventory-v1",
-  "count": 60,
-  "generated": "2026-11-09",
-  "auditNote": "Count verified at 2026-11-09 against the plugin checkout /Users/changfenhuang/projects/dsh-genui at git c2624ce (package.json 0.16.0): the renderer's own COMPONENT_SCHEMAS / GENUI_NATIVE_TYPES map (src/client/genui-runtime/schema.ts, re-exported by src/client/spec.ts) contains exactly 60 keys. The published npm package 0.15.0 (2026-10-28) contains 51 of them; the nine additions in the repo since that release are: choices, compare, date-picker, editor, entity-card, file-tree, image-group, popover, segmented-control. SKILL.md's summary vocabulary lists 58 types (it omits choices and map although both are documented in the file), so SKILL.md alone must not be used as the count source. Groups below are the site's five atlas filter ids (layout/display/chart/interactive/advanced), which follow SKILL.md's '组件词汇' sections; the template center's seven scenario categories (dashboard/data/flow/chart/interactive/quiz/advanced) are a different axis and do not apply to node types.",
+  "count": 64,
+  "generated": "2026-11-30",
+  "auditNote": "Count verified at 2026-11-30 against origin/main (package.json 0.17.0, commit 3c47572): the renderer's own GENUI_NATIVE_TYPES set (src/client/genui-runtime/schema.ts, re-exported by src/client/spec.ts) contains 64 keys, adding schedule, gantt (#473), x-post, and linkedin-post (#470) on top of the 60 components in 0.16.0. Groups follow the site's five showcase tabs (layout/display/chart/interactive/advanced).",
   "groups": [
     { "id": "layout", "zh": "布局", "en": "Layout", "count": 10 },
-    { "id": "display", "zh": "展示", "en": "Display", "count": 22 },
+    { "id": "display", "zh": "展示", "en": "Display", "count": 24 },
     { "id": "chart", "zh": "图表", "en": "Chart", "count": 3 },
     { "id": "interactive", "zh": "交互", "en": "Interactive", "count": 18 },
-    { "id": "advanced", "zh": "高级", "en": "Advanced", "count": 7 }
+    { "id": "advanced", "zh": "高级", "en": "Advanced", "count": 9 }
   ],
   "components": [
     { "type": "text", "group": "layout", "zhLabel": "文字", "enLabel": "Text", "zhDesc": "分级标题、正文与说明，可对齐和语义着色。", "enDesc": "Display, heading, body and caption text with alignment and tone.", "source": "SKILL.md §布局 L43" },
@@ -35,6 +35,8 @@
     { "type": "audio", "group": "display", "zhLabel": "音频", "enLabel": "Audio", "zhDesc": "原生音频控制条，用户主动播放。", "enDesc": "Native audio player, user initiated.", "source": "SKILL.md §展示 L64" },
     { "type": "video", "group": "display", "zhLabel": "视频", "enLabel": "Video", "zhDesc": "原生视频播放器，可设封面与画幅比例。", "enDesc": "Native video player with poster and aspect ratio.", "source": "SKILL.md §展示 L65" },
     { "type": "timeline", "group": "display", "zhLabel": "时间线", "enLabel": "Timeline", "zhDesc": "事件按时间排列，带时间点与说明。", "enDesc": "Events on a time axis with dates and notes.", "source": "SKILL.md §展示 L69" },
+    { "type": "schedule", "group": "display", "zhLabel": "日程表", "enLabel": "Schedule", "zhDesc": "按分钟精确绘制的周课表与横向时间块排期，重叠自动分栏。", "enDesc": "Minute-accurate week columns or timeline schedule with overlap splitting.", "source": "SKILL.md §展示 L79" },
+    { "type": "gantt", "group": "display", "zhLabel": "甘特图", "enLabel": "Gantt", "zhDesc": "支持同日、多日与跨日三尺度、分组汇总、进度填充与里程碑。", "enDesc": "Multi-scale Gantt chart with collapsible groups, progress bars and milestones.", "source": "SKILL.md §展示 L80" },
     { "type": "file-tree", "group": "display", "zhLabel": "文件树", "enLabel": "File tree", "zhDesc": "可折叠的目录结构，展开只发生在本地。", "enDesc": "Collapsible directory tree; expansion stays local.", "source": "SKILL.md §展示 L70" },
     { "type": "breadcrumb", "group": "display", "zhLabel": "面包屑", "enLabel": "Breadcrumb", "zhDesc": "层级路径，标出当前位置。", "enDesc": "Hierarchical path showing the current position.", "source": "SKILL.md §展示 L71" },
     { "type": "diff", "group": "display", "zhLabel": "代码差异", "enLabel": "Diff", "zhDesc": "文件改动对比，标出增删行。", "enDesc": "File change comparison with additions and removals.", "source": "SKILL.md §展示 L72" },
@@ -74,6 +76,8 @@
     { "type": "scene3d", "group": "advanced", "zhLabel": "3D 场景", "enLabel": "3D scene", "zhDesc": "WebGL 场景，拖拽旋转、滚轮缩放。", "enDesc": "WebGL scene with orbit drag and wheel zoom.", "source": "SKILL.md §高级 L141" },
     { "type": "quiz", "group": "advanced", "zhLabel": "测验", "enLabel": "Quiz", "zhDesc": "点选即判题，可重试，带解析。", "enDesc": "Instant grading with retry and explanation.", "source": "SKILL.md §高级 L142" },
     { "type": "entity-card", "group": "advanced", "zhLabel": "实体卡", "enLabel": "Entity card", "zhDesc": "实体信息：图片、描述、元数据与操作按钮。", "enDesc": "Entity info: image, description, metadata and action buttons.", "source": "SKILL.md §高级 L40 汇总；字段说明见 §交互 L118" },
-    { "type": "map", "group": "advanced", "zhLabel": "地图", "enLabel": "Map", "zhDesc": "地点列表与标记联动；默认坐标地图，引擎按需加载。", "enDesc": "Location list linked to markers; blank coordinate map by default, engine on demand.", "source": "docs/map.md（未列入 SKILL.md L36-40 的词汇汇总，属文档缺口）" }
+    { "type": "map", "group": "advanced", "zhLabel": "地图", "enLabel": "Map", "zhDesc": "地点列表与标记联动；默认坐标地图，引擎按需加载。", "enDesc": "Location list linked to markers; blank coordinate map by default, engine on demand.", "source": "docs/map.md（未列入 SKILL.md L36-40 的词汇汇总，属文档缺口）" },
+    { "type": "x-post", "group": "advanced", "zhLabel": "X 预览卡", "enLabel": "X post", "zhDesc": "X 推文与串推草稿预览：含衔接线、引用卡与加权字数环。", "enDesc": "X single or thread preview with connectors, quotes, and weighted character ring.", "source": "SKILL.md §社交帖预览 L109" },
+    { "type": "linkedin-post", "group": "advanced", "zhLabel": "LinkedIn 预览卡", "enLabel": "LinkedIn post", "zhDesc": "LinkedIn 信息流预览：含桌面/手机折叠估算与原地展开收起。", "enDesc": "LinkedIn feed preview with desktop/mobile fold estimate and local see-more toggle.", "source": "SKILL.md §社交帖预览 L110" }
   ]
 }

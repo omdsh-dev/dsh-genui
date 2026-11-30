@@ -1,0 +1,99 @@
+{
+  "id": "atlas-schedule",
+  "category": "atlas",
+  "note": "schedule：周课表/时间块排期，同一天内重叠时段自动并排分列，支持悬停或点击查看详情。",
+  "zh": {
+    "title": "schedule · 周时间块排期",
+    "items": [
+      {
+        "type": "schedule",
+        "title": "v0.17.0 发布周排期",
+        "view": "week",
+        "axis": { "start": "09:00", "end": "18:00" },
+        "rows": [
+          {
+            "group": "周一",
+            "items": [
+              { "label": "需求对齐", "start": "09:30", "end": "11:00", "hint": "会议室 A", "tone": "accent" },
+              { "label": "Schema 评审", "start": "14:00", "end": "16:00", "hint": "schema.ts", "tone": "muted" }
+            ]
+          },
+          {
+            "group": "周二",
+            "items": [
+              { "label": "社交卡片联调", "start": "10:00", "end": "12:30", "hint": "x-post / linkedin", "tone": "success" },
+              { "label": "排期算法走查", "start": "11:00", "end": "13:00", "hint": "重叠自动分栏", "tone": "warning" }
+            ]
+          },
+          {
+            "group": "周三",
+            "items": [
+              { "label": "甘特图渲染测试", "start": "09:30", "end": "12:00", "hint": "三尺度时间轴", "tone": "accent" },
+              { "label": "无障碍与键盘走查", "start": "14:30", "end": "16:30", "hint": "Tooltip / Focus", "tone": "muted" }
+            ]
+          },
+          {
+            "group": "周四",
+            "items": [
+              { "label": "全量单测门禁", "start": "10:00", "end": "12:00", "hint": "pnpm check", "tone": "success" },
+              { "label": "官网运行时同步", "start": "15:00", "end": "17:30", "hint": "build-site", "tone": "accent" }
+            ]
+          },
+          {
+            "group": "周五",
+            "items": [
+              { "label": "打包校验与发布", "start": "13:30", "end": "16:30", "hint": "v0.17.0", "tone": "success" }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "en": {
+    "title": "schedule · weekly time-block view",
+    "items": [
+      {
+        "type": "schedule",
+        "title": "v0.17.0 Release Week",
+        "view": "week",
+        "axis": { "start": "09:00", "end": "18:00" },
+        "rows": [
+          {
+            "group": "Mon",
+            "items": [
+              { "label": "Sprint kickoff", "start": "09:30", "end": "11:00", "hint": "Room A", "tone": "accent" },
+              { "label": "Schema review", "start": "14:00", "end": "16:00", "hint": "schema.ts", "tone": "muted" }
+            ]
+          },
+          {
+            "group": "Tue",
+            "items": [
+              { "label": "Social post UI", "start": "10:00", "end": "12:30", "hint": "x-post / linkedin", "tone": "success" },
+              { "label": "Overlap layout", "start": "11:00", "end": "13:00", "hint": "Auto columns", "tone": "warning" }
+            ]
+          },
+          {
+            "group": "Wed",
+            "items": [
+              { "label": "Gantt multi-scale", "start": "09:30", "end": "12:00", "hint": "clock/date", "tone": "accent" },
+              { "label": "A11y & focus pass", "start": "14:30", "end": "16:30", "hint": "Keyboard", "tone": "muted" }
+            ]
+          },
+          {
+            "group": "Thu",
+            "items": [
+              { "label": "Test suite gate", "start": "10:00", "end": "12:00", "hint": "pnpm check", "tone": "success" },
+              { "label": "Site bundle sync", "start": "15:00", "end": "17:30", "hint": "build-site", "tone": "accent" }
+            ]
+          },
+          {
+            "group": "Fri",
+            "items": [
+              { "label": "Pack & publish", "start": "13:30", "end": "16:30", "hint": "v0.17.0", "tone": "success" }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "id": "showcase-wave",
+  "category": "showcase",
+  "note": "函数波形合成：可调振幅与频率。",
+  "zh": {
+    "items": [
+      {
+        "type": "plot",
+        "title": "声波合成",
+        "xMin": 0,
+        "xMax": 12.56,
+        "series": [
+          {
+            "expr": "a*exp(-0.15*x)*sin(b*x)",
+            "label": "合成波形",
+            "color": "#4D6BFE",
+            "params": [
+              { "name": "a", "value": 1.2, "min": 0.4, "max": 2, "step": 0.1 },
+              { "name": "b", "value": 2.4, "min": 0.6, "max": 4, "step": 0.1 }
+            ]
+          },
+          {
+            "expr": "1.2*exp(-0.15*x)",
+            "label": "衰减包络",
+            "color": "#10B981"
+          }
+        ]
+      }
+    ]
+  },
+  "en": {
+    "items": [
+      {
+        "type": "plot",
+        "title": "Wave synthesis",
+        "xMin": 0,
+        "xMax": 12.56,
+        "series": [
+          {
+            "expr": "a*exp(-0.15*x)*sin(b*x)",
+            "label": "Waveform",
+            "color": "#4D6BFE",
+            "params": [
+              { "name": "a", "value": 1.2, "min": 0.4, "max": 2, "step": 0.1 },
+              { "name": "b", "value": 2.4, "min": 0.6, "max": 4, "step": 0.1 }
+            ]
+          },
+          {
+            "expr": "1.2*exp(-0.15*x)",
+            "label": "Decay envelope",
+            "color": "#10B981"
+          }
+        ]
+      }
+    ]
+  }
+}

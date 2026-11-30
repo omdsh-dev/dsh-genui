@@ -3,26 +3,24 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>dsh-genui — 回答，成为界面。</title>
+    <title>GenUI — dsh-genui</title>
     <meta
       name="description"
-      content="dsh-genui 让 DeepSeek Harness 的回答变成真实界面：一段 dsh-ui 围栏，渲染出可排序的表格、可拖动的图表、可作答的测验。"
+      content="在 DeepSeek Harness 对话正文中通过 dsh-ui 围栏直接渲染 64 种可交互组件，本地优先，支持离线导出。"
     />
-    <meta name="theme-color" content="#0a0a0b" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#FFFFFF" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="assets/img/genui-icon.svg" type="image/svg+xml" />
 
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="dsh-genui — 回答，成为界面。" />
-    <meta
-      property="og:description"
-      content="Generative UI for DeepSeek Harness. 一段围栏，把模型回答渲染成真正可交互的界面。"
-    />
+    <meta property="og:title" content="GenUI — dsh-genui" />
+    <meta property="og:description" content="dsh-ui 围栏 · 64 个白名单组件 · 本地交互 · 离线单文件导出" />
     <meta property="og:image" content="assets/img/og.png" />
     <meta name="twitter:card" content="summary_large_image" />
 
     <link rel="preload" href="assets/fonts/geist-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="assets/fonts/geist-sans-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="assets/fonts/geist-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
 
     <link rel="stylesheet" href="assets/genui/theme.css" />
     <link rel="stylesheet" href="assets/css/base.css" />
@@ -31,611 +29,527 @@
     <link rel="stylesheet" href="assets/css/sections.css" />
   </head>
 
-  <body data-ds-dark-theme>
-    <a class="skip-link" href="#main" data-i18n="ui.skip">跳到正文</a>
-    <div class="ambient" aria-hidden="true"></div>
-    <div class="grain" aria-hidden="true"></div>
+  <body>
+    <script>
+      (function () {
+        try {
+          if (localStorage.getItem('genui.theme') === 'dark') {
+            document.body.setAttribute('data-ds-dark-theme', '');
+            var m = document.querySelector('meta[name="theme-color"]');
+            if (m) m.setAttribute('content', '#08090C');
+          }
+        } catch (e) {}
+      })();
+    </script>
 
-    <!-- ================================================================== nav -->
-    <header class="nav" id="nav">
-      <div class="nav__inner container">
-        <a class="brand" href="#top" aria-label="dsh-genui">
-          <span class="brand__mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none">
-              <path
-                d="M6 3h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8.6l-3.7 2.9c-.5.4-1.3 0-1.3-.7V17A3 3 0 0 1 2 14V6a3 3 0 0 1 3-3Z"
-                fill="currentColor"
-              />
-              <g fill="#0a0a0b">
-                <rect x="6" y="11" width="2.4" height="5" rx="1" />
-                <rect x="10" y="8.5" width="2.4" height="7.5" rx="1" />
-                <rect x="14" y="6.5" width="2.4" height="9.5" rx="1" />
-                <rect x="17.5" y="6.8" width="3.2" height="2" rx="1" />
-              </g>
-            </svg>
-          </span>
-          <span class="brand__name">genui</span>
-          <span class="brand__badge">DSH</span>
-        </a>
+    <a class="skip-link" href="#wall" data-i18n="ui.skip">跳到全部组件</a>
 
-        <nav class="nav__links" aria-label="主导航" data-i18n-attr="aria-label:nav.aria">
-          <a href="#surfaces" data-i18n="nav.demo">演示</a>
-          <a href="#atlas" data-i18n="nav.components">组件</a>
-          <a href="#playground" data-i18n="nav.playground">试验台</a>
-          <a href="#docs" data-i18n="nav.docs">文档</a>
-          <div class="nav__plugin" data-plugin-menu>
-            <button class="nav__plugin-btn" type="button" aria-expanded="false">
-              <span data-i18n="nav.plugins">插件</span>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="m6 9 6 6 6-6" />
-              </svg>
-            </button>
-            <div class="nav__plugin-menu" role="menu">
-              <a href="#" class="is-current" role="menuitem" aria-current="page">
-                dsh-genui <small data-i18n="nav.current">当前</small>
-              </a>
-              <a href="https://github.com/omdsh-dev/dsh-annotation" target="_blank" rel="noreferrer" role="menuitem">
-                dsh-annotation <small>↗</small>
-              </a>
-              <div class="nav__plugin-sep" role="separator"></div>
-              <a href="https://github.com/omdsh-dev" target="_blank" rel="noreferrer" role="menuitem">
-                全部插件 <small>↗</small>
-              </a>
-            </div>
-          </div>
-        </nav>
-
-        <div class="nav__actions">
+    <header class="topbar" id="top">
+      <div class="wrap topbar__inner">
+        <div class="topbar__left">
           <a
-            class="nav__star"
+            class="topbar__ver mono"
+            href="https://github.com/omdsh-dev/dsh-genui/releases/tag/v0.17.0"
+            target="_blank"
+            rel="noopener"
+            data-repo-version
+            >v0.17.0</a
+          >
+          <span class="sep" aria-hidden="true">·</span>
+          <span class="topbar__count mono" data-i18n="nav.count">64 组件</span>
+        </div>
+
+        <nav class="topbar__nav" aria-label="快捷入口" data-i18n-attr="aria-label:nav.aria">
+          <a
+            class="topbar__link"
             href="https://github.com/omdsh-dev/dsh-genui"
             target="_blank"
-            rel="noreferrer"
-            aria-label="GitHub"
+            rel="noopener"
           >
-            <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-              <path
-                d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
-              />
-            </svg>
-            <span data-repo-stars>941</span>
+            GitHub <span class="mono">★ <span data-star-count>1,076</span></span>
           </a>
-          <div class="lang" role="group" aria-label="语言" data-i18n-attr="aria-label:nav.langAria">
-            <button type="button" data-lang="zh" aria-pressed="true">中</button>
-            <button type="button" data-lang="en" aria-pressed="false">EN</button>
-          </div>
-          <a class="btn btn--primary nav__cta" href="#install" data-i18n="nav.install">安装</a>
-          <button class="nav__menu" type="button" aria-expanded="false" aria-controls="nav-sheet" aria-label="菜单">
-            <span></span>
+
+          <button
+            type="button"
+            class="topbar__icon"
+            data-theme-toggle
+            aria-pressed="false"
+            aria-label="切换明暗主题"
+            title="切换明暗主题"
+            data-i18n-attr="aria-label:nav.themeAria,title:nav.themeTitle"
+          >
+            <svg class="theme-icon theme-icon--sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+            </svg>
+            <svg class="theme-icon theme-icon--moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            </svg>
           </button>
-        </div>
-      </div>
-      <div class="nav__sheet" id="nav-sheet" data-open="false">
-        <a href="#surfaces" data-i18n="nav.demo">演示</a>
-        <a href="#atlas" data-i18n="nav.components">组件</a>
-        <a href="#playground" data-i18n="nav.playground">试验台</a>
-        <a href="#docs" data-i18n="nav.docs">文档</a>
-        <a href="https://github.com/omdsh-dev" target="_blank" rel="noreferrer" data-i18n="nav.pluginsAll">全部插件</a>
-        <a href="https://github.com/omdsh-dev/dsh-genui" target="_blank" rel="noreferrer">GitHub <small>↗</small></a>
-        <a class="btn btn--primary" href="#install" data-i18n="nav.install">安装</a>
+
+          <span class="topbar__lang" role="group" aria-label="语言" data-i18n-attr="aria-label:nav.langAria">
+            <button type="button" data-lang="zh" aria-pressed="true">中</button>
+            <span aria-hidden="true">/</span>
+            <button type="button" data-lang="en" aria-pressed="false">EN</button>
+          </span>
+        </nav>
       </div>
     </header>
 
-    <main id="main">
-      <!-- ============================================================== hero -->
-      <section class="hero" id="top">
-        <div class="container hero__inner">
-          <div class="hero__copy">
-            <p class="eyebrow" data-reveal>Generative UI for DeepSeek Harness</p>
-            <h1 class="hero__title">
-              <span class="line"><span data-i18n="hero.titleLine1">回答，</span></span>
-              <span class="line"><span data-i18n="hero.titleLine2">成为界面。</span></span>
-            </h1>
-            <p class="hero__en" data-i18n="hero.enTitle">Replies become interfaces.</p>
-            <p class="hero__lede">
-              <span data-i18n="hero.ledeBefore">一段 </span><code>dsh-ui</code><span data-i18n="hero.ledeAfter"> 围栏，让回答长成可排序的表格、可拖动的图表、可作答的测验。</span>
-            </p>
-            <div class="hero__cta">
-              <a class="btn btn--primary" href="#install" data-i18n="hero.ctaPrimary">安装 dsh-genui</a>
-              <a class="btn btn--quiet" href="#surfaces">
-                <span data-i18n="hero.ctaSecondary">看真实演示</span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                  <path d="M4 12h15M13 6l6 6-6 6" />
+    <main>
+      <section class="hero" aria-label="GenUI">
+        <div class="wrap hero__inner">
+          <h1 class="sr-only" data-i18n="hero.srTitle">dsh-genui</h1>
+
+          <div class="hero__logo-slot" data-morph-from="logo">
+            <a class="morph-logo hero-stagger" style="--stagger:0" data-morph-el="logo" href="#top" aria-label="GenUI">
+              <svg
+                class="morph-logo__svg"
+                xmlns="http://www.w3.org/2000/svg"
+                width="284"
+                height="64"
+                viewBox="0 0 284 64"
+                fill="none"
+                role="img"
+                aria-label="GenUI"
+              >
+                <path
+                  class="logo-brand"
+                  d="M15 7H49C55.627 7 61 12.373 61 19V37C61 43.627 55.627 49 49 49H23L11.2 58.2C10.302 58.9 9 58.26 9 57.12V47.39C5.414 45.315 3 41.438 3 37V19C3 12.373 8.373 7 15 7Z"
+                  fill="#4D6BFE"
+                />
+                <g fill="#FFFFFF">
+                  <rect x="9" y="30" width="6" height="11" rx="1.7" />
+                  <rect x="17.5" y="24" width="6" height="17" rx="1.7" />
+                  <rect x="26" y="18" width="6" height="23" rx="1.7" />
+                  <rect x="36" y="19" width="19" height="4" rx="2" />
+                  <rect x="36" y="29" width="19" height="12" rx="3.5" />
+                </g>
+                <g class="logo-brand" fill="#4D6BFE" transform="translate(77 6) scale(.92)">
+                  <path
+                    d="M46 11 38 19C34.5 15 30.5 13 25 13C16 13 10 19.5 10 28.5C10 37.5 16 44 25 44C32.5 44 38 40 39.5 34H25V24H50V29C50 44 40 54 25 54C10.5 54 0 43 0 28.5C0 14 10.5 3 25 3C33.5 3 40.5 5.5 46 11Z"
+                  />
+                  <path
+                    transform="translate(56 12)"
+                    fill-rule="evenodd"
+                    d="M43 24H11C12 30 16 33 22 33C27 33 30 31 33 28L41 32C37 39 31 43 22 43C9 43 1 34 1 22C1 10 10 1 22 1C35 1 43 11 43 23V24ZM11 16H32C30 11 27 9 22 9C17 9 13 12 11 16Z"
+                  />
+                  <path transform="translate(105 13)" d="M0 41V20C0 8 7 0 19 0C31 0 38 8 38 20V41H27V20C27 14 24 11 19 11C14 11 11 14 11 20V41H0Z" />
+                  <path transform="translate(152 4)" d="M0 0H11V29C11 36 15 40 22 40C29 40 33 36 33 29V0H44V29C44 43 35 51 22 51C9 51 0 43 0 29V0Z" />
+                  <path transform="translate(207 4)" d="M0 0H11V50H0Z" />
+                </g>
+              </svg>
+            </a>
+          </div>
+
+          <div class="hero__install-slot" data-morph-from="install">
+            <div class="morph-install hero-stagger" style="--stagger:1" data-morph-el="install" title="dsh plugin --profile web add @changfenhuang/dsh-genui">
+              <span class="morph-install__prompt mono" aria-hidden="true">$</span>
+              <span class="morph-install__text-wrap">
+                <code id="install-cmd" class="mono morph-install__full">dsh plugin --profile web add @changfenhuang/dsh-genui</code>
+                <span class="morph-install__compact" aria-hidden="true">
+                  <span class="mono compact-lg">@changfenhuang/dsh-genui</span>
+                  <span class="mono compact-md">dsh-genui</span>
+                  <span class="compact-sm" data-i18n="dock.installShort">安装</span>
+                </span>
+              </span>
+              <button
+                type="button"
+                class="morph-install__copy"
+                data-copy="install-cmd"
+                aria-label="复制安装命令"
+                data-i18n-attr="aria-label:hero.copyCmdAria"
+              >
+                <svg class="copy-ico copy-ico--copy" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2"/>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
                 </svg>
-              </a>
+                <svg class="copy-ico copy-ico--check" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20 6L9 17l-5-5"/>
+                </svg>
+                <span class="sr-only" data-copy-label data-i18n="ui.copy">复制</span>
+              </button>
             </div>
-            <div class="hero__meta">
-              <span>v<b>0.15</b>.0</span>
-              <span><b>60</b> <span data-i18n="hero.metaNodes">个白名单节点</span></span>
-              <span>MIT</span>
-              <span><b data-repo-stars>941</b> ★</span>
-            </div>
-          </div>
-
-          <div class="hero__stage" data-reveal>
-            <figure class="reply" data-hero-reply data-mode="text">
-              <div class="reply__bar">
-                <span class="reply__label">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                    <path d="M4 7h16M4 12h10M4 17h7" />
-                  </svg>
-                  <b>dsh-ui</b> fence
-                </span>
-                <div class="seg" role="group" aria-label="渲染模式" data-i18n-attr="aria-label:hero.modeAria">
-                  <button type="button" data-hero-mode="text" aria-pressed="true" data-i18n="hero.toggleText">文字</button>
-                  <button type="button" data-hero-mode="ui" aria-pressed="false" data-i18n="hero.toggleUi">界面</button>
-                </div>
-              </div>
-
-              <div class="reply__body">
-                <div class="reply__layer reply__text" data-hero-text aria-live="off">
-                  <h4 data-i18n="hero.demoTitle">本周交付概览</h4>
-                  <p data-i18n="hero.demoP1">
-                    18 个任务完成，2 个延期。平均周期 3.4 天，比上周快 0.6 天。
-                  </p>
-                  <p data-i18n="hero.demoP2">
-                    按团队：前端 8、后端 6、设计 4。支付链路联调延期两天，是本周唯一风险项。
-                  </p>
-                  <span class="cursor" aria-hidden="true"></span>
-                </div>
-                <div class="reply__ui" data-hero-ui>
-                  <div class="genui-skeleton" aria-hidden="true">
-                    <div class="genui-skeleton__line" style="width: 34%"></div>
-                    <div class="genui-skeleton__line" style="width: 72%"></div>
-                    <div class="genui-skeleton__line" style="width: 58%"></div>
-                    <div class="genui-skeleton__row">
-                      <div class="genui-skeleton__card"></div>
-                      <div class="genui-skeleton__card"></div>
-                      <div class="genui-skeleton__card"></div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <figcaption class="reply__foot">
-                <span class="live"><i></i><span data-i18n="hero.panelCaption">真实渲染器渲染 · 非截图</span></span>
-                <span>dsh-genui</span>
-              </figcaption>
-            </figure>
-          </div>
-        </div>
-        <div class="hero__cue" aria-hidden="true">
-          <i></i>
-          <span data-i18n="hero.scroll">向下滚动</span>
-        </div>
-      </section>
-
-      <!-- ========================================================= manifesto -->
-      <section class="section manifesto" id="how">
-        <div class="container manifesto__grid">
-          <div class="manifesto__head">
-            <p class="eyebrow" data-reveal><span data-i18n="manifesto.index">01 — 机制</span></p>
-            <h2 class="h2" data-reveal>
-              <span data-i18n="manifesto.titleLine1">模型写的不是 Markdown，</span><br />
-              <span class="accent" data-i18n="manifesto.titleLine2">是一份界面规格。</span>
-            </h2>
-          </div>
-          <div class="manifesto__body">
-            <p class="lede" data-reveal data-i18n="manifesto.p1">
-              回复里的一段围栏，就是一份 JSON。字段决定它长成表格、图表还是测验——渲染器负责校验、修复、画出真实组件。
-            </p>
-            <p class="lede" data-reveal data-i18n="manifesto.p2">
-              互动在浏览器里完成：排序、判题、拖动滑块都不发请求。需要模型参与时，一条 action 事件回到对话。
-            </p>
-            <ol class="mech" data-reveal>
-              <li class="mech__item">
-                <span class="mech__n">01</span>
-                <div>
-                  <b data-i18n="manifesto.mech1Title">围栏</b>
-                  <span data-i18n="manifesto.mech1Body">模型按词汇表写出 dsh-ui JSON。</span>
-                </div>
-              </li>
-              <li class="mech__item">
-                <span class="mech__n">02</span>
-                <div>
-                  <b data-i18n="manifesto.mech2Title">渲染</b>
-                  <span data-i18n="manifesto.mech2Body">宿主校验并修复规格，客户端画出组件。</span>
-                </div>
-              </li>
-              <li class="mech__item">
-                <span class="mech__n">03</span>
-                <div>
-                  <b data-i18n="manifesto.mech3Title">回流</b>
-                  <span data-i18n="manifesto.mech3Body">用户操作以 action 事件回到对话。</span>
-                </div>
-              </li>
-            </ol>
           </div>
         </div>
       </section>
 
-      <!-- ========================================================== surfaces -->
-      <section class="section surfaces section--band" id="surfaces">
-        <div class="container">
-          <header class="sec-head">
-            <p class="eyebrow" data-reveal><span data-i18n="surfaces.index">02 — 演示</span></p>
-            <h2 class="h2" data-reveal>
-              <span data-i18n="surfaces.titleLine1">同一份数据，</span><br />
-              <span data-i18n="surfaces.titleLine2">换一种表面。</span>
-            </h2>
-            <p class="lede" data-reveal data-i18n="surfaces.lede">
-              这是同一个回答的三种形态。往下滚动，看它换装。
-            </p>
+      <div class="dock-sentinel" data-dock-sentinel aria-hidden="true"></div>
+      <div class="dock-wrap hero-stagger" style="--stagger:2">
+        <div class="wrap dock__inner">
+          <div class="dock__left">
+            <div class="dock__logo-anchor" data-morph-to="logo" aria-hidden="true"></div>
+          </div>
+
+          <nav
+            class="t-tabs dock__tabs"
+            aria-label="章节跳转"
+            data-sliding-tabs
+            data-spy-tabs
+            data-i18n-attr="aria-label:wall.tabsAria"
+          >
+            <span class="t-tabs-pill" aria-hidden="true"></span>
+            <a class="t-tab" href="#group-chart" aria-selected="true" data-spy-link="group-chart" data-i18n="nodes.groupChart">图表</a>
+            <a class="t-tab" href="#group-advanced" aria-selected="false" data-spy-link="group-advanced" data-i18n="nodes.groupAdvanced">高级</a>
+            <a class="t-tab" href="#group-display" aria-selected="false" data-spy-link="group-display" data-i18n="nodes.groupDisplay">展示</a>
+            <a class="t-tab" href="#group-interactive" aria-selected="false" data-spy-link="group-interactive" data-i18n="nodes.groupInteractive">交互</a>
+            <a class="t-tab" href="#group-layout" aria-selected="false" data-spy-link="group-layout" data-i18n="nodes.groupLayout">布局</a>
+          </nav>
+
+          <div class="dock__right">
+            <div class="dock__install-anchor" data-morph-to="install" aria-hidden="true"></div>
+
+            <button type="button" class="dock__btn" data-open-community>
+              <span data-i18n="dock.community">社区</span>
+              <span class="dock__badge mono" data-community-count>7</span>
+            </button>
+
+            <button type="button" class="dock__btn dock__btn--solid" data-open-idea>
+              <span data-i18n="dock.idea">+ 想法</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <section id="wall" class="wall" aria-label="全部 64 个组件展墙" data-i18n-attr="aria-label:wall.aria">
+        <div class="wrap" data-wall-root></div>
+      </section>
+
+      <section id="community" class="community-band" aria-labelledby="community-heading">
+        <div class="wrap">
+          <header class="chapter__head">
+            <div class="chapter__head-left">
+              <span class="chapter__num mono">06</span>
+              <h2 id="community-heading" class="chapter__title" data-i18n="community.chapterTitle">社区</h2>
+              <span class="count-pill mono" data-community-count>7</span>
+            </div>
+            <span class="chapter__range mono">
+              <span data-repo-version-text>v0.17.0</span> · ★ <span data-star-count>1,076</span>
+            </span>
           </header>
 
-          <div class="scrolly" data-scrolly>
-            <div class="scrolly__pin">
-              <div class="scrolly__side">
-                <ol class="steps" data-steps>
-                  <li class="step is-active" data-step="0">
-                    <span class="step__n">01</span>
-                    <div>
-                      <b data-i18n="surfaces.step1Title">文字</b>
-                      <span data-i18n="surfaces.step1Body">模型过去能给的全部</span>
-                    </div>
-                  </li>
-                  <li class="step" data-step="1">
-                    <span class="step__n">02</span>
-                    <div>
-                      <b data-i18n="surfaces.step2Title">表格</b>
-                      <span data-i18n="surfaces.step2Body">可排序，可展开明细</span>
-                    </div>
-                  </li>
-                  <li class="step" data-step="2">
-                    <span class="step__n">03</span>
-                    <div>
-                      <b data-i18n="surfaces.step3Title">图表</b>
-                      <span data-i18n="surfaces.step3Body">读数、范围、趋势一眼可见</span>
-                    </div>
-                  </li>
-                </ol>
-                <p class="scrolly__caption mono">
-                  <span class="dot-live"></span><span data-i18n="surfaces.caption">真实渲染 · 非截图</span>
-                </p>
-              </div>
-
-              <div class="scrolly__stage">
-                <div class="pane is-active" data-pane="0" data-label="文字">
-                  <div class="pane__doc">
-                    <p class="pane__doc-label mono" data-i18n="surfaces.textLabel">纯文本回答</p>
-                    <p data-i18n="surfaces.textP1">
-                      本周交付 18 个任务，2 个延期，平均周期 3.4 天。前端 8、后端 6、设计 4。支付链路联调延期两天，是本周唯一风险项。
-                    </p>
-                    <p class="pane__doc-muted" data-i18n="surfaces.textP2">
-                      这段文字没有可点的列，没有可拖的图，也不能自己判题。
-                    </p>
-                  </div>
-                </div>
-                <div class="pane" data-pane="1" data-label="表格">
-                  <div class="pane__mount" data-genui-spec="surface-table" data-genui-lazy="eager">
-                    <div class="mount-skeleton" aria-hidden="true">
-                      <div class="genui-skeleton__line" style="width: 42%"></div>
-                      <div class="genui-skeleton__line" style="width: 86%"></div>
-                      <div class="genui-skeleton__line" style="width: 70%"></div>
-                      <div class="genui-skeleton__line" style="width: 78%"></div>
-                    </div>
-                  </div>
-                </div>
-                <div class="pane" data-pane="2" data-label="图表">
-                  <div class="pane__mount" data-genui-spec="surface-chart" data-genui-lazy="eager">
-                    <div class="mount-skeleton" aria-hidden="true">
-                      <div class="genui-skeleton__line" style="width: 38%"></div>
-                      <div class="genui-skeleton__card" style="height: 130px"></div>
-                      <div class="genui-skeleton__line" style="width: 62%"></div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ======================================================== playground -->
-      <section class="section playground" id="playground">
-        <div class="container">
-          <header class="sec-head">
-            <p class="eyebrow" data-reveal><span data-i18n="playground.index">03 — 试验台</span></p>
-            <h2 class="h2" data-reveal>
-              <span data-i18n="playground.titleLine1">改一行 JSON，</span><br />
-              <span data-i18n="playground.titleLine2">界面立刻变化。</span>
-            </h2>
-            <p class="lede" data-reveal data-i18n="playground.lede">
-              下面这段就是模型真正写下的内容。改它，右边的界面会跟着变；解析和渲染都在你的浏览器里。
-            </p>
-          </header>
-
-          <div class="pg" data-playground data-reveal>
-            <div class="pg__panel pg__panel--editor">
-              <div class="pg__bar">
-                <span class="mono"><span class="fence-mark" aria-hidden="true">```</span> dsh-ui</span>
-                <div class="pg__presets" role="group" aria-label="预设" data-i18n-attr="aria-label:playground.presetsAria">
-                  <button type="button" class="pg__chip is-active" data-preset="preset-dashboard" data-i18n="playground.presetDashboard">仪表盘</button>
-                  <button type="button" class="pg__chip" data-preset="preset-table" data-i18n="playground.presetTable">表格</button>
-                  <button type="button" class="pg__chip" data-preset="preset-quiz" data-i18n="playground.presetQuiz">测验</button>
-                  <button type="button" class="pg__chip" data-preset="preset-form" data-i18n="playground.presetForm">表单</button>
-                  <button type="button" class="pg__chip" data-preset="preset-flow" data-i18n="playground.presetFlow">流程图</button>
-                  <button type="button" class="pg__chip" data-preset="preset-3d" data-i18n="playground.preset3d">3D</button>
-                </div>
-              </div>
-              <label class="visually-hidden" for="pg-code" data-i18n="playground.editorLabel">dsh-ui JSON</label>
-              <textarea
-                id="pg-code"
-                class="pg__code"
-                spellcheck="false"
-                autocapitalize="off"
-                autocomplete="off"
-                aria-describedby="pg-status"
-                data-pg-code
-              ></textarea>
-              <div class="pg__foot">
-                <span class="pg__status mono" id="pg-status" data-pg-status role="status" aria-live="polite">
-                  <span data-i18n="playground.ready">就绪</span>
-                </span>
-                <div class="pg__actions">
-                  <button type="button" class="btn btn--quiet pg__action" data-pg-reset data-i18n="playground.reset">重置</button>
-                  <button type="button" class="pg__copy" data-pg-copy>
-                    <span data-copy-label data-i18n="playground.copy">复制围栏</span>
+          <div class="community-sheet">
+            <div class="comm-pane comm-pane--compose">
+              <div class="comm-compose__top">
+                <div
+                  class="t-tabs comm-modes"
+                  role="tablist"
+                  aria-label="提交类型"
+                  data-i18n-attr="aria-label:community.modesAria"
+                  data-sliding-tabs
+                  data-inline-modes
+                >
+                  <span class="t-tabs-pill" aria-hidden="true"></span>
+                  <button
+                    type="button"
+                    class="t-tab"
+                    role="tab"
+                    aria-selected="true"
+                    data-inline-mode="idea"
+                    data-i18n="community.modeIdea"
+                  >
+                    新组件想法
+                  </button>
+                  <button
+                    type="button"
+                    class="t-tab"
+                    role="tab"
+                    aria-selected="false"
+                    data-inline-mode="issue"
+                    data-i18n="community.modeIssue"
+                  >
+                    问题反馈
+                  </button>
+                  <button
+                    type="button"
+                    class="t-tab"
+                    role="tab"
+                    aria-selected="false"
+                    data-inline-mode="discussion"
+                    data-i18n="community.modeDiscussion"
+                  >
+                    社区讨论
                   </button>
                 </div>
               </div>
-            </div>
 
-            <div class="pg__panel pg__panel--preview">
-              <div class="pg__bar">
-                <span class="mono" data-i18n="playground.previewLabel">渲染结果</span>
-                <span class="mono pg__live"><i></i><span data-i18n="playground.local">本地渲染</span></span>
+              <div class="comm-compose__copy">
+                <h3 class="comm-compose__title" data-i18n="community.title">一起把 GenUI 做得更好</h3>
+                <p class="comm-compose__lead" data-i18n="community.lead">
+                  挑一个灵感起草，或直接写下你期待的新节点、问题与真实用例。
+                </p>
               </div>
-              <div class="pg__stage" data-pg-stage></div>
-            </div>
-          </div>
-          <p class="pg__note mono" data-reveal data-i18n="playground.note">
-            示例全部本地渲染：没有请求，也没有模型参与。
-          </p>
-        </div>
-      </section>
 
-      <!-- ============================================================= atlas -->
-      <section class="section atlas section--band" id="atlas">
-        <div class="container">
-          <header class="sec-head">
-            <p class="eyebrow" data-reveal><span data-i18n="atlas.index">04 — 组件</span></p>
-            <h2 class="h2" data-reveal>
-              <span data-i18n="atlas.titleLine1">六十种节点，</span><br />
-              <span data-i18n="atlas.titleLine2">同一套词汇表。</span>
-            </h2>
-            <p class="lede" data-reveal data-i18n="atlas.lede">
-              布局、数据、图表、表单、3D——下面是真实渲染的样张。点开任意一张，可以看到它的 dsh-ui 写法。
-            </p>
-          </header>
+              <div class="seed-row" data-inline-seeds>
+                <button type="button" class="seed-pill" data-seed-idea="kanban" data-i18n="community.seedKanban">
+                  + 看板 Kanban
+                </button>
+                <button type="button" class="seed-pill" data-seed-idea="mindmap" data-i18n="community.seedMindmap">
+                  + 脑图 Mindmap
+                </button>
+                <button type="button" class="seed-pill" data-seed-idea="waveform" data-i18n="community.seedWaveform">
+                  + 音频波形 Waveform
+                </button>
+              </div>
 
-          <div class="atlas__filters" role="tablist" aria-label="组件分类" data-atlas-filters data-i18n-attr="aria-label:atlas.filtersAria">
-            <button type="button" role="tab" aria-selected="true" class="atlas__filter is-active" data-filter="all" data-i18n="atlas.all">全部</button>
-            <button type="button" role="tab" aria-selected="false" class="atlas__filter" data-filter="layout" data-i18n="atlas.groupLayout">布局</button>
-            <button type="button" role="tab" aria-selected="false" class="atlas__filter" data-filter="display" data-i18n="atlas.groupDisplay">展示</button>
-            <button type="button" role="tab" aria-selected="false" class="atlas__filter" data-filter="chart" data-i18n="atlas.groupChart">图表</button>
-            <button type="button" role="tab" aria-selected="false" class="atlas__filter" data-filter="interactive" data-i18n="atlas.groupInteractive">交互</button>
-            <button type="button" role="tab" aria-selected="false" class="atlas__filter" data-filter="advanced" data-i18n="atlas.groupAdvanced">高级</button>
-          </div>
+              <form class="comm-input-bar" data-inline-form>
+                <input
+                  type="text"
+                  class="comm-input"
+                  data-inline-title
+                  placeholder="输入想要的新组件构想，回车继续编辑..."
+                  aria-label="输入反馈或新组件构想"
+                  data-i18n-attr="placeholder:community.inputPlaceholder,aria-label:community.inputAria"
+                />
+                <button type="submit" class="btn-solid comm-submit" data-inline-launch data-i18n="community.continueBtn">
+                  继续编辑 ↗
+                </button>
+              </form>
 
-          <div class="atlas__wall" data-atlas-wall></div>
-
-          <div class="atlas__more-row">
-            <button type="button" class="atlas__more" data-atlas-more aria-expanded="false">
-              <span data-atlas-more-label data-i18n="atlas.expand">展开全部 60 个节点</span>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-            </button>
-          </div>
-
-          <div class="atlas__compositions">
-            <div class="atlas__sub">
-              <span class="mono" data-i18n="atlas.composeLabel">组合示例</span>
-              <span data-i18n="atlas.composeNote">同一套节点，组合成一屏真实的回答</span>
-            </div>
-            <div class="atlas__wide" data-atlas-showcase></div>
-          </div>
-
-          <p class="atlas__note mono" data-reveal>
-            <span data-i18n="atlas.note">样张由 dsh-genui 渲染器实时绘制 · 完整字段见</span>
-            <a href="https://github.com/omdsh-dev/dsh-genui/blob/main/SKILL.md" target="_blank" rel="noreferrer">SKILL.md ↗</a>
-            <span aria-hidden="true"> · </span>
-            <a href="https://omdsh-dev.github.io/dsh-genui/anthology.html" target="_blank" rel="noreferrer">anthology ↗</a>
-          </p>
-        </div>
-      </section>
-
-      <!-- ============================================================ action -->
-      <section class="section action" id="action">
-        <div class="container action__grid">
-          <div class="action__copy">
-            <p class="eyebrow" data-reveal><span data-i18n="action.index">05 — 回路</span></p>
-            <h2 class="h2" data-reveal>
-              <span data-i18n="action.titleLine1">界面会说话，</span><br />
-              <span data-i18n="action.titleLine2">模型会回应。</span>
-            </h2>
-            <p class="lede" data-reveal data-i18n="action.lede">
-              按钮、表单提交、排序都是本地状态；需要模型下一步时，一条带名字的事件回到对话。
-            </p>
-            <ol class="action__steps" data-reveal>
-              <li><b>01</b><span data-i18n="action.step1">用户点击一个带 action 的按钮</span></li>
-              <li><b>02</b><span data-i18n="action.step2">事件进入队列，本地状态先更新</span></li>
-              <li><b>03</b><span data-i18n="action.step3">模型在新回合里读到这条事件</span></li>
-              <li><b>04</b><span data-i18n="action.step4">新的界面替换旧的</span></li>
-            </ol>
-          </div>
-          <div class="action__payload" data-reveal>
-            <div class="payload__bar">
-              <span class="mono" data-i18n="action.payloadLabel">模型收到的内容</span>
-              <span class="mono payload__tag">action</span>
-            </div>
-            <pre class="payload__code"><code data-i18n="action.payloadText">[genui-action] refresh。用户刚刚在界面中触发了动作 "refresh"，请根据组件数据执行相应操作，并用 dsh-ui 输出更新后的界面。 组件数据: {"type":"button","label":"刷新数据"}</code></pre>
-            <p class="payload__note" data-i18n="action.payloadNote">
-              动作名来自规格。宿主把它作为一条普通的用户消息发回对话，没有额外包装。
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <!-- ========================================================== evidence -->
-      <section class="section evidence section--band" id="evidence">
-        <div class="container">
-          <header class="sec-head">
-            <p class="eyebrow" data-reveal><span data-i18n="evidence.index">06 — 证据</span></p>
-            <h2 class="h2" data-reveal data-i18n="evidence.title">可以自己验一遍。</h2>
-            <p class="lede" data-reveal data-i18n="evidence.lede">
-              仓库里有录屏、测试和兼容矩阵。下面每一条都对应可核对的文件。
-            </p>
-          </header>
-
-          <div class="evidence__grid">
-            <figure class="proof proof--video" data-reveal>
-              <video
-                class="proof__video"
-                controls
-                preload="none"
-                playsinline
-                poster="assets/img/demo-poster.jpg"
-                src="assets/img/demo.mp4"
-                aria-label="dsh-genui 在真实 DSH 会话中的录屏"
-                data-i18n-attr="aria-label:evidence.videoAria"
-              ></video>
-              <figcaption>
-                <span class="mono" data-i18n="evidence.videoCaption">仓库原始录屏 · 真实会话 · 53 秒</span>
-              </figcaption>
-            </figure>
-
-            <div class="proof proof--compat" data-reveal>
-              <span class="mono proof__label" data-i18n="evidence.compatLabel">兼容性</span>
-              <p class="proof__value">^0.2.0-rc.1 · ^0.2.1-rc.1 · ^0.2.2-alpha.2</p>
-              <p class="proof__body" data-i18n="evidence.compatBody">声明在 package.json 的 peerDependencies。npm 最新发布为 0.15.0，本站由仓库主分支渲染器绘制，因此组件数领先一版。</p>
+              <div class="comm-meta-row">
+                <span class="comm-meta-hint" data-i18n="community.attachHint">
+                  支持在下一步附带 dsh-ui 源码、版本号与当前主题
+                </span>
+                <div class="comm-ext-links">
+                  <a
+                    href="https://github.com/omdsh-dev/dsh-genui/discussions"
+                    target="_blank"
+                    rel="noopener"
+                    data-i18n="community.discussionsLink"
+                    >Discussions ↗</a
+                  >
+                  <a
+                    href="https://github.com/omdsh-dev/dsh-genui/issues"
+                    target="_blank"
+                    rel="noopener"
+                    data-i18n="community.issuesLink"
+                    >全部 Issues ↗</a
+                  >
+                </div>
+              </div>
             </div>
 
-            <div class="proof" data-reveal>
-              <span class="mono proof__label" data-i18n="evidence.testsLabel">测试</span>
-              <p class="proof__value"><b>2,106</b> <span data-i18n="evidence.testsUnit">条测试通过</span></p>
-              <p class="proof__body" data-i18n="evidence.testsBody">152 个测试文件，覆盖规格校验、流式渲染、焦点与 URL 策略。</p>
-            </div>
+            <div class="comm-pane comm-pane--pulse">
+              <div class="comm-pulse__head">
+                <div
+                  class="t-tabs comm-pulse__tabs"
+                  role="tablist"
+                  aria-label="社区动态切换"
+                  data-i18n-attr="aria-label:community.pulseAria"
+                  data-sliding-tabs
+                >
+                  <span class="t-tabs-pill" aria-hidden="true"></span>
+                  <button type="button" class="t-tab" role="tab" aria-selected="true" data-pulse-tab="issues">
+                    <span data-i18n="community.tabIssues">Open Issues</span>
+                    <span class="comm-tab-count mono" data-issues-count>7</span>
+                  </button>
+                  <button type="button" class="t-tab" role="tab" aria-selected="false" data-pulse-tab="releases">
+                    <span data-i18n="community.tabReleases">版本记录</span>
+                    <span class="comm-tab-count mono" data-releases-count>3</span>
+                  </button>
+                </div>
+              </div>
 
-            <div class="proof" data-reveal>
-              <span class="mono proof__label" data-i18n="evidence.exportLabel">导出与边界</span>
-              <p class="proof__value" data-i18n="evidence.exportValue">单文件 HTML</p>
-              <p class="proof__body" data-i18n="evidence.exportBody">
-                节点数、嵌套深度、面板大小都有硬上限；媒体地址只接受 http(s) 与同源相对路径。
-              </p>
-            </div>
+              <div class="comm-pulse__body">
+                <div class="comm-pulse__list" data-inline-issues role="tabpanel"></div>
+                <div class="comm-pulse__list" data-inline-releases role="tabpanel" hidden></div>
+              </div>
 
-            <div class="proof proof--links" data-reveal>
-              <span class="mono proof__label" data-i18n="evidence.linksLabel">自己核对</span>
-              <ul class="proof__links">
-                <li><a href="https://github.com/omdsh-dev/dsh-genui/blob/main/README.md" target="_blank" rel="noreferrer">README ↗</a></li>
-                <li><a href="https://github.com/omdsh-dev/dsh-genui/blob/main/docs/gallery.md" target="_blank" rel="noreferrer">gallery.md ↗</a></li>
-                <li><a href="https://github.com/omdsh-dev/dsh-genui/actions" target="_blank" rel="noreferrer">CI ↗</a></li>
-              </ul>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- =========================================================== install -->
-      <section class="section install" id="install">
-        <div class="container install__grid">
-          <div class="install__copy">
-            <p class="eyebrow" data-reveal><span data-i18n="install.index">07 — 安装</span></p>
-            <h2 class="h2" data-reveal>
-              <span data-i18n="install.titleLine1">一行命令，</span><br />
-              <span data-i18n="install.titleLine2">装进你的 DSH。</span>
-            </h2>
-            <p class="lede" data-reveal data-i18n="install.lede">
-              装好后在任意对话里让模型使用 dsh-ui 围栏，或直接说「用 GenUI 画出来」。
-            </p>
-            <ul class="install__reqs" data-reveal>
-              <li><span class="mono" data-i18n="install.req1Label">宿主</span><span>DeepSeek Harness ≥ 0.2.0-rc.1</span></li>
-              <li><span class="mono" data-i18n="install.req2Label">运行时</span><span>Node ^22.19.0 || &gt;=24 · pnpm</span></li>
-              <li><span class="mono" data-i18n="install.req3Label">配置</span><span>DSH web profile · corepack enable</span></li>
-            </ul>
-            <div class="install__links" data-reveal>
-              <a class="btn btn--quiet" href="https://github.com/omdsh-dev/dsh-genui#readme" target="_blank" rel="noreferrer">
-                <span data-i18n="install.linkReadme">完整安装说明</span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6" /></svg>
-              </a>
-              <a class="btn btn--quiet" href="https://github.com/omdsh-dev/dsh-genui/blob/main/SKILL.md" target="_blank" rel="noreferrer">
-                <span data-i18n="install.linkSkill">组件语法</span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6" /></svg>
-              </a>
-            </div>
-          </div>
-
-          <div class="terminal" data-reveal>
-            <div class="terminal__bar">
-              <span class="terminal__dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="mono" data-i18n="install.terminalLabel">在你的 DSH 里</span>
-              <button type="button" class="terminal__copy" data-copy="install-cmd">
-                <span data-copy-label data-i18n="install.copy">复制</span>
-              </button>
-            </div>
-            <pre class="terminal__body"><code id="install-cmd"><span class="tk-cmd">dsh plugin</span> <span class="tk-flag">--profile</span> web <span class="tk-cmd">add</span> @changfenhuang/dsh-genui
-
-<span class="tk-comment"># 或只作为依赖安装（不会注册插件）</span>
-<span class="tk-cmd">npm install</span> @changfenhuang/dsh-genui</code></pre>
-            <div class="terminal__foot">
-              <span class="mono" data-i18n="install.footNote">装完重启 web 宿主，围栏即刻生效。</span>
+              <div class="comm-pane__foot">
+                <span class="comm-pane__source">
+                  <span class="comm-live-dot" aria-hidden="true"></span>
+                  <span class="mono" data-i18n="community.liveSource">omdsh-dev/dsh-genui</span>
+                </span>
+                <button
+                  type="button"
+                  class="comm-drawer-link"
+                  data-open-community
+                  data-i18n="community.openFullDrawer"
+                >
+                  展开完整动态 →
+                </button>
+              </div>
             </div>
           </div>
         </div>
       </section>
     </main>
 
-    <footer class="footer" id="docs">
-      <div class="container">
-        <div class="footer__top">
-          <div class="footer__intro">
-            <a class="footer__wordmark" href="#top">genui<span>.</span></a>
-            <p class="footer__tagline" data-i18n="footer.tagline">
-              让回答成为界面。dsh-genui 是由 omdsh-dev 组织维护的开源插件，MIT 许可。
-            </p>
-            <a class="footer__star" href="https://github.com/omdsh-dev/dsh-genui" target="_blank" rel="noreferrer">
-              <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
-              </svg>
-              <span data-i18n="footer.star">在 GitHub 上 star</span>
-              <span class="footer__star-count mono" data-repo-stars>941</span>
-            </a>
-          </div>
-
-          <div class="footer__grid">
-            <div class="footer__col">
-              <h3 data-i18n="footer.colProduct">产品</h3>
-              <a href="#top" aria-current="page">dsh-genui</a>
-              <a href="https://github.com/omdsh-dev/dsh-annotation" target="_blank" rel="noreferrer">dsh-annotation <span aria-hidden="true">↗</span></a>
-              <a href="https://github.com/omdsh-dev" target="_blank" rel="noreferrer"><span data-i18n="footer.allPlugins">全部插件</span> <span aria-hidden="true">↗</span></a>
-            </div>
-            <div class="footer__col">
-              <h3 data-i18n="footer.colDocs">文档</h3>
-              <a href="https://github.com/omdsh-dev/dsh-genui/blob/main/README.md" target="_blank" rel="noreferrer">README <span aria-hidden="true">↗</span></a>
-              <a href="https://github.com/omdsh-dev/dsh-genui/blob/main/SKILL.md" target="_blank" rel="noreferrer">SKILL.md <span aria-hidden="true">↗</span></a>
-              <a href="https://github.com/omdsh-dev/dsh-genui/blob/main/docs/gallery.md" target="_blank" rel="noreferrer">gallery.md <span aria-hidden="true">↗</span></a>
-              <a href="https://github.com/omdsh-dev/dsh-genui/blob/main/CHANGELOG.md" target="_blank" rel="noreferrer">CHANGELOG <span aria-hidden="true">↗</span></a>
-            </div>
-            <div class="footer__col">
-              <h3 data-i18n="footer.colCommunity">社区</h3>
-              <a href="https://github.com/omdsh-dev" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
-              <a href="https://github.com/orgs/omdsh-dev/discussions" target="_blank" rel="noreferrer">Discussions <span aria-hidden="true">↗</span></a>
-              <a href="https://omdsh.dev" target="_blank" rel="noreferrer">Oh My DSH <span aria-hidden="true">↗</span></a>
-            </div>
-          </div>
-        </div>
-
-        <div class="footer__bottom">
-          <p class="footer__disclaimer" data-i18n="footer.disclaimer">
-            独立、非官方项目，与 DeepSeek 不存在隶属或背书关系。插件展示不代表安全或持续维护承诺。
-          </p>
-          <p class="footer__legal">MIT License · © <span data-year>2026</span> omdsh-dev</p>
-        </div>
+    <footer class="footer">
+      <div class="wrap footer__inner">
+        <span class="footer__left">
+          <span class="footer__brand">GenUI</span>
+          <span class="mono" data-repo-version-text>v0.17.0</span>
+          <span class="sep" aria-hidden="true">·</span>
+          <span class="mono">MIT</span>
+          <span class="sep" aria-hidden="true">·</span>
+          <span data-i18n="footer.unofficial">非 DeepSeek 官方产品</span>
+        </span>
+        <nav class="footer__links" aria-label="页脚链接" data-i18n-attr="aria-label:footer.aria">
+          <a href="https://omdsh.dev" target="_blank" rel="noopener">Oh My DSH</a>
+          <a href="https://github.com/omdsh-dev/dsh-genui/blob/main/README.md" target="_blank" rel="noopener">README</a>
+          <a href="https://github.com/omdsh-dev/dsh-genui/blob/main/SKILL.md" target="_blank" rel="noopener">SKILL.md</a>
+          <a href="https://github.com/omdsh-dev/dsh-genui" target="_blank" rel="noopener">GitHub</a>
+          <button type="button" class="footer__top" data-scroll-top data-i18n="footer.backToTop">回到顶部 ↑</button>
+        </nav>
       </div>
     </footer>
 
+    <div class="drawer-backdrop" data-drawer-backdrop hidden></div>
+    <aside
+      class="drawer"
+      data-community-drawer
+      aria-hidden="true"
+      aria-labelledby="drawer-title"
+    >
+      <header class="drawer__head">
+        <div class="drawer__head-title">
+          <h2 id="drawer-title" data-i18n="drawer.title">社区与想法</h2>
+          <span class="mono drawer__stars">★ <span data-star-count>1,076</span></span>
+        </div>
+        <button
+          type="button"
+          class="modal__close"
+          data-close-community
+          aria-label="关闭抽屉"
+          data-i18n-attr="aria-label:drawer.closeAria"
+        >
+          ×
+        </button>
+      </header>
+
+      <div class="drawer__quick">
+        <button type="button" class="btn-solid drawer__action" data-drawer-compose="idea" data-i18n="drawer.btnIdea">+ 提新想法</button>
+        <button type="button" class="btn-ghost drawer__action" data-drawer-compose="issue" data-i18n="drawer.btnIssue">提交 Issue</button>
+        <button type="button" class="btn-ghost drawer__action" data-drawer-compose="discussion" data-i18n="drawer.btnDiscussion">发起 Discussion</button>
+      </div>
+
+      <div class="drawer__scroll">
+        <section class="drawer__sec">
+          <div class="drawer__sec-head">
+            <h3 data-i18n="drawer.discussionsHeading">GitHub Discussions</h3>
+            <a
+              href="https://github.com/omdsh-dev/dsh-genui/discussions"
+              target="_blank"
+              rel="noopener"
+              data-i18n="drawer.viewAllDiscussions"
+              >全部 Discussions ↗</a
+            >
+          </div>
+          <div class="drawer__list" data-drawer-discussions></div>
+        </section>
+
+        <section class="drawer__sec">
+          <div class="drawer__sec-head">
+            <h3 data-i18n="drawer.issuesHeading">近期 Open Issues</h3>
+            <a
+              href="https://github.com/omdsh-dev/dsh-genui/issues"
+              target="_blank"
+              rel="noopener"
+              data-i18n="drawer.viewAllIssues"
+              >全部 Issues ↗</a
+            >
+          </div>
+          <div class="drawer__list" data-drawer-issues></div>
+        </section>
+
+        <section class="drawer__sec">
+          <div class="drawer__sec-head">
+            <h3 data-i18n="drawer.releasesHeading">版本记录</h3>
+          </div>
+          <div class="drawer__releases" data-drawer-releases></div>
+        </section>
+      </div>
+    </aside>
+
+    <dialog class="modal" data-feedback-modal aria-labelledby="modal-heading">
+      <div class="modal__box">
+        <header class="modal__head">
+          <h2 id="modal-heading" class="sr-only" data-i18n="modal.srTitle">提交反馈或想法</h2>
+          <div class="modal__modes" role="tablist" aria-label="反馈类型" data-i18n-attr="aria-label:modal.modesAria">
+            <button type="button" class="modal__mode is-active" role="tab" aria-selected="true" data-modal-mode="issue" data-i18n="modal.modeIssue">提交 Issue</button>
+            <button type="button" class="modal__mode" role="tab" aria-selected="false" data-modal-mode="discussion" data-i18n="modal.modeDiscussion">发起 Discussion</button>
+            <button type="button" class="modal__mode" role="tab" aria-selected="false" data-modal-mode="idea" data-i18n="modal.modeIdea">提出新想法</button>
+          </div>
+          <button type="button" class="modal__close" data-modal-close aria-label="关闭弹窗" data-i18n-attr="aria-label:modal.closeAria">×</button>
+        </header>
+
+        <div class="modal__body">
+          <div class="modal__field" data-modal-category-field hidden>
+            <span class="modal__label" data-i18n="modal.categoryLabel">Discussion 分类</span>
+            <div class="modal__cats">
+              <button type="button" class="modal__cat" data-modal-cat="ideas" data-i18n="modal.catIdeas">Ideas</button>
+              <button type="button" class="modal__cat" data-modal-cat="general" data-i18n="modal.catGeneral">General</button>
+              <button type="button" class="modal__cat" data-modal-cat="show-and-tell" data-i18n="modal.catShow">Show and tell</button>
+              <button type="button" class="modal__cat" data-modal-cat="q-a" data-i18n="modal.catQa">Q&amp;A</button>
+            </div>
+          </div>
+
+          <div class="modal__field">
+            <span class="modal__label" data-i18n="modal.componentsLabel">关联组件</span>
+            <div class="modal__components">
+              <div class="modal__chips" data-modal-chips></div>
+              <input
+                type="text"
+                class="modal__add-input mono"
+                list="genui-node-datalist"
+                data-modal-add-input
+                placeholder="+ 添加组件"
+                aria-label="添加组件"
+                data-i18n-attr="placeholder:modal.addPlaceholder,aria-label:modal.addAria"
+              />
+              <datalist id="genui-node-datalist"></datalist>
+            </div>
+          </div>
+
+          <label class="modal__field">
+            <span class="modal__label" data-i18n="modal.titleLabel">标题</span>
+            <input
+              type="text"
+              class="modal__input"
+              data-modal-title
+              placeholder="一句话概括..."
+              data-i18n-attr="placeholder:modal.titlePlaceholder"
+            />
+          </label>
+
+          <label class="modal__field">
+            <span class="modal__label" data-i18n="modal.bodyLabel">说明</span>
+            <textarea
+              class="modal__textarea"
+              rows="4"
+              data-modal-body
+              placeholder="补充现象、期待效果或新组件构想（可选）..."
+              data-i18n-attr="placeholder:modal.bodyPlaceholder"
+            ></textarea>
+          </label>
+
+          <label class="modal__check">
+            <input type="checkbox" data-modal-attach checked />
+            <span data-i18n="modal.attachLabel">附带关联组件 dsh-ui 源码、版本号与当前主题</span>
+          </label>
+        </div>
+
+        <footer class="modal__foot">
+          <button type="button" class="btn-ghost" data-modal-copy>
+            <span data-copy-label data-i18n="modal.copyMd">复制 Markdown</span>
+          </button>
+          <a
+            class="btn-solid"
+            data-modal-submit
+            href="https://github.com/omdsh-dev/dsh-genui/issues/new"
+            target="_blank"
+            rel="noopener"
+            data-i18n="modal.openGithub"
+            >前往 GitHub ↗</a
+          >
+        </footer>
+      </div>
+    </dialog>
+
+    <script src="assets/js/site.js" defer></script>
     <script src="assets/js/genui-bridge.js" defer></script>
     <script src="assets/js/genui.js" defer></script>
-    <script src="assets/js/site.js" defer></script>
+    <script src="assets/js/community.js" defer></script>
   </body>
 </html>
