@@ -328,10 +328,14 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const assembly = await next()
     const skills = ctx.reflect.get('skills') as SkillRegistry | undefined
-    const tools = ctx.reflect.get('tools') as ToolRuntime | undefined
+    const tools = ctx.reflect.get('tools') as (Pick<ToolRuntime, 'get'> & {
+      /** Host 0.2.3-alpha.3 replaced `schemas()` with `getAll()`. */
+      getAll?: (scope?: typeof context.scope) => readonly ToolDefinition[]
+      schemas?: (scope?: typeof context.scope) => readonly ToolDefinition[]
+    }) | undefined
     const scopedTool = tools?.get('skill', context.scope)
     const sdkSection = assembly.sections.find(section => section.name === 'tools:sdk')
-    const schemas = tools?.schemas(context.scope) ?? []
+    const schemas = tools?.getAll?.(context.scope) ?? tools?.schemas?.(context.scope) ?? []
     const skillSchemaVisible = schemas.some(tool => tool.name === 'skill')
     const toolVisible = isSkillLoader(scopedTool) && skillSchemaVisible && (sdkSection === undefined || sdkSection.text.includes('skill'))
     let skillAvailable = false
