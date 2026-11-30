@@ -261,8 +261,8 @@ jobs:
             host-ref: dsh-v0.2.2-alpha.2
             previous-host-ref: ""
           - channel: current
-            version: 0.2.2-rc.1
-            host-ref: dsh-v0.2.2-rc.1
+            version: 0.2.2-rc.5
+            host-ref: dsh-v0.2.2-rc.5
             previous-host-ref: dsh-v0.2.1-rc.5
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -278,9 +278,11 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Check published host API
         run: pnpm run check:host-api "${{ matrix.host-ref }}"
-      - name: Check previous published host API
+      - name: Check previous published RC APIs
         if: matrix.previous-host-ref != ''
-        run: pnpm run check:host-api "${{ matrix.previous-host-ref }}"
+        run: |
+          pnpm run check:host-api "${{ matrix.previous-host-ref }}"
+          pnpm run check:host-api dsh-v0.2.2-rc.1
       - name: Install exact published host
         id: host
         run: node scripts/prepare-published-host.mjs "${{ matrix.version }}"
@@ -317,3 +319,23 @@ jobs:
             .e2e-artifacts/map/map-*.json
             .e2e-artifacts/map/map-offline.html
           if-no-files-found: ignore
+
+  alpha-prompt:
+    name: DSH 0.2.3-alpha.3 prompt assembly
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - name: Install plugin dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Verify and pack plugin tarball
+        id: pack
+        run: node scripts/verify-pack.mjs --keep
+      - name: Assemble prompt with packed GenUI
+        run: node scripts/check-published-host-prompt.mjs "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.sha256 }}"

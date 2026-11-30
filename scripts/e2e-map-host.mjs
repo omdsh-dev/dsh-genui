@@ -1,4 +1,4 @@
-/** rc.3-only real conversation oracle for the existing no-key smoke job.
+/** Real conversation checks for the existing no-key Map smoke job.
  * Runtime files live under the caller's disposable DSH_HOME. No installation,
  * credentials, persisted session seeding, production patches, or new server.
  */
@@ -40,7 +40,7 @@ export async function prepareMapConversation({ dshRoot, dshHome, spec, published
     : { version: publishedHost.hostVersion }
   // Minimum rc.1 continues to run the reusable DOM-fence visual checks only.
   if (host.version === '0.2.0-rc.1') return null
-  assert.ok(['0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-alpha.2', '0.2.2-rc.1'].includes(host.version), 'Unrecognized host must not silently skip conversation coverage')
+  assert.ok(['0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-alpha.2', '0.2.2-rc.1', '0.2.2-rc.5'].includes(host.version), 'Unrecognized host must not silently skip conversation coverage')
   const replayModule = publishedHost?.modules.replayModule ?? join(dshRoot, 'packages/test-support/llm-replay/lib/index.js')
   await access(replayModule) // Missing official build output is a failure, not a skip.
   const root = join(dshHome, 'map-e2e')
