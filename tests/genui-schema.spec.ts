@@ -88,6 +88,35 @@ describe('GenUI runtime schema normalization', () => {
     expect(spec).toEqual(original)
   })
 
+  it('reads a bare {items:[…]} container as col instead of failing the fence', () => {
+    // Real sample: the model stacked two blocks and nested a second `items`
+    // layer without naming the container, which degraded the whole fence to a
+    // code block with `items[0]: missing string 'type'`.
+    const spec = {
+      items: [{
+        items: [
+          { type: 'keyvalue', pairs: [{ key: '预算', value: '29/90' }] },
+          { type: 'keyvalue', pairs: [{ key: '节奏', value: '3m18s/把' }] },
+        ],
+      }],
+    }
+    const original = structuredClone(spec)
+    const normalized = normalizeGenuiSpec(spec)
+
+    expect(normalized.value).toEqual({
+      items: [{
+        type: 'col',
+        items: [
+          { type: 'keyvalue', pairs: [{ key: '预算', value: '29/90' }] },
+          { type: 'keyvalue', pairs: [{ key: '节奏', value: '3m18s/把' }] },
+        ],
+      }],
+    })
+    expect(validateGenuiSpec(spec)).toEqual({ ok: true, errors: [] })
+    expect(processGenuiSpec(spec).errors).toEqual([])
+    expect(spec).toEqual(original)
+  })
+
   it('infers uniquely shaped components nested in containers and list entries', () => {
     const spec = {
       items: [

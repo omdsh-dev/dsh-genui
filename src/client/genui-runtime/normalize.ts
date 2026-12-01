@@ -30,6 +30,12 @@ function nodeTypeOf(value: unknown): string | undefined {
   if (Array.isArray(candidate.diffs)) matches.push('diff')
   if (Array.isArray(candidate.meshes)) matches.push('scene3d')
   if (Array.isArray(candidate.tabs)) matches.push('tabs')
+  // A container written as a bare `{"items":[…]}` (no `type`, no other
+  // identifying field) is the one layer models reach for when they stack blocks
+  // and forget the container name. `items` only exists on containers, and every
+  // other candidate that accepts it is claimed by an earlier signature or needs
+  // a field this object does not carry, so the neutral reading is `col`.
+  if (matches.length === 0 && Array.isArray(candidate.items)) matches.push('col')
   return matches.length === 1 ? matches[0] : undefined
 }
 
