@@ -21,7 +21,7 @@ const theme = document.createElement('style')
 theme.textContent = STANDALONE_THEME_CSS
 document.head.appendChild(theme)
 const hostCascade = document.createElement('style')
-hostCascade.textContent = '.case { overflow-wrap: anywhere } .case :not(pre) > code { display: inline-flex; padding: 0 5px; box-sizing: border-box }'
+hostCascade.textContent = '.case { overflow-wrap: anywhere } .case :not(pre) > code { display: inline-flex; padding: 0 5px; box-sizing: border-box; -webkit-backdrop-filter: blur(30px); backdrop-filter: blur(30px) }'
 document.head.appendChild(hostCascade)
 
 /** Keep #326's six-column incident, including its CJK product name and hard
@@ -156,6 +156,11 @@ const measurements = cases.map(testCase => {
     cellWhiteSpaces: cells.map(cell => getComputedStyle(cell).whiteSpace),
     cellText: cells.map(cell => cell.textContent),
     codeWhiteSpace: table.querySelector('code') ? getComputedStyle(table.querySelector('code')!).whiteSpace : null,
+    codeBackdropFilter: table.querySelector('code') ? getComputedStyle(table.querySelector('code')!).backdropFilter : null,
+    codeBoxDecorationBreak: table.querySelector('code')
+      ? (getComputedStyle(table.querySelector('code')!).getPropertyValue('box-decoration-break')
+        || getComputedStyle(table.querySelector('code')!).getPropertyValue('-webkit-box-decoration-break'))
+      : null,
     tableLayout: getComputedStyle(table).tableLayout,
   }
 })
