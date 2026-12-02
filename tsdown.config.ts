@@ -23,10 +23,12 @@ const PROJECT_ROOT = dirname(fileURLToPath(import.meta.url))
 
 /** Module-table entries this bundle may leave external: platform seed rows
  * (react family, cordis, ui-primitives) answered by the loader's require.
- * `react-dom/client` joins the list for the DOM render channel (pure-plugin
- * fence rendering on pristine hosts mounts its own React roots). */
+ * `react-dom` and `react-dom/client` join the list for the DOM render channel
+ * (pure-plugin fence rendering mounts its own React roots): a bundled
+ * react-dom would pair with the host's external React and crash on
+ * `ReactCurrentBatchConfig` whenever their majors differ. */
 const EXTERNALS = [
-  'react', 'react/jsx-runtime', 'react-dom/client', '@deepseek-ai/cordis', '@deepseek-ai/dsh-client-ui-primitives',
+  'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis', '@deepseek-ai/dsh-client-ui-primitives',
 ]
 
 const CSS_VIRTUAL_PREFIX = '\0dsh-css:'

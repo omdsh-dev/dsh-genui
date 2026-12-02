@@ -11,6 +11,7 @@
 
 - 修复升级到 DeepSeek Harness `0.2.3-alpha.3` 后，启用 GenUI 的会话每轮都报 `tools?.schemas is not a function` 的问题。GenUI 现在能用新版宿主组装提示词，也支持旧版宿主的工具接口（#476、#477）。
 - 修复 `choices` 的分组多选。一个表单可以混用单选组和多选组，提交时会保留各组的选择，多选组支持设置可选项数量上限（#469）。
+- 客户端包把 `react-dom` 一并外置：此前只外置了 `react-dom/client`，`react-dom` 本体被打进 `lib/client.js`（开发依赖 18.3.1）。自 DSH 0.2.3-alpha.3（客户端升级到 React 19）起，插件内联的 react-dom 与宿主提供的 React 混用，`flushSync` 等入口读 `ReactCurrentBatchConfig` 直接抛错，整个客户端插件 import 失败，所有 `dsh-ui` 围栏退回原始代码块。宿主平台模块本来就提供 `react-dom`，直接外置即可（#480、#479）。
 
 ## [0.17.0] - 2026-11-22
 
