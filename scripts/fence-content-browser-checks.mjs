@@ -3,6 +3,13 @@ import { join } from 'node:path'
 
 /** Exercise the installed DOM renderer; no model calls or real user content. */
 export async function runFenceContentBrowserChecks({ page, artifactsDir }) {
+  const blockedDirectives = new Set()
+  const observePolicy = message => {
+    const text = message.text()
+    if (/content security policy/i.test(text)) {
+      for (const directive of text.match(/(?:frame|child|script|default)-src(?:-elem)?/g) ?? []) blockedDirectives.add(directive)
+    }
+  }
   const explanation = 'The explanation after the component must remain visible.'
   const suffix = `${explanation}\n<script>window.genuiTailExecuted = true</script>`
   const spec = JSON.stringify({ items: [{ type: 'callout', content: 'Fence content preservation' }] })
@@ -29,6 +36,7 @@ export async function runFenceContentBrowserChecks({ page, artifactsDir }) {
     document.body.prepend(row)
   }, { spec, suffix })
   const fixture = page.locator('[data-fence-content-smoke]')
+  page.on('console', observePolicy)
   try {
     await fixture.locator('[data-genui]').waitFor({ state: 'visible' })
     // Streaming still renders progressively. Completion must restore the source.
@@ -63,14 +71,31 @@ export async function runFenceContentBrowserChecks({ page, artifactsDir }) {
         const slider = document.querySelector('input')
         slider.addEventListener('input', () => document.querySelector('circle').setAttribute('r', slider.value))
       </script>` }] }
-    await raw.evaluate((pre, json) => { pre.textContent = json }, JSON.stringify(visual))
-    const shell = fixture.frameLocator('[data-genui-visual] > iframe')
-    const content = shell.frameLocator('iframe')
+    // Append a new fence the way a reply does. Keep the already-settled callout
+    // so the check also covers mounting another block beside existing content.
+    await fixture.evaluate((row, json) => {
+      const block = document.createElement('div')
+      block.className = 'md-code-block'
+      block.innerHTML = '<div data-code-block-banner><div>dsh-ui</div></div><pre></pre>'
+      block.querySelector('pre').textContent = json
+      row.append(block)
+    }, JSON.stringify(visual))
+    await fixture.getByText('Seating preview', { exact: true }).waitFor({ state: 'visible' })
+    const shell = fixture.locator('[data-genui-visual] > iframe')
+    await shell.waitFor({ state: 'attached' })
+    const inner = shell.contentFrame().locator('iframe')
+    await inner.waitFor({ state: 'attached' })
+    const content = inner.contentFrame()
+    await content.locator('input[type="range"]').waitFor({ state: 'attached' })
     await content.getByRole('slider', { name: 'Seat size' }).press('End')
     assert.equal(await content.locator('circle').getAttribute('r'), '20')
     assert.equal(await fixture.locator('p').textContent(), suffix)
     assert.equal(await fixture.locator('[data-genui-visual] input').count(), 0)
+  } catch (error) {
+    if (blockedDirectives.size) console.error('Blocked browser policy directives:', [...blockedDirectives].join(', '))
+    throw error
   } finally {
+    page.off('console', observePolicy)
     await fixture.evaluate(row => row.remove())
   }
 }
