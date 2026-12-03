@@ -226,12 +226,43 @@ describe('repairMermaidSource node labels', () => {
     const src = 'flowchart LR\nA[NFS(10.1.2.28) / K8s] --> B[plain]'
     expect(repairMermaidSource(src)).toBe('flowchart LR\nA["NFS(10.1.2.28) / K8s"] --> B[plain]')
   })
+  it('preserves quoted examples and existing shapes when another node needs repair', () => {
+    const body = 'flowchart LR\n%% example A[NFS(v2)]\nA["示例 B[NFS(v2)]"] --> B[(DB)] --> C[\\West route\\] --> D[/api(v2)]'
+    expect(repairMermaidSource(body)).toBe(body.replace('D[/api(v2)]', 'D["/api(v2)"]'))
+  })
+  it('repairs the flowchart under a title and comment without rewriting the title', async () => {
+    const header = '---\ntitle: A[NFS(v2)]\n---\n%% A[NFS(v2)]\n'
+    const body = 'flowchart LR\nA[NFS(storage) / K8s] --> B[plain]'
+    const repaired = repairMermaidSource(header + body)
+    expect(repaired).toBe(header + 'flowchart LR\nA["NFS(storage) / K8s"] --> B[plain]')
+    const { default: mermaid } = await import('mermaid')
+    await expect(mermaid.parse(repaired)).resolves.toMatchObject({ diagramType: 'flowchart-v2' })
+  })
 })
 
 describe('prepareSankeySource', () => {
-  it('replaces non-ascii fields and restores them in the svg text', () => {
-    const { code, restore } = prepareSankeySource('sankey-beta\n更新清单,Windows 包名,1\nA,B,2\n')
-    expect(code).toBe('sankey-beta\nMSNK000X,MSNK001X,1\nA,B,2')
-    expect(restore('<text>MSNK000X</text>')).toBe('<text>更新清单</text>')
+  it('preserves real node identities and CSV syntax under the native parser', async () => {
+    const header = '---\ntitle: 区域,销售\n---\n%% 区域图\nsankey-beta\n'
+    const source = header + 'MSNK000X,"华南,门店",2\n"华南,门店","销""售 & 服务",2\nMSNK0X,"销""售 & 服务",1\n'
+    const { code, restoreLabels } = prepareSankeySource(source)
+    expect(code.startsWith(header)).toBe(true)
+    const { default: mermaid } = await import('mermaid')
+    const diagram = await mermaid.mermaidAPI.getDiagramFromText(code)
+    const db = diagram.db as typeof diagram.db & { getGraph(): { nodes: { id: string }[] } }
+    const ids = db.getGraph().nodes.map(node => node.id)
+    const doc = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg"><g class="node-labels"/></svg>', 'image/svg+xml')
+    for (const id of ids) {
+      const text = doc.createElementNS('http://www.w3.org/2000/svg', 'text')
+      text.setAttribute('data-label-id', id)
+      text.textContent = id
+      doc.querySelector('g')!.append(text)
+    }
+    restoreLabels!(doc.querySelector('svg')!)
+    expect([...doc.querySelectorAll('text')].map(label => label.textContent)).toEqual(['MSNK000X', '华南,门店', '销"售 & 服务', 'MSNK0X'])
+    expect([...doc.querySelectorAll('text')].map(label => label.getAttribute('data-label-id'))).toEqual(ids)
+  })
+  it('passes native ASCII Sankey CSV through unchanged', () => {
+    const source = 'sankey\n"Retail, west",Sales,1\n'
+    expect(prepareSankeySource(source).code).toBe(source)
   })
 })

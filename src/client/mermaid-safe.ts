@@ -23,6 +23,17 @@ export function assertSafeSvg(svg: string): void {
   }
 }
 
+/** Mermaid strips frontmatter, directives and comments before parsing the diagram. */
+function diagramBody(source: string): string {
+  const frontmatter = /^\s*---[ \t]*\r?\n[\s\S]*?^---[ \t]*(?:\r?\n|$)/m.exec(source)
+  const rest = frontmatter?.index === 0 ? source.slice(frontmatter[0].length) : source
+  return rest.replace(/^(?:\s|%%\{[\s\S]*?\}%%|%%[^\n]*)*/, '')
+}
+
+export function mermaidKind(source: string): string {
+  return /^[A-Za-z][A-Za-z0-9-]*/.exec(diagramBody(source))?.[0] ?? ''
+}
+
 /**
  * Best-effort repair of common model-authored label mistakes in graph /
  * flowchart sources, used only when the original fails to render:
@@ -53,9 +64,10 @@ export function assertSafeSvg(svg: string): void {
  * nested quotes, and restored last.
  */
 export function repairMermaidSource(code: string): string {
-  const kind = /^([A-Za-z]+)/.exec(code.trim())?.[1] ?? ''
-  if (kind !== 'graph' && kind !== 'flowchart') return code
-  const cleaned = code.replace(/`/g, '').replace(/<br\s*\/?>/gi, ' ')
+  const body = diagramBody(code)
+  if (!/^(?:graph|flowchart(?:-v2|-elk)?)\b/.test(body)) return code
+  const prelude = code.slice(0, code.length - body.length)
+  const cleaned = body.replace(/`/g, '').replace(/<br\s*\/?>/gi, ' ')
   // A labeled edge is `--`/`==`/`-.` (not immediately `-->`/`==>`), a label
   // made of non-dash chars or single dashes (never `--`, which would start a
   // new edge), then the arrow. `[ \t]*` — never newlines — keeps the span on
@@ -117,94 +129,56 @@ export function repairMermaidSource(code: string): string {
     i = end
   }
   maskedPipes += masked.slice(copied)
-  const quoted = maskedPipes
-    .replace(
-      /(\b[A-Za-z0-9_-]+)\[([^[\]"\n]+)\]/g,
-      (whole, id: string, label: string) => {
-        const trimmed = label.trim()
-        if (trimmed === '' || trimmed.startsWith('"') || trimmed.startsWith('(') || trimmed.startsWith('/')) return whole
-        if (/[():/]|[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]|\s/.test(trimmed)) {
-          return `${id}["${trimmed}"]`
-        }
-        return whole
-      },
-    )
-    .replace(
-    /([\[\(])([^\[\]\(\)\{\}"'\n]*)([\]\)])/g,
-    (whole, open: string, label: string, close: string) => {
-      const trimmed = label.trim()
-      if (trimmed === '') return whole
-      if (/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(trimmed) || /\s/.test(trimmed)) {
-        return `${open}"${trimmed}"${close}`
+  // A quoted literal or comment may itself contain example node syntax.
+  // Match it first and leave it intact while repairing the rest of the line.
+  const quoted = maskedPipes.replace(
+    /"(?:\\.|[^"\\\n])*"|%%[^\n]*|(\b[A-Za-z0-9_-]+)\[([^[\]"\n]+)\]|([[(])([^()[\]{}"'\n]*)([\])])/g,
+    (whole, id?: string, square?: string, open?: string, bare?: string, close?: string) => {
+      if (square !== undefined) {
+        const label = square.trim()
+        if (/^\(.*\)$|^[/\\].*[/\\]$/.test(label)) return whole // cylinder or slanted sides
+        return /[():/\s\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(label) ? `${id}["${label}"]` : whole
+      }
+      if (bare !== undefined && /[\s\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(bare.trim())) {
+        return `${open}"${bare.trim()}"${close}`
       }
       return whole
     },
   )
   // PIPE spans can contain an earlier EDGE placeholder: restore inside-out.
-  return quoted
+  return prelude + quoted
     .replace(/\uE002(\d+)\uE003/g, (whole, i: string) => pipeSpans[Number(i)] ?? whole)
     .replace(/\uE000(\d+)\uE001/g, (whole, i: string) => spans[Number(i)] ?? whole)
 }
 
-function escapeXmlText(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-}
-
-/**
- * Mermaid 11 的 sankey 词法只认 ASCII。中文节点名先换成占位符，SVG 画完再写回去。
- */
-export function prepareSankeySource(source: string): { code: string; restore: (svg: string) => string } {
+/** The ASCII-only Sankey lexer still owns all CSV quoting, separators and
+ * escaped quotes. Replace only Unicode runs in the body, then restore the
+ * node labels as DOM text. Existing ASCII names remain distinct. */
+export function prepareSankeySource(source: string): { code: string; restoreLabels?: (svg: SVGSVGElement) => void } {
+  const body = diagramBody(source)
+  const start = source.length - body.length
+  const tokenPattern = /MSNK\d+X/g
+  const reserved = new Set(source.match(tokenPattern))
   const tokens = new Map<string, string>()
-  const reverse = new Map<string, string>()
-  let seq = 0
-
-  const encodeField = (raw: string): string => {
-    const trimmed = raw.trim().replace(/^"(.*)"$/, '$1').replace(/""/g, '"')
-    if (trimmed === '' || /^[\u0020-\u0021\u0023-\u002B\u002D-\u007E]+$/.test(trimmed)) return raw.trim()
-    const existing = tokens.get(trimmed)
+  const labels = new Map<string, string>()
+  let next = 0
+  const encoded = body.replace(/[^\x00-\x7f]+/gu, text => {
+    const existing = tokens.get(text)
     if (existing !== undefined) return existing
-    const id = `MSNK${String(seq++).padStart(3, '0')}X`
-    tokens.set(trimmed, id)
-    reverse.set(id, trimmed)
-    return id
-  }
-
-  const outLines: string[] = []
-  let inHeader = true
-  for (const line of source.split(/\r?\n/)) {
-    const t = line.trim()
-    if (inHeader) {
-      outLines.push(line)
-      if (/^sankey(-beta)?\b/i.test(t)) inHeader = false
-      continue
-    }
-    if (t === '' || t.startsWith('%%')) {
-      outLines.push(line)
-      continue
-    }
-    const parts = t.split(',')
-    if (parts.length >= 3) {
-      const value = parts[parts.length - 1]!.trim()
-      const target = parts[parts.length - 2]!
-      const src = parts.slice(0, parts.length - 2).join(',')
-      outLines.push(`${encodeField(src)},${encodeField(target)},${value}`)
-    } else {
-      outLines.push(line)
-    }
-  }
-
-  if (reverse.size === 0) return { code: source, restore: svg => svg }
+    let token
+    do { token = `MSNK${next++}X` } while (reserved.has(token))
+    tokens.set(text, token)
+    labels.set(token, text)
+    return token
+  })
+  if (labels.size === 0) return { code: source }
   return {
-    code: outLines.join('\n'),
-    restore: svg => svg.replace(/MSNK\d{3}X/g, token => {
-      const orig = reverse.get(token)
-      return orig === undefined ? token : escapeXmlText(orig)
-    }),
+    code: source.slice(0, start) + encoded,
+    restoreLabels(svg) {
+      for (const node of svg.querySelectorAll('.node-labels text')) {
+        node.textContent = node.textContent?.replace(tokenPattern, token => labels.get(token) ?? token) ?? ''
+      }
+    },
   }
 }
 
@@ -225,8 +199,7 @@ const FLOWCHART_EDGE = /-->(?!>)|==>|-\.->/
  */
 export function ensureFlowchartKind(code: string): string {
   const trimmed = code.trim()
-  const kind = /^([A-Za-z]+)/.exec(trimmed)?.[1] ?? ''
-  if (kind === 'graph' || kind === 'flowchart') return code
-  if (!FLOWCHART_EDGE.test(trimmed)) return code
-  return `graph TD\n${trimmed}`
+  const body = diagramBody(trimmed)
+  if (/^(?:graph|flowchart)\b/.test(body) || !FLOWCHART_EDGE.test(body)) return code
+  return trimmed.slice(0, trimmed.length - body.length) + `graph TD\n${body}`
 }

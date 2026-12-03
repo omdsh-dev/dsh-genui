@@ -9,12 +9,15 @@
 .frame {
   position: relative;
   width: 100%;
+  max-width: 720px;
   min-width: 0;
 }
 
 .diagram {
   display: block;
   width: 100%;
+  max-height: 520px;
+  overflow: auto;
   cursor: zoom-in;
 }
 

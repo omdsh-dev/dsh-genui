@@ -193,11 +193,14 @@ try {
   const before = await evaluate(sessionId, `(() => {
     const svg = document.querySelector('[data-genui-mermaid] svg');
     const b = svg.getBoundingClientRect();
-    return { renderCount: window.renderCount, cardWidth: Math.round(b.width), intrinsic: svg.getAttribute('viewBox'), opener: !!document.querySelector('button[aria-haspopup="dialog"]'), dialogOpen: !!document.querySelector('dialog')?.open };
+    return { renderCount: window.renderCount, cardWidth: Math.round(b.width), drawingHeight: b.height,
+      viewportHeight: svg.parentElement.clientHeight, scrollHeight: svg.parentElement.scrollHeight,
+      intrinsic: svg.getAttribute('viewBox'), opener: !!document.querySelector('button[aria-haspopup="dialog"]'), dialogOpen: !!document.querySelector('dialog')?.open };
   })()`)
   report.before = before
   check('完成态有放大入口且未打开弹层', before.opener === true && before.dialogOpen === false, before)
   check('卡片里的图被约束在可读宽度内', before.cardWidth <= 730, before)
+  check('长图保留绘制高度并可在卡片内滚动', before.viewportHeight <= 520 && before.drawingHeight > 520 && before.scrollHeight > before.viewportHeight, before)
   await shot(sessionId, 'before.png')
 
   const opener = await rectOf(sessionId, 'button[aria-haspopup="dialog"]')

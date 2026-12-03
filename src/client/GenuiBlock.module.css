@@ -1913,9 +1913,7 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   justify-content: center;
 }
 .mermaid svg {
-  /* Both axes are capped: `max-width` stops a sparse diagram from becoming a
-     3000px-tall poster, `max-height` keeps a tall one on screen. The viewBox
-     keeps the aspect ratio, so the content letterboxes rather than stretches. */
+  /* Tall charts scroll inside the card at their normal aspect ratio. */
   width: 100%;
   max-width: 100%;
   height: auto;
