@@ -48,17 +48,20 @@ export function createGallerySpec(baseURL) {
     { type: 'visual', title: 'Seating preview', html: `
       <style>
         label { display: grid; grid-template-rows: 20px 32px; line-height: 20px }
-        input { width: 100%; height: 32px; margin: 0 }
+        input { width: 160px; max-width: 100%; height: 32px; margin: 0 }
         svg { display: block }
       </style>
-      <label>Seat size <input type="range" min="8" max="20" value="8"></label>
-      <svg viewBox="0 0 80 48" width="80" height="24" aria-label="Seat"><circle cx="40" cy="24" r="8"/></svg>
+      <label><span>Seat size <output></output></span><input type="range" min="8" max="20" value="8"></label>
+      <svg viewBox="0 0 80 48" width="80" height="0" aria-label="Seat"><circle cx="40" cy="24" r="8"/></svg>
       <script>
         const slider = document.querySelector('input')
-        slider.addEventListener('input', () => {
+        function draw() {
+          document.querySelector('output').value = slider.value
           document.querySelector('circle').setAttribute('r', slider.value)
           document.querySelector('svg').setAttribute('height', String(slider.valueAsNumber * 3))
-        })
+        }
+        slider.addEventListener('input', draw)
+        draw()
       </script>` },
   ] }
 }
@@ -206,29 +209,6 @@ export async function checkGalleryBrowser({ page, renderedRoot, artifactsDir,
   report.scenarios = []
   try {
     const initialInput = await checkInput('before-first-scenario')
-    // On supported replay hosts this is the real assistant's fence. The
-    // minimum host supplies the same gallery through its Markdown adapter.
-    const shell = renderedRoot.locator('[data-genui-visual] > iframe')
-    const visualHeight = () => read(shell, element => element.style.height)
-    await poll(visualHeight, value => value === '76px', 'Visual rendered its 52px control and 24px seat')
-    await dismiss()
-    await read(shell, element => element.scrollIntoView({ block: 'center' }))
-    // Deliver a real pointer to the slider. The public resize signal verifies
-    // its script updated the SVG even in browsers that keep nested frames in
-    // another process and do not expose them to Playwright frame locators.
-    const pointAtSlider = async end => {
-      const bounds = await shell.boundingBox({ timeout: remaining() })
-      assert.ok(bounds && bounds.width > 32, 'Visual must have a usable viewport')
-      const x = bounds.x + (end ? bounds.width - 6 : 6), y = bounds.y + 36
-      if (touchContext) await page.touchscreen.tap(x, y)
-      else await page.mouse.click(x, y)
-    }
-    await pointAtSlider(true)
-    await poll(visualHeight, value => value === '112px', 'Seat size 20 expands the SVG to 60px')
-    await pointAtSlider(false)
-    await poll(visualHeight, value => value === '76px', 'Seat size 8 shrinks the visual again')
-    assert.equal(await renderedRoot.locator('[data-genui-visual] input').count(), 0)
-    report.freeformVisual = { initialHeight: 76, enlargedHeight: 112, restoredHeight: 76 }
     const screenshot = async file => {
       const options = { path: join(artifactsDir, artifact(file)), timeout: remaining() }
       // Playwright 1.61.1 captureBeyondViewport can alter touch capability.
@@ -251,6 +231,32 @@ export async function checkGalleryBrowser({ page, renderedRoot, artifactsDir,
       })
       document.body.append(button)
     }, probeId), remaining(), 'create gallery background probe')
+    // Use trusted input on the installed frame, including when Chromium keeps
+    // the nested document in another process. The authored script changes the
+    // SVG and its measured height is observable through the public renderer.
+    const shell = renderedRoot.locator('[data-genui-visual] > iframe')
+    const visualHeight = () => read(shell, element => element.style.height)
+    await poll(visualHeight, value => value === '76px', 'The drawing script initialized its 24px seat')
+    report.freeformVisual = { initialHeight: 76, inputs: [] }
+    await dismiss()
+    await read(shell, el => el.scrollIntoView({ behavior: 'instant', block: 'center' }))
+    const pointAtSlider = async x => {
+      const options = { position: { x, y: 36 }, timeout: remaining() }
+      if (touchContext) await shell.tap(options)
+      else await shell.click(options)
+      report.freeformVisual.inputs.push(await read(shell, (el, point) => {
+        const box = el.getBoundingClientRect()
+        return { x: point.x, y: point.y, frameLeft: box.left, frameTop: box.top,
+          hit: document.elementFromPoint(box.left + point.x, box.top + point.y)?.tagName,
+          focused: document.activeElement === el }
+      }, options.position))
+    }
+    await pointAtSlider(155)
+    await poll(visualHeight, value => value === '112px', 'Seat size 20 expands the SVG to 60px')
+    await pointAtSlider(5)
+    await poll(visualHeight, value => value === '76px', 'Seat size 8 shrinks the visual again')
+    assert.equal(await renderedRoot.locator('[data-genui-visual] input').count(), 0)
+    Object.assign(report.freeformVisual, { enlargedHeight: 112, restoredHeight: 76 })
     const carousel = renderedRoot.getByRole('region', { name: CAROUSEL, exact: true })
     const track = carousel.getByRole('group', { name: CAROUSEL, exact: true })
     const gallery = renderedRoot.getByRole('region', { name: TITLE, exact: true })
