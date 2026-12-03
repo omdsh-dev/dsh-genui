@@ -6,7 +6,7 @@ import { processGenuiSpec } from '../src/client/guard.ts'
 import { VISUAL_BRIDGE } from '../src/client/blocks/visual-document.ts'
 import { createGenuiArtifact } from '../src/client/artifact/create.ts'
 import { createStandaloneHtmlDocument } from '../src/client/artifact/html.ts'
-import { artifactFromDocument, cspFromDocument, parseHtml } from './helpers/standalone.ts'
+import { artifactFromDocument, cspFromDocument, decodeBase64Text, parseHtml } from './helpers/standalone.ts'
 import { MarkdownText } from './genui-markdown.tsx'
 import type { GenuiSpec } from '../src/client/spec.ts'
 
@@ -43,8 +43,10 @@ describe('freeform visual', () => {
       expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
       expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer')
     }
-    expect(cspFromDocument(shell)['frame-src']).toEqual(['about:'])
-    const content = parseHtml(inner.getAttribute('srcdoc')!)
+    expect(cspFromDocument(shell)['frame-src']).toEqual(['data:'])
+    const source = inner.getAttribute('src')!
+    expect(source).toMatch(/^data:text\/html;charset=utf-8;base64,/)
+    const content = parseHtml(decodeBase64Text(source.split(',')[1]))
     expect(content.querySelector('details')?.textContent).toBe('Seat 12South gate')
     expect(cspFromDocument(content)['connect-src']).toEqual(["'none'"])
     expect(cspFromDocument(content)['frame-src']).toEqual(["'none'"])
@@ -77,7 +79,7 @@ describe('freeform visual', () => {
     const bundles = new Map([['standalone-runtime.js', new Uint8Array()]])
     const doc = parseHtml(createStandaloneHtmlDocument(artifact, bundles))
     expect(artifactFromDocument(doc)).toEqual(artifact)
-    expect(cspFromDocument(doc)['frame-src']).toEqual(['about:'])
+    expect(cspFromDocument(doc)['frame-src']).toEqual(['about:', 'data:'])
     const ordinary = createGenuiArtifact({ items: [{ type: 'text', content: 'Hi' }] })
     expect(cspFromDocument(parseHtml(createStandaloneHtmlDocument(ordinary, bundles)))['frame-src']).toBeUndefined()
   })

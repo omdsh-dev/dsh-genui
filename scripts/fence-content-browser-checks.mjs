@@ -93,6 +93,16 @@ export async function runFenceContentBrowserChecks({ page, artifactsDir }) {
     assert.equal(await fixture.locator('[data-genui-visual] input').count(), 0)
   } catch (error) {
     if (blockedDirectives.size) console.error('Blocked browser policy directives:', [...blockedDirectives].join(', '))
+    const [frame] = await fixture.locator('[data-genui-visual] > iframe').elementHandles()
+    if (frame) {
+      const shell = await frame.contentFrame()
+      for (const child of shell?.childFrames() ?? []) {
+        const state = await child.evaluate(() => ({
+          protocol: location.protocol, scripts: document.scripts.length, inputs: document.querySelectorAll('input').length,
+        })).catch(() => 'detached')
+        console.error('Visual document at failure:', state)
+      }
+    }
     throw error
   } finally {
     page.off('console', observePolicy)
