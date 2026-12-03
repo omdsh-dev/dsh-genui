@@ -39,11 +39,11 @@ export interface Attach {
 const R = 8 // elbow radius (r=6 minimum allowed for tight layouts)
 
 /** Edge-label typography shared by layout and SVG rendering. */
-export const EDGE_LABEL_FONT_SIZE = 8
-export const EDGE_LABEL_LETTER_SPACING = 0.5
-const EDGE_LABEL_HORIZONTAL_PADDING = 4
-const EDGE_LABEL_LATIN_ADVANCE = EDGE_LABEL_FONT_SIZE * 0.6
-const EDGE_LABEL_WIDE_ADVANCE = EDGE_LABEL_FONT_SIZE
+export const EDGE_LABEL_FONT_SIZE = 10.5
+export const EDGE_LABEL_LETTER_SPACING = 0.2
+const EDGE_LABEL_HORIZONTAL_PADDING = 8
+const EDGE_LABEL_LATIN_ADVANCE = EDGE_LABEL_FONT_SIZE * 0.62
+const EDGE_LABEL_WIDE_ADVANCE = EDGE_LABEL_FONT_SIZE * 1.05
 const EDGE_LABEL_SEGMENTER = typeof Intl.Segmenter === 'undefined'
   ? undefined
   : new Intl.Segmenter('en', { granularity: 'grapheme' })
@@ -112,10 +112,36 @@ export function attachPoint(box: Box, toward: Box, prefer: Port | undefined): At
   if (prefer === 'right') return { x: box.x + box.w, y: box.y + box.h / 2, port: 'right' }
   if (prefer === 'top') return { x: box.x + box.w / 2, y: box.y, port: 'top' }
   if (prefer === 'bottom') return { x: box.x + box.w / 2, y: box.y + box.h, port: 'bottom' }
+
+  const horizSeparated = toward.x >= box.x + box.w || box.x >= toward.x + toward.w
+  const vertSeparated = toward.y >= box.y + box.h || box.y >= toward.y + toward.h
+
   const c = centerOf(box)
   const t = centerOf(toward)
   const dx = t.x - c.x
   const dy = t.y - c.y
+
+  if (vertSeparated && !horizSeparated) {
+    return dy >= 0
+      ? { x: box.x + box.w / 2, y: box.y + box.h, port: 'bottom' }
+      : { x: box.x + box.w / 2, y: box.y, port: 'top' }
+  }
+  if (horizSeparated && !vertSeparated) {
+    return dx >= 0
+      ? { x: box.x + box.w, y: box.y + box.h / 2, port: 'right' }
+      : { x: box.x, y: box.y + box.h / 2, port: 'left' }
+  }
+  if (vertSeparated && horizSeparated) {
+    // Prefer vertical ports between stacked rows unless horizontal distance dominates strongly.
+    if (Math.abs(dx) > Math.abs(dy) * 1.8) {
+      return dx >= 0
+        ? { x: box.x + box.w, y: box.y + box.h / 2, port: 'right' }
+        : { x: box.x, y: box.y + box.h / 2, port: 'left' }
+    }
+    return dy >= 0
+      ? { x: box.x + box.w / 2, y: box.y + box.h, port: 'bottom' }
+      : { x: box.x + box.w / 2, y: box.y, port: 'top' }
+  }
   if (Math.abs(dx) >= Math.abs(dy)) {
     return dx >= 0
       ? { x: box.x + box.w, y: box.y + box.h / 2, port: 'right' }
@@ -129,7 +155,7 @@ export function attachPoint(box: Box, toward: Box, prefer: Port | undefined): At
 /**
  * Build an orthogonal path between two attach points. Same-axis endpoints use
  * a straight segment (the one sanctioned case); every bend is a quarter arc
- * of radius R.
+ * of radius R with proper directional signs.
  */
 export function orthogonalPath(a: Attach, b: Attach): string {
   if (a.x === b.x) return `M ${a.x} ${a.y} L ${b.x} ${b.y}`
@@ -137,28 +163,30 @@ export function orthogonalPath(a: Attach, b: Attach): string {
 
   const horizA = a.port === 'left' || a.port === 'right'
   const horizB = b.port === 'left' || b.port === 'right'
+  const dirX = b.x >= a.x ? 1 : -1
+  const dirY = b.y >= a.y ? 1 : -1
 
   // Horizontal exit + horizontal entry: two elbows through the midpoint x.
   if (horizA && horizB) {
     const midX = (a.x + b.x) / 2
-    const dirA = a.port === 'right' ? 1 : -1
-    return `M ${a.x} ${a.y} H ${midX - dirA * R} Q ${midX} ${a.y} ${midX} ${a.y + R} V ${b.y - R} Q ${midX} ${b.y} ${midX + R} ${b.y} H ${b.x}`
+    const r = Math.min(R, Math.abs(midX - a.x), Math.abs(b.y - a.y) / 2)
+    return `M ${a.x} ${a.y} H ${midX - dirX * r} Q ${midX} ${a.y} ${midX} ${a.y + dirY * r} V ${b.y - dirY * r} Q ${midX} ${b.y} ${midX + dirX * r} ${b.y} H ${b.x}`
   }
 
   // Vertical exit + vertical entry: two elbows through the midpoint y.
   if (!horizA && !horizB) {
     const midY = (a.y + b.y) / 2
-    const dirA = a.port === 'bottom' ? 1 : -1
-    return `M ${a.x} ${a.y} V ${midY - dirA * R} Q ${a.x} ${midY} ${a.x + R} ${midY} H ${b.x - R} Q ${b.x} ${midY} ${b.x} ${midY + R} V ${b.y}`
+    const r = Math.min(R, Math.abs(midY - a.y), Math.abs(b.x - a.x) / 2)
+    return `M ${a.x} ${a.y} V ${midY - dirY * r} Q ${a.x} ${midY} ${a.x + dirX * r} ${midY} H ${b.x - dirX * r} Q ${b.x} ${midY} ${b.x} ${midY + dirY * r} V ${b.y}`
   }
 
-  // Mixed exit/entry: one orthogonal bend, then travel along the entry axis.
+  // Mixed exit/entry: one orthogonal bend toward the target axis.
   if (horizA) {
-    const dirA = a.port === 'right' ? 1 : -1
-    return `M ${a.x} ${a.y} H ${a.x + dirA * R * 2} Q ${a.x + dirA * R * 2} ${a.y} ${a.x + dirA * R * 2} ${b.y} V ${b.y} H ${b.x}`
+    const r = Math.min(R, Math.abs(b.x - a.x), Math.abs(b.y - a.y))
+    return `M ${a.x} ${a.y} H ${b.x - dirX * r} Q ${b.x} ${a.y} ${b.x} ${a.y + dirY * r} V ${b.y}`
   }
-  const dirA = a.port === 'bottom' ? 1 : -1
-  return `M ${a.x} ${a.y} V ${a.y + dirA * R * 2} Q ${a.x} ${a.y + dirA * R * 2} ${b.x} ${a.y + dirA * R * 2} H ${b.x} V ${b.y}`
+  const r = Math.min(R, Math.abs(b.x - a.x), Math.abs(b.y - a.y))
+  return `M ${a.x} ${a.y} V ${b.y - dirY * r} Q ${a.x} ${b.y} ${a.x + dirX * r} ${b.y} H ${b.x}`
 }
 
 /**
@@ -191,11 +219,9 @@ export function labelGeometry(a: Attach, b: Attach): { cx: number; cy: number; m
   const cx = (a.x + b.x) / 2
   const cy = (a.y + b.y) / 2
   const vertical = Math.abs(a.x - b.x) < Math.abs(a.y - b.y)
-  if (vertical) {
-    const side = b.x >= a.x ? 1 : -1
-    return { cx: cx + side * 16, cy, maskY: cy - 6, vertical }
-  }
-  return { cx, cy, maskY: cy - 20, vertical }
+  // Center the pill cleanly on the connector midpoint so it stays inside the
+  // allocated row/column channel without jumping into neighboring boxes.
+  return { cx, cy, maskY: cy - 6, vertical }
 }
 
 /** Hop / bridge arc for a crossing connector (applied to the less important edge). */
@@ -203,4 +229,76 @@ export function bridgePath(cx: number, cy: number, horizontal: boolean): string 
   return horizontal
     ? `M ${cx - 8} ${cy} a 8,8 0 0,1 16,0`
     : `M ${cx} ${cy - 8} a 8,8 0 0,0 0,16`
+}
+
+/** Break an orthogonal route between `a` and `b` into axis-aligned polyline vertices. */
+function orthogonalPoints(a: Attach, b: Attach): Point[] {
+  if (a.x === b.x || a.y === b.y) return [{ x: a.x, y: a.y }, { x: b.x, y: b.y }]
+  const horizA = a.port === 'left' || a.port === 'right'
+  const horizB = b.port === 'left' || b.port === 'right'
+  if (horizA && horizB) {
+    const midX = (a.x + b.x) / 2
+    return [{ x: a.x, y: a.y }, { x: midX, y: a.y }, { x: midX, y: b.y }, { x: b.x, y: b.y }]
+  }
+  if (!horizA && !horizB) {
+    const midY = (a.y + b.y) / 2
+    return [{ x: a.x, y: a.y }, { x: a.x, y: midY }, { x: b.x, y: midY }, { x: b.x, y: b.y }]
+  }
+  if (horizA) return [{ x: a.x, y: a.y }, { x: b.x, y: a.y }, { x: b.x, y: b.y }]
+  return [{ x: a.x, y: a.y }, { x: a.x, y: b.y }, { x: b.x, y: b.y }]
+}
+
+/** True when an axis-aligned segment intersects `box` (inflated by `pad`). */
+function segmentHitsBox(p1: Point, p2: Point, box: Box, pad = 2): boolean {
+  const minX = Math.min(p1.x, p2.x)
+  const maxX = Math.max(p1.x, p2.x)
+  const minY = Math.min(p1.y, p2.y)
+  const maxY = Math.max(p1.y, p2.y)
+  return (
+    maxX > box.x - pad
+    && minX < box.x + box.w + pad
+    && maxY > box.y - pad
+    && minY < box.y + box.h + pad
+  )
+}
+
+/** True when the default orthogonal route between `from` and `to` cuts through any obstacle node. */
+export function edgeHitsObstacles(from: Box, to: Box, obstacles: readonly Box[]): boolean {
+  if (obstacles.length === 0) return false
+  const { a, b } = routeEdge(from, to)
+  const pts = orthogonalPoints(a, b)
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p1 = pts[i]!
+    const p2 = pts[i + 1]!
+    if (obstacles.some(box => segmentHitsBox(p1, p2, box))) return true
+  }
+  return false
+}
+
+/** Detour an obstructed vertical/skip-layer edge through an outer corridor at `corridorX`. */
+export function routeCorridorRight(from: Box, to: Box, corridorX: number): { d: string; labelCx: number; labelCy: number } {
+  const ax = from.x + from.w
+  const ay = from.y + from.h / 2
+  const bx = to.x + to.w
+  const by = to.y + to.h / 2
+  const dirY = by >= ay ? 1 : -1
+  const r = Math.max(0, Math.min(R, corridorX - Math.max(ax, bx), Math.abs(by - ay) / 2))
+  const d = r > 0
+    ? `M ${ax} ${ay} H ${corridorX - r} Q ${corridorX} ${ay} ${corridorX} ${ay + dirY * r} V ${by - dirY * r} Q ${corridorX} ${by} ${corridorX - r} ${by} H ${bx}`
+    : `M ${ax} ${ay} H ${corridorX} V ${by} H ${bx}`
+  return { d, labelCx: corridorX, labelCy: (ay + by) / 2 }
+}
+
+/** Detour an obstructed horizontal/same-row edge through a bottom corridor at `corridorY`. */
+export function routeCorridorBottom(from: Box, to: Box, corridorY: number): { d: string; labelCx: number; labelCy: number } {
+  const ax = from.x + from.w / 2
+  const ay = from.y + from.h
+  const bx = to.x + to.w / 2
+  const by = to.y + to.h
+  const dirX = bx >= ax ? 1 : -1
+  const r = Math.max(0, Math.min(R, corridorY - Math.max(ay, by), Math.abs(bx - ax) / 2))
+  const d = r > 0
+    ? `M ${ax} ${ay} V ${corridorY - r} Q ${ax} ${corridorY} ${ax + dirX * r} ${corridorY} H ${bx - dirX * r} Q ${bx} ${corridorY} ${bx} ${corridorY - r} V ${by}`
+    : `M ${ax} ${ay} V ${corridorY} H ${bx} V ${by}`
+  return { d, labelCx: (ax + bx) / 2, labelCy: corridorY }
 }
