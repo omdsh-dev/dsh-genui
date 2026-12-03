@@ -4,6 +4,7 @@ import { cleanup, render } from '@testing-library/react'
 import { init, setPlatformAPI, type ECharts, type EChartsOption } from 'echarts'
 import { EChartNode } from '../src/client/EChartNode.tsx'
 import { createChart } from '../src/client/echarts-lazy.ts'
+import type { GenuiEChart } from '../src/client/spec.ts'
 
 vi.mock('../src/client/echarts-lazy.ts', () => ({ createChart: vi.fn() }))
 
@@ -38,11 +39,57 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   document.body.style.removeProperty('--dsh-content-font-size')
+  document.body.removeAttribute('data-ds-dark-theme')
+  for (const token of ['label-primary', 'label-secondary', 'label-tertiary', 'border-l1']) {
+    document.body.style.removeProperty('--dsw-alias-' + token)
+  }
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
 describe('EChartNode: host content font changes', () => {
+  it.each(['preset', 'custom'] as const)('retains zoom and selected series when a %s chart changes theme', async kind => {
+    const chart = init(null, null, { renderer: 'svg', ssr: true, width: 600, height: 300 })
+    const setOption = vi.fn((option: unknown, notMerge?: boolean) => chart.setOption(option as EChartsOption, notMerge))
+    vi.mocked(createChart).mockImplementation((_el, option) => {
+      setOption(option)
+      return Promise.resolve({ setOption, resize: () => chart.resize(), dispose: () => chart.dispose() })
+    })
+    const series = ['A', 'B'].map(label => ({ label, data: [{ label: 'one', value: 1 }, { label: 'two', value: 2 }] }))
+    const node: GenuiEChart = kind === 'preset' ? { type: 'echart', preset: 'bigline', series } : {
+      type: 'echart', option: {
+        textStyle: { fontFamily: 'serif' }, legend: [{ textStyle: { fontWeight: 'bold' }, selected: { A: true, B: true } }],
+        xAxis: [{ type: 'category', data: ['one', 'two'], axisLine: { lineStyle: { width: 3 } } }],
+        yAxis: { type: 'value', axisLabel: { color: '#c24' } }, dataZoom: [{ type: 'inside', start: 0, end: 100 }],
+        series: series.map(s => ({ type: 'line', name: s.label, data: [1, 2] })),
+      },
+    }
+    render(<EChartNode node={node} />)
+    await vi.waitFor(() => expect(setOption).toHaveBeenCalledTimes(2))
+    chart.dispatchAction({ type: 'legendUnSelect', name: 'A' })
+    chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: 20, end: 70 })
+    for (const token of ['label-primary', 'label-secondary', 'label-tertiary']) {
+      document.body.style.setProperty('--dsw-alias-' + token, '#eeeeee')
+    }
+    document.body.style.setProperty('--dsw-alias-border-l1', '#778899')
+    document.body.setAttribute('data-ds-dark-theme', '')
+    await vi.waitFor(() => expect(setOption).toHaveBeenCalledTimes(3))
+    const live = chart.getOption()
+    expect(live).toMatchObject({
+      legend: [{ selected: { A: false, B: true }, textStyle: { color: '#eeeeee' } }],
+      xAxis: [{ axisLabel: { color: '#eeeeee' }, axisLine: { lineStyle: { color: '#778899' } } }],
+      series: [{ data: [1, 2] }, { data: [1, 2] }],
+    })
+    expect(live.dataZoom).toEqual(expect.arrayContaining([expect.objectContaining({ start: 20, end: 70 })]))
+    if (kind === 'custom') {
+      expect(live).toMatchObject({
+        textStyle: { fontFamily: 'serif', color: '#eeeeee' },
+        legend: [{ textStyle: { fontWeight: 'bold' } }],
+        xAxis: [{ axisLine: { lineStyle: { width: 3 } } }], yAxis: [{ axisLabel: { color: '#c24' } }],
+      })
+    }
+  })
+
   it('updates font sizes while preserving legend selections and data zoom', async () => {
     const chart: ECharts = init(null, null, { renderer: 'svg', ssr: true, width: 600, height: 300 })
     const setOption = vi.fn((option: unknown, notMerge?: boolean) => chart.setOption(option as EChartsOption, notMerge))

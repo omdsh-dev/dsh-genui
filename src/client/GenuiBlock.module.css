@@ -715,6 +715,7 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 .card .stat .statSpark {
   width: 100%;
   margin: 6px 0 0;
+  padding-top: 0;
 }
 /* Hero stat: one number is the answer's anchor (use it once per fence). */
 .statHero { padding: 18px 20px 20px; }
@@ -2830,12 +2831,13 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
   color: var(--dsw-alias-label-primary);
 }
 .blocksRows { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; row-gap: var(--dsl-g-gap-xs); column-gap: var(--dsl-g-gap-sm); min-width: 0; }
-.blocksRows:has(.blocksRowLabel) { grid-template-columns: max-content minmax(0, 1fr); }
+/* Labels share a column. Leave at least half of a narrow chart for its cells. */
+.blocksRows:has(.blocksRowLabel) { grid-template-columns: fit-content(50%) minmax(0, 1fr); }
 .blocksRow { display: contents; }
 .blocksRowLabel {
   grid-column: 1;
-  min-width: 3.2em;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--dsl-g-font-meta);
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
@@ -2843,7 +2845,7 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
 .blocksCells {
   grid-column: 1;
   display: grid;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 .blocksRows:has(.blocksRowLabel) .blocksCells {
