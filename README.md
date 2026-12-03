@@ -141,6 +141,8 @@ dsh-genui Capabilities
 - **Graceful Fallback**: If the plugin is absent or disabled, fences degrade cleanly to standard Markdown code blocks without breaking the chat history.
 
 ### 2. 🎨 30+ Component Ecosystem
+- **Freeform visual (`visual`)**. The model can lay out a ticket, preview an interface, draw a diagram or build a small interactive tool directly in a reply. Each visual takes a self-contained HTML fragment with inline CSS, SVG and optional JavaScript.
+  - The poster editor in the component anthology lets you edit the title, switch palettes and motifs, adjust line density and preview the result. [Component anthology](https://omdsh-dev.github.io/dsh-genui/anthology.html) · [Prototype source](src/client/examples/poster-studio.ts)
 - **Display & Typography**: Hero banner, Stat cards (`stat` with eyebrow labels, deltas, and sparklines), Tables, Timelines, Code Diffs, Step progress, File trees (interactive expand/collapse), Callouts, and Badges.
 - **Content Font Size**: Card typography grows with the host's Appearance → Content Font Size setting above 17px. At 17px or below, each component keeps its existing size. Standalone HTML exports keep their existing sizes.
 - **Advanced Tables**:
@@ -178,7 +180,7 @@ dsh-genui Capabilities
   - **Achievements**: Unlock 12 built-in local exploration badges as you interact with various components.
 
 ### 6. 🛡️ Sandboxing, Guards & Self-Healing
-- **Security by Design**: Strictly whitelisted JSON components; zero script injection or `eval`; **strict prohibition of passwords or secret collection**.
+- GenUI validates component fields. A `visual` runs its markup and scripts in a sandboxed document isolated from the chat. GenUI prohibits requests for passwords and secrets.
 - **Same-Turn Fence Steering**: If a generated fence fails validation, diagnostic errors are fed back to the model within the **same turn** so it can self-correct (can be disabled via `fenceFeedback: false`).
 - **Resilient Fallbacks**: Malformed nodes are safely discarded while siblings render normally (single node errors never crash the fence); Mermaid syntax glitches are automatically repaired.
 

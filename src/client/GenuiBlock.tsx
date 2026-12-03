@@ -1,7 +1,8 @@
 /**
  * GenuiBlock: renders a declarative GenUI spec (from a ```dsh-ui fence in an
  * assistant reply) as real interactive components inline in the conversation.
- * The component tree is white-listed and mapped to DOM directly — no raw HTML.
+ * Each whitelisted node owns its renderer. Freeform markup stays in the
+ * visual node's sandboxed document.
  * The block shell holds the shared interaction state (answers registry,
  * durable localStorage persistence, action debounce); the per-family
  * components live in src/client/blocks/*.

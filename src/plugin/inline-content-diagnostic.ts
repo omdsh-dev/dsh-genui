@@ -174,6 +174,7 @@ export function collectInlineContentWarnings(spec: GenuiSpec): InlineContentWarn
       case 'diagram':
       case 'scene3d':
       case 'svg':
+      case 'visual':
         check(node.title, `${path}.title`)
         break
       case 'copy':

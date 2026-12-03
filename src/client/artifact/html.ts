@@ -105,7 +105,8 @@ export function createStandaloneHtmlDocument(
 ): string {
   const htmlArtifact = { ...artifact, spec: resolveMediaUrls(artifact.spec, baseURI) }
   const encodedArtifact = bytesToBase64(new TextEncoder().encode(JSON.stringify(htmlArtifact)))
-  const engines = artifactPortabilityAssets(artifact).map(name => {
+  const portability = analyzeGenuiPortability(artifact.spec)
+  const engines = portability.requiredAssets.map(name => {
     const bytes = bundles.get(`${name}.js`)
     if (bytes === undefined) throw new GenuiExportError('asset-fetch-failed', `${name}.js: bundle unavailable`)
     return bundleElement(name, bytes)
@@ -113,6 +114,7 @@ export function createStandaloneHtmlDocument(
   const runtime = bundles.get('standalone-runtime.js')
   if (runtime === undefined) throw new GenuiExportError('runtime-fetch-failed', 'standalone-runtime.js: bundle unavailable')
   const csp = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    + (portability.hasVisual ? '; frame-src about:' : '')
   return `<!doctype html>
 <html lang="${artifact.presentation.locale === 'zh' ? 'zh-CN' : 'en'}">
 <head>
@@ -131,11 +133,6 @@ export function createStandaloneHtmlDocument(
   <script>${bootstrapSource()}</script>
 </body>
 </html>`
-}
-
-/** 返回 artifact 所需图形引擎名称。 */
-function artifactPortabilityAssets(artifact: GenuiArtifactV1): GenuiStandaloneAsset[] {
-  return analyzeGenuiPortability(artifact.spec).requiredAssets
 }
 
 /**

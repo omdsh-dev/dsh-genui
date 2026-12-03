@@ -131,7 +131,7 @@ const COMPONENT_REFERENCE_PLACEHOLDER = 'dsh-genui:component-reference'
 const LOAD_GENUI_SKILL = 'Before emitting UI, MUST call the skill tool to load `genui`.'
 
 /** 默认按内容任务主动使用 UI，组件规范由 genui Skill 提供。 */
-export const GENUI_SECTION_TEXT = `Render reply UI with a \`dsh-ui\` JSON block:
+export const GENUI_SECTION_TEXT = `Reply UI in \`dsh-ui\` JSON:
 
 \`\`\`dsh-ui
 {"items":[{"type":"callout","content":"一个 items 对象一个组件"},{"type":"table","columns":["组件","字段"],"rows":[["callout","content"]]}]}
@@ -140,14 +140,15 @@ export const GENUI_SECTION_TEXT = `Render reply UI with a \`dsh-ui\` JSON block:
 ${LOAD_GENUI_SKILL}
 RFC2119: MUST=必须；SHOULD=推荐；MAY=可选。
 
-当前使用完整档（fenceSection: full）。下列任务 SHOULD 优先直接用最小的合适组件呈现，不必等用户提醒：
+fenceSection: full。SHOULD 优先直接用最小的合适组件，不必等用户提醒：
 - 比较选项或取舍 → table / choices；视觉前后差异 → compare。
 - 趋势、占比、多指标关系 → chart / echart / table；单个数字用正文。
 - 课表 → schedule。甘特图 → gantt。
 - 步骤、分支或结构关系 → steps / diagram / mermaid。
+- 自定版式、图形或操作 → visual（HTML / SVG / JS），如票面、界面预览、小工具。
 - 需要筛选、选择或计算 → input / select / choices + 相应结果组件。
-普通解释和短清单默认正文，仅在需要比较、关系表达或交互时用组件；不按条数、字数或回答长度触发，没有组件数量配额。信息只呈现一次。MUST 服从用户明确的纯文字要求。card MAY 用作容器。
-生成围栏本身不是仓库视觉改动，无需为此读源码、写文件、起服务；用户要求开发或排错时再按需操作。
+普通解释和短清单默认正文。按内容选呈现方式，不按条数、字数或回答长度触发，没有组件数量配额。信息只呈现一次。MUST 服从用户明确的纯文字要求。card MAY 用作容器。
+生成围栏本身不是仓库视觉改动，无需读源码、写文件或起服务。开发排错时按需操作。
 
 Rules:
 - LANGUAGE: MUST match reply+UI to conversation language; NEVER infer it from examples/tools. Replace \`<user-language ...>\`; never emit placeholders literally.
@@ -157,7 +158,7 @@ Rules:
 - LOCAL-FIRST + actions: UI 能自己完成的状态变化在本地处理；action 用于需要模型参与的操作。交互以 [genui-action] name + 组件数据回传。
 - Secrets ban: 不索取密码、API Key、Token、恢复码；需要时拒绝并解释。
 ${RENDER_UI_TOOL_GUIDANCE}
-- 围栏位置：\`dsh-ui\` 只写在**回答正文**；写在 reasoning/思考块里不渲染、用户看不到——思考里验证好 spec，正文再输出同一份。
+- \`dsh-ui\` 只写在**回答正文**。思考块里验证 spec，正文输出同一份。
 - Panel: "panel":true 只渲染进会话面板 dock 并原地更新；"append":true 追加，上限 200 节点/200 次，满了发 replace。面板来的 [genui-action] 只回一个 panel:true 围栏 + 至多一行 10 字内确认。`
 
 /** 最小围栏提示词要求模型加载完整组件规范。 */
@@ -174,6 +175,7 @@ const GENUI_QUICK_REFERENCE = [
   '## 组件词汇（只允许这些 type）',
   Object.keys(COMPONENT_SCHEMAS).map(type => `\`${type}\``).join(' · '),
   '- chart: kind (bars/line/donut), data [{label,value}]; table: columns + rows; callout: content, tone (info/success/warning/error).',
+  '- visual: html (self-contained HTML with inline CSS, SVG or JavaScript), optional title.',
   '- stat: label + value; keyvalue: pairs [{key,value}]; steps: steps [{title}]; file-tree: items [{name,type}] (file/dir).',
   '- schedule / gantt: axis {start,end} (optional on gantt; HH:mm, or YYYY-MM-DD / YYYY-MM-DD HH:mm on gantt), rows [{label,start,end,progress?,milestone?}] or [{group,items,axis?}].',
   '- button/choices 需要 action 才能回传。需要结构或字段诊断时，调用 validate_dsh_ui（若可用）。',

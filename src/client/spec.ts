@@ -2,8 +2,8 @@
  * GenUI spec language: the declarative component tree a model emits inside a
  * ```dsh-ui fence in its reply, which GenuiBlock renders as real interactive
  * UI inline in the conversation. The vocabulary is a white list — the renderer
- * maps each node to DOM directly, with no arbitrary-HTML path (same
- * untrusted-output stance as MarkdownText).
+ * maps each node to a known renderer. The visual node owns an isolated
+ * browser document for model-authored HTML, outside the host DOM.
  *
  * v1 interactivity is client-side only: buttons, tabs, checkboxes, and inputs
  * are operable, but events do NOT flow back to the model.
@@ -96,6 +96,7 @@ export type GenuiNode = (
   | GenuiCopy
   | GenuiMermaid
   | GenuiSvg
+  | GenuiVisual
   | GenuiScene3D
   | GenuiMap
   | GenuiTimeline
@@ -1012,6 +1013,13 @@ export interface GenuiSvg {
   code: string
   title?: string
   height?: number
+}
+
+/** A freeform, self-contained HTML fragment in its own browsing context. */
+export interface GenuiVisual {
+  type: 'visual'
+  html: string
+  title?: string
 }
 
 /** Mermaid diagram: flowchart/sequence/class/gantt source rendered lazily. */

@@ -18,6 +18,7 @@ const COMPUTED_TEMPLATE_FIELDS: Record<string, ReadonlySet<string>> = {
   audio: new Set(['alt']),
   video: new Set(['alt']),
   svg: new Set(['title']),
+  visual: new Set(['title']),
   badge: new Set(['label']),
   hero: new Set(['title', 'subtitle', 'value', 'label', 'delta']),
   stat: new Set(['label', 'value', 'delta']),

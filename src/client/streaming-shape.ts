@@ -53,7 +53,7 @@ const SHAPE_BY_TYPE: Readonly<Record<string, SkeletonShape>> = {
   arrow: 'control', breadcrumb: 'control', copy: 'control',
   // Hairlines carry no content; a rule says "a line arrives here".
   divider: 'rule', spacer: 'rule',
-  hero: 'media', carousel: 'media', map: 'media', svg: 'media',
+  hero: 'media', carousel: 'media', map: 'media', svg: 'media', visual: 'media',
   blocks: 'card', grid: 'card', 'entity-card': 'card',
   'x-post': 'card', 'linkedin-post': 'card',
 }
