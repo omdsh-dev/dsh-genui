@@ -194,7 +194,7 @@ describe('genui:fence section', () => {
         const text = assembly.sections.find(section => section.name === 'genui:fence')!.text
         expect(text).toContain('fenceSection: full')
         expect(text).toContain('不必等用户提醒')
-        for (const component of ['table', 'chart', 'diagram', 'compare', 'input']) expect(text).toContain(component)
+        for (const component of ['table', 'chart', 'diagram', 'compare', 'input', 'visual']) expect(text).toContain(component)
         expect(text).toContain('MUST 服从用户明确的纯文字要求')
         expect(text).toContain('SHOULD 优先直接用最小的合适组件')
         expect(text).toContain('普通解释和短清单默认正文')

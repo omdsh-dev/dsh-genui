@@ -53,6 +53,23 @@ export async function runFenceContentBrowserChecks({ page, artifactsDir }) {
     assert.equal(await fixture.locator('p').textContent(), suffix)
     assert.equal(await page.evaluate(() => window.genuiTailExecuted), undefined)
     await fixture.screenshot({ path: join(artifactsDir, 'fence-content-corrected.png') })
+
+    // A visual can combine ordinary HTML with a locally interactive drawing.
+    // Exercise the authored document through the installed fence and both frames.
+    const visual = { items: [{ type: 'visual', title: 'Seating preview', html: `
+      <label>Seat size <input type="range" min="8" max="20" value="8"></label>
+      <svg viewBox="0 0 80 48" width="80" aria-label="Seat"><circle cx="40" cy="24" r="8"/></svg>
+      <script>
+        const slider = document.querySelector('input')
+        slider.addEventListener('input', () => document.querySelector('circle').setAttribute('r', slider.value))
+      </script>` }] }
+    await raw.evaluate((pre, json) => { pre.textContent = json }, JSON.stringify(visual))
+    const shell = fixture.frameLocator('[data-genui-visual] > iframe')
+    const content = shell.frameLocator('iframe')
+    await content.getByRole('slider', { name: 'Seat size' }).press('End')
+    assert.equal(await content.locator('circle').getAttribute('r'), '20')
+    assert.equal(await fixture.locator('p').textContent(), suffix)
+    assert.equal(await fixture.locator('[data-genui-visual] input').count(), 0)
   } finally {
     await fixture.evaluate(row => row.remove())
   }

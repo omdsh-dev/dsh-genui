@@ -1,0 +1,10 @@
+.frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  color: var(--dsw-alias-label-primary, CanvasText);
+  font-size: var(--dsl-g-font-body, 14px);
+  color-scheme: light;
+}
+
+:global(body[data-ds-dark-theme]) .frame { color-scheme: dark; }

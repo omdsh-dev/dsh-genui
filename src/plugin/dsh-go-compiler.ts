@@ -194,6 +194,7 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
         return stack([text([item.author.name,item.author.headline].filter(Boolean).join(' · ')),text(item.text.slice(0,2000)),{type:'text',tone:'muted',text:fold.truncated ? en ? `≈ First ${fold.visibleChars} of ${fold.totalChars} characters visible before "see more" (estimate; LinkedIn doesn't publish the cut-off)`:`≈ “see more”前可见 ${fold.totalChars} 字符中的前 ${fold.visibleChars} 个（估算；LinkedIn 未公布折叠位置）`:en ? `≈ No "see more" fold (estimate; LinkedIn doesn't publish the cut-off)`:'≈ 全文可见，无“see more”（估算；LinkedIn 未公布折叠位置）'}])
       }
       case 'code': return text(item.code)
+      case 'visual': return labeled(item.title, unsupported(key, en ? 'open this visual in the web conversation' : '请在网页版对话中查看自由展示区'))
       case 'json': return text(JSON.stringify(item.value,null,2))
       case 'avatar': return text(item.name)
       case 'breadcrumb': return text(item.items.join(' › '))
