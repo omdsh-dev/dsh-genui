@@ -46,11 +46,19 @@ export function createGallerySpec(baseURL) {
       { src: new URL('/missing.svg', origin).href, alt: 'Gallery missing', caption: 'Deliberate local 404' },
     ] },
     { type: 'visual', title: 'Seating preview', html: `
+      <style>
+        label { display: grid; grid-template-rows: 20px 32px; line-height: 20px }
+        input { width: 100%; height: 32px; margin: 0 }
+        svg { display: block }
+      </style>
       <label>Seat size <input type="range" min="8" max="20" value="8"></label>
-      <svg viewBox="0 0 80 48" width="80" aria-label="Seat"><circle cx="40" cy="24" r="8"/></svg>
+      <svg viewBox="0 0 80 48" width="80" height="24" aria-label="Seat"><circle cx="40" cy="24" r="8"/></svg>
       <script>
         const slider = document.querySelector('input')
-        slider.addEventListener('input', () => document.querySelector('circle').setAttribute('r', slider.value))
+        slider.addEventListener('input', () => {
+          document.querySelector('circle').setAttribute('r', slider.value)
+          document.querySelector('svg').setAttribute('height', String(slider.valueAsNumber * 3))
+        })
       </script>` },
   ] }
 }
@@ -201,24 +209,26 @@ export async function checkGalleryBrowser({ page, renderedRoot, artifactsDir,
     // On supported replay hosts this is the real assistant's fence. The
     // minimum host supplies the same gallery through its Markdown adapter.
     const shell = renderedRoot.locator('[data-genui-visual] > iframe')
-    await shell.scrollIntoViewIfNeeded({ timeout: remaining() })
-    const content = shell.contentFrame().frameLocator('iframe')
-    const seatSize = content.getByRole('slider', { name: 'Seat size' })
-    try {
-      await seatSize.press('End', { timeout: remaining() })
-    } catch (error) {
-      const frames = await Promise.all(page.frames().filter(f => f.parentFrame()).map(f =>
-        f.evaluate(() => ({
-          protocol: location.protocol, children: window.frames.length,
-          hasSeatSource: document.querySelector('iframe')?.srcdoc.includes('Seat size') ?? false,
-          inputs: document.querySelectorAll('input').length, scripts: document.scripts.length,
-        })).catch(() => 'detached')))
-      console.error('Gallery visual state:', { shells: await shell.count(), frames })
-      throw error
+    const visualHeight = () => read(shell, element => element.style.height)
+    await poll(visualHeight, value => value === '76px', 'Visual rendered its 52px control and 24px seat')
+    await dismiss()
+    await read(shell, element => element.scrollIntoView({ block: 'center' }))
+    // Deliver a real pointer to the slider. The public resize signal verifies
+    // its script updated the SVG even in browsers that keep nested frames in
+    // another process and do not expose them to Playwright frame locators.
+    const pointAtSlider = async end => {
+      const bounds = await shell.boundingBox({ timeout: remaining() })
+      assert.ok(bounds && bounds.width > 32, 'Visual must have a usable viewport')
+      const x = bounds.x + (end ? bounds.width - 6 : 6), y = bounds.y + 36
+      if (touchContext) await page.touchscreen.tap(x, y)
+      else await page.mouse.click(x, y)
     }
-    assert.equal(await attribute(content.locator('circle'), 'r'), '20')
+    await pointAtSlider(true)
+    await poll(visualHeight, value => value === '112px', 'Seat size 20 expands the SVG to 60px')
+    await pointAtSlider(false)
+    await poll(visualHeight, value => value === '76px', 'Seat size 8 shrinks the visual again')
     assert.equal(await renderedRoot.locator('[data-genui-visual] input').count(), 0)
-    report.freeformVisual = { seatSize: 20 }
+    report.freeformVisual = { initialHeight: 76, enlargedHeight: 112, restoredHeight: 76 }
     const screenshot = async file => {
       const options = { path: join(artifactsDir, artifact(file)), timeout: remaining() }
       // Playwright 1.61.1 captureBeyondViewport can alter touch capability.
