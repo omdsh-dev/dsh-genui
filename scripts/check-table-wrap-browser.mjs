@@ -134,6 +134,8 @@ try {
     check(result !== undefined && !result.overflows, `${name} must fit its 400px container`)
   }
   check(byName['inline code, wrap']?.codeWhiteSpace === 'pre-wrap', 'wrapped code must preserve spaces while wrapping')
+  check(byName['inline code, wrap']?.codeBackdropFilter === 'none', `wrapped prose inline code must opt out of backdrop-filter (got ${byName['inline code, wrap']?.codeBackdropFilter})`)
+  check(byName['inline code, wrap']?.codeBoxDecorationBreak === 'clone', `wrapped prose inline code must clone box decorations per line fragment (got ${byName['inline code, wrap']?.codeBoxDecorationBreak})`)
   const multiline = byName['explicit newlines, wrap']
   check(multiline?.cellWhiteSpaces.join(',') === 'pre-line,pre-wrap', 'explicit prose and code newlines must keep their whitespace rules')
   check(multiline?.cellText[1] === 'print(1)\n    print(2)', 'copyable code indentation and newlines must survive')
