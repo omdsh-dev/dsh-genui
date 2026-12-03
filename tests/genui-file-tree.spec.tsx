@@ -207,7 +207,9 @@ describe('surface elevation contract', () => {
     const card = /^\s*\.card \{([^}]*)\}/m.exec(css)
     expect(card, '.card rule must exist').not.toBeNull()
     expect(card![1]).toMatch(/background: var\(--dsl-g-surface\)/)
-    const stat = /\.stat \{([^}]*)\}/.exec(css)
+    // The base stat owns its surface. A row may set its children's layout first.
+    const stat = /^\s*\.stat \{([^}]*)\}/m.exec(css)
+    expect(stat, '.stat rule must exist').not.toBeNull()
     expect(stat![1]).toMatch(/background: var\(--dsl-g-surface\)/)
     const callout = /\.callout \{([^}]*)\}/.exec(css)
     expect(callout![1]).toMatch(/background: var\(--dsl-g-surface\)/)
