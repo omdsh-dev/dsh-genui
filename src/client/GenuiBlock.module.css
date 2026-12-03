@@ -933,11 +933,19 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   white-space: pre;
 }
 /* Host markdown makes code chips inline-flex. Prose cells need an inline box
-   that can break across lines while retaining spaces and copied newlines. */
+   that can break across lines while retaining spaces and copied newlines.
+   `box-decoration-break: clone` closes each wrapped line fragment's border,
+   padding and radius independently (matching host compact inline code), and
+   `backdrop-filter: none` keeps wallpaper/glass themes from frosting the union
+   bounding box across lines and obscuring sibling prose on the same line. */
 .tableWrapProse > .table > * > :where(tr:not(.detailRow)) > * .inlineCode {
   display: inline;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 /* Rich-text owners must paint the real newlines kept by renderInline. Scope
    this to prose/labels: table data keeps nowrap and code keeps pre-wrap. For
@@ -1918,12 +1926,9 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   justify-content: center;
 }
 .mermaid svg {
-  /* Both axes are capped: `max-width` stops a sparse diagram from becoming a
-     3000px-tall poster, `max-height` keeps a tall one on screen. The viewBox
-     keeps the aspect ratio, so the content letterboxes rather than stretches. */
+  /* Tall charts scroll inside the card at their normal aspect ratio. */
   width: 100%;
-  max-width: 720px;
-  max-height: 520px;
+  max-width: 100%;
   height: auto;
 }
 .mermaidFallback { display: flex; flex-direction: column; gap: var(--dsl-g-gap-sm); }

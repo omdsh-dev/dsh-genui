@@ -105,5 +105,8 @@ describe('table.wrap opt-in prose layout', () => {
     expect(css).toMatch(/\.table\s*\{[^}]*width:\s*max-content[^}]*min-width:\s*100%/)
     expect(css).toMatch(/\.table th\s*\{[^}]*white-space:\s*nowrap/)
     expect(css).toMatch(/\.table td\s*\{[^}]*white-space:\s*nowrap/)
+    // Prose inline code wraps across lines: each fragment closes its own box
+    // and opts out of backdrop-filter so glass skins never blur across sibling text.
+    expect(css).toMatch(/\.tableWrapProse > \.table[^{}]*\.inlineCode\s*\{[^}]*box-decoration-break:\s*clone[^}]*backdrop-filter:\s*none/)
   })
 })

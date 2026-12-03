@@ -40,6 +40,24 @@ describe('DiagramNode', () => {
     expect(text).toContain('WRITE')
   })
 
+  it('wraps long grapheme clusters inside hand-sized nodes and keeps the full name selectable', () => {
+    const label = '训练数据👩‍💻质量复核与指标分析'
+    const spec: GenuiDiagram = { type: 'diagram', kind: 'architecture',
+      nodes: [{ id: 'review', label, tag: '数据', sub: '等待教练复核', x: 20, y: 20, w: 80, h: 48 }] }
+    const { container } = render(<DiagramNode node={spec} />)
+    const button = screen.getByRole('button', { name: label })
+    const lines = button.querySelectorAll('tspan')
+    expect(lines).toHaveLength(2)
+    expect(lines[0]?.textContent).toContain('👩‍💻')
+    expect(lines[1]?.textContent).toMatch(/…$/)
+    for (const line of lines) expect(Number(line.getAttribute('textLength'))).toBeLessThanOrEqual(68)
+    const svg = container.querySelector('svg')!
+    expect(Number(svg.getAttribute('width'))).toBe(Number(svg.getAttribute('viewBox')?.split(' ')[2]))
+    expect(svg.style.maxWidth).toBe('100%')
+    fireEvent.click(button)
+    expect(screen.getByText(label)).not.toBeNull()
+  })
+
   it('uses the shared measured width for a long horizontal edge label', () => {
     const label = '实时同步到下游并写入归档库里'
     const spec: GenuiDiagram = {

@@ -1,0 +1,22 @@
+{
+  "id": "atlas-visual",
+  "category": "atlas",
+  "zh": {
+    "title": "自由展示区 · 可展开的球票",
+    "items": [
+      {
+        "type": "visual",
+        "html": "<style>\n        .ticket { display:grid; grid-template-columns:minmax(0,1fr) auto; max-width:34rem;\n          border:1px solid var(--border); border-radius:.8rem; overflow:hidden }\n        .seat,.stub { padding:1em 1.25em }\n        .seat { background:color-mix(in srgb,var(--primary) 8%,var(--background)) }\n        .seat h3 { font-size:1.6em; margin:.25em 0 }\n        .stub { display:grid; align-content:center; justify-items:center; border-inline-start:1px dashed var(--border) }\n        .stub strong { font-size:2.2em; line-height:1.2; font-variant-numeric:tabular-nums }\n        details { grid-column:1/-1; padding:.65em 1.25em; border-top:1px solid var(--border) }\n        details p { margin:.5em 0 0 }\n      </style>\n      <article class=\"ticket\">\n        <div class=\"seat\"><span>周末联赛</span><h3>南看台</h3><span>B 区 · 06 排</span></div>\n        <div class=\"stub\"><span>座位</span><strong>12</strong></div>\n        <details><summary>入场路线</summary><p>从南门入场，沿 B 区标识上至二层。</p></details>\n      </article>"
+      }
+    ]
+  },
+  "en": {
+    "title": "Freeform visual · match ticket",
+    "items": [
+      {
+        "type": "visual",
+        "html": "<style>\n        .ticket { display:grid; grid-template-columns:minmax(0,1fr) auto; max-width:34rem;\n          border:1px solid var(--border); border-radius:.8rem; overflow:hidden }\n        .seat,.stub { padding:1em 1.25em }\n        .seat { background:color-mix(in srgb,var(--primary) 8%,var(--background)) }\n        .seat h3 { font-size:1.6em; margin:.25em 0 }\n        .stub { display:grid; align-content:center; justify-items:center; border-inline-start:1px dashed var(--border) }\n        .stub strong { font-size:2.2em; line-height:1.2; font-variant-numeric:tabular-nums }\n        details { grid-column:1/-1; padding:.65em 1.25em; border-top:1px solid var(--border) }\n        details p { margin:.5em 0 0 }\n      </style>\n      <article class=\"ticket\">\n        <div class=\"seat\"><span>Weekend league</span><h3>South stand</h3><span>Section B · Row 06</span></div>\n        <div class=\"stub\"><span>Seat</span><strong>12</strong></div>\n        <details><summary>Directions</summary><p>Enter through the south gate and follow the signs for Section B to the second floor.</p></details>\n      </article>"
+      }
+    ]
+  }
+}

@@ -16,7 +16,10 @@
  * @module @changfenhuang/dsh-genui/client/blocks/diagram/layout
  */
 import type { GenuiDiagram, GenuiDiagramEdge, GenuiDiagramKind, GenuiDiagramNode, GenuiDiagramZone } from '../../spec.ts'
-import { edgeLabelMetrics, labelGeometry, routeEdge, type Box } from './geometry.ts'
+import { GENUI_LIMITS } from '../../genui-runtime/limits.ts'
+import {
+  detourAroundNodes, drawDetour, edgeLabelMetrics, labelGeometry, routeEdge, type Box,
+} from './geometry.ts'
 
 export interface LayoutNode {
   node: GenuiDiagramNode
@@ -28,8 +31,11 @@ export interface LayoutEdge {
   /** Resolved box references for routing. */
   fromId: string
   toId: string
-  /** Horizontal center of a label slot when row layout allocates a widened gap. */
+  /** Horizontal center of a label slot when row layout allocates a widened gap or detour. */
   labelCx?: number | undefined
+  /** Final SVG path and measured label position shared by all render passes. */
+  path?: string
+  labelBox?: Box
 }
 
 export interface DiagramLayout {
@@ -45,32 +51,24 @@ const COORDINATE_KINDS: readonly GenuiDiagramKind[] = [
   'architecture', 'it-state', 'high-level', 'process', 'medallion', 'data-flow', 'dp-integration',
 ]
 
-const GAP = 32 // editorial gap between nodes
-const NODE_W = 128
+const GAP = 32
+const NODE_W = 204
 const NODE_H = 64
+// Horizontal diagrams and existing hand-positioned specimens share this grid.
+const ROW_NODE_W = 128
 const MARGIN = 40
 
 function isCoord(kind: GenuiDiagramKind): boolean {
   return COORDINATE_KINDS.includes(kind)
 }
 
-/** Default box for a node without coordinates. */
-function defaultBox(i: number, cols: number): Box {
-  const col = i % cols
-  const row = Math.floor(i / cols)
-  return {
-    x: MARGIN + col * (NODE_W + GAP),
-    y: MARGIN + row * (NODE_H + GAP),
-    w: NODE_W,
-    h: NODE_H,
-  }
-}
-
-/** Simple top-down flow layout: nodes in a column, one per row. */
-function columnLayout(nodes: GenuiDiagramNode[]): LayoutNode[] {
+/** Simple top-down flow layout: nodes in a column, centered cleanly with label clearance. */
+function columnLayout(nodes: GenuiDiagramNode[], edges: readonly GenuiDiagramEdge[]): LayoutNode[] {
+  const hasLabels = edges.some(e => e.label !== undefined && e.label.trim() !== '')
+  const rowGap = hasLabels ? 56 : 36
   return nodes.map((node, i) => ({
     node,
-    box: { x: MARGIN, y: MARGIN + i * (NODE_H + GAP), w: NODE_W, h: NODE_H },
+    box: { x: MARGIN, y: MARGIN + i * (NODE_H + rowGap), w: NODE_W, h: NODE_H },
   }))
 }
 
@@ -95,8 +93,8 @@ function roundUpToGrid(value: number): number {
 function placeRowNodes(nodes: GenuiDiagramNode[], gaps: number[]): LayoutNode[] {
   let x = MARGIN
   return nodes.map((node, i) => {
-    const placed = { node, box: { x, y: MARGIN, w: NODE_W, h: NODE_H } }
-    x += NODE_W + (gaps[i] ?? 0)
+    const placed = { node, box: { x, y: MARGIN, w: ROW_NODE_W, h: NODE_H } }
+    x += ROW_NODE_W + (gaps[i] ?? 0)
     return placed
   })
 }
@@ -126,8 +124,35 @@ function boxesOverlap(a: Box, b: Box): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
 }
 
+/** Find the closest free position for a label near its connector. The nearest
+ * valid rectangle can touch a canvas boundary or an obstacle's clearance.
+ */
+function placeLabel(initial: Box, obstacles: Box[], width: number, height: number): Box | undefined {
+  const gap = 4
+  const clampX = (x: number) => Math.max(gap, Math.min(width - initial.w - gap, x))
+  const clampY = (y: number) => Math.max(gap, Math.min(height - initial.h - gap, y))
+  const origin = { ...initial, x: clampX(initial.x), y: clampY(initial.y) }
+  const free = (box: Box) => !obstacles.some(obstacle => boxesOverlap(box, obstacle))
+  if (free(origin)) return origin
+  const xs = new Set([origin.x, ...obstacles.flatMap(b => [clampX(b.x - initial.w - gap), clampX(b.x + b.w + gap)])])
+  const ys = new Set([origin.y, ...obstacles.flatMap(b => [clampY(b.y - initial.h - gap), clampY(b.y + b.h + gap)])])
+  let best: Box | undefined
+  let closest = Infinity
+  for (const x of xs) {
+    for (const y of ys) {
+      const distance = (x - initial.x) ** 2 + (y - initial.y) ** 2
+      if (distance >= closest) continue
+      const candidate = { ...initial, x, y }
+      if (!free(candidate)) continue
+      best = candidate
+      closest = distance
+    }
+  }
+  return best
+}
+
 /** Match the opaque title plate painted by renderZone in index.tsx. */
-function zoneTitleBox(zone: GenuiDiagramZone): Box {
+export function zoneTitleBox(zone: GenuiDiagramZone): Box {
   const width = zone.label.length * 7 + 12
   const x = zone.x ?? 0
   const y = zone.y ?? 0
@@ -231,25 +256,137 @@ function rowLayout(
   return { placed: candidate, labelCenters }
 }
 
-/** Layered horizontal layout (layers, pyramid, gantt phases): stacked rows. */
-function layerLayout(nodes: GenuiDiagramNode[], perRow = 3): LayoutNode[] {
-  return nodes.map((node, i) => {
-    const row = Math.floor(i / perRow)
-    const col = i % perRow
-    return {
-      node,
-      box: {
-        x: MARGIN + col * (NODE_W + GAP),
-        y: MARGIN + row * (NODE_H + GAP),
+function dynamicSpacing(edges: readonly GenuiDiagramEdge[]): { colGap: number; rowGap: number } {
+  const maxLabelW = edges.reduce((max, e) => (e.label ? Math.max(max, edgeLabelMetrics(e.label).boxWidth) : max), 0)
+  const colGap = maxLabelW > 0 ? roundUpToGrid(Math.max(88, maxLabelW + 28)) : 44
+  const rowGap = maxLabelW > 0 ? 64 : 40
+  return { colGap, rowGap }
+}
+
+/**
+ * Layer by the directed edges. Stable row ordering keeps parents close to
+ * their children. A single chain folds across rows in graph order.
+ */
+function dagLayeredLayout(
+  nodes: GenuiDiagramNode[],
+  edges: readonly GenuiDiagramEdge[],
+  maxPerRow = 3,
+): LayoutNode[] {
+  if (nodes.length === 0) return []
+  const byId = new Map(nodes.map(n => [n.id, n]))
+  const adj = new Map<string, string[]>(nodes.map(n => [n.id, []]))
+  const incoming = new Set<string>()
+  for (const e of edges) {
+    if (!byId.has(e.from) || !byId.has(e.to) || e.from === e.to) continue
+    adj.get(e.from)!.push(e.to)
+    incoming.add(e.to)
+  }
+  if (!incoming.size) return serpentineGridLayout(nodes, edges, maxPerRow)
+
+  // A serpentine chain follows graph order even if the node declarations do not.
+  const roots = nodes.filter(n => !incoming.has(n.id))
+  if (nodes.length >= 4 && roots.length === 1 && [...adj.values()].every(next => next.length <= 1)) {
+    const chain: GenuiDiagramNode[] = []
+    const visited = new Set<string>()
+    let current: GenuiDiagramNode | undefined = roots[0]
+    while (current && !visited.has(current.id)) {
+      chain.push(current)
+      visited.add(current.id)
+      const nextId: string | undefined = adj.get(current.id)?.[0]
+      current = nextId === undefined ? undefined : byId.get(nextId)
+    }
+    if (chain.length === nodes.length && !current) return serpentineGridLayout(chain, edges, maxPerRow)
+  }
+
+  // Break cycles via DFS back-edge removal so longest-path ranking terminates cleanly.
+  const state = new Map<string, 0 | 1 | 2>() // 0=unvisited, 1=visiting, 2=done
+  const dagOut = new Map<string, string[]>(nodes.map(n => [n.id, []]))
+  const dagIn = new Map<string, string[]>(nodes.map(n => [n.id, []]))
+  const dfs = (u: string): void => {
+    state.set(u, 1)
+    for (const v of adj.get(u) ?? []) {
+      const s = state.get(v) ?? 0
+      if (s === 1) continue // back-edge (cycle / bidirectional pair)
+      dagOut.get(u)!.push(v)
+      dagIn.get(v)!.push(u)
+      if (s === 0) dfs(v)
+    }
+    state.set(u, 2)
+  }
+  for (const n of nodes) {
+    if ((state.get(n.id) ?? 0) === 0) dfs(n.id)
+  }
+
+  // Longest-path layering from sources.
+  const rank = new Map<string, number>()
+  const memoRank = (id: string): number => {
+    const cached = rank.get(id)
+    if (cached !== undefined) return cached
+    const parents = dagIn.get(id) ?? []
+    const r = parents.length === 0 ? 0 : Math.max(...parents.map(p => memoRank(p) + 1))
+    rank.set(id, r)
+    return r
+  }
+  for (const n of nodes) memoRank(n.id)
+
+  const maxRank = Math.max(...rank.values())
+  // Group nodes by rank, splitting any over-wide rank into chunks of maxPerRow.
+  const rawBuckets: GenuiDiagramNode[][] = Array.from({ length: maxRank + 1 }, () => [])
+  for (const n of nodes) rawBuckets[rank.get(n.id) ?? 0]!.push(n)
+
+  // Order each rank by average parent position (barycenter heuristic) to reduce crossings.
+  const colIndex = new Map<string, number>()
+  const rows: GenuiDiagramNode[][] = []
+  for (const bucket of rawBuckets) {
+    if (bucket.length === 0) continue
+    bucket.sort((a, b) => {
+      const pa = dagIn.get(a.id) ?? []
+      const pb = dagIn.get(b.id) ?? []
+      const avgA = pa.length > 0 ? pa.reduce((s, p) => s + (colIndex.get(p) ?? 0), 0) / pa.length : Number.POSITIVE_INFINITY
+      const avgB = pb.length > 0 ? pb.reduce((s, p) => s + (colIndex.get(p) ?? 0), 0) / pb.length : Number.POSITIVE_INFINITY
+      if (avgA !== avgB) return avgA - avgB
+      return nodes.indexOf(a) - nodes.indexOf(b)
+    })
+    for (let start = 0; start < bucket.length; start += maxPerRow) {
+      const slice = bucket.slice(start, start + maxPerRow)
+      slice.forEach((n, idx) => colIndex.set(n.id, idx))
+      rows.push(slice)
+    }
+  }
+
+  const { colGap, rowGap } = dynamicSpacing(edges)
+  const maxCols = Math.max(...rows.map(r => r.length))
+  const totalWidth = maxCols * NODE_W + Math.max(0, maxCols - 1) * colGap
+  const placedMap = new Map<string, Box>()
+
+  rows.forEach((rowNodes, rowIdx) => {
+    const rowWidth = rowNodes.length * NODE_W + Math.max(0, rowNodes.length - 1) * colGap
+    const startX = MARGIN + Math.round((totalWidth - rowWidth) / 2)
+    const y = MARGIN + rowIdx * (NODE_H + rowGap)
+    rowNodes.forEach((node, colIdx) => {
+      placedMap.set(node.id, {
+        x: startX + colIdx * (NODE_W + colGap),
+        y,
         w: NODE_W,
         h: NODE_H,
-      },
-    }
+      })
+    })
   })
+
+  return nodes.map(node => ({
+    node,
+    box: placedMap.get(node.id) ?? { x: MARGIN, y: MARGIN, w: NODE_W, h: NODE_H },
+  }))
 }
 
 /** Tree layout: level = depth, children fan out horizontally under the parent. */
-function treeLayout(nodes: GenuiDiagramNode[], parentOf: (id: string) => string | undefined): LayoutNode[] {
+function treeLayout(
+  nodes: GenuiDiagramNode[],
+  edges: readonly GenuiDiagramEdge[],
+  parentOf: (id: string) => string | undefined,
+): LayoutNode[] {
+  const { colGap, rowGap } = dynamicSpacing(edges)
+  const treeColGap = Math.min(colGap, 64)
   const byId = new Map(nodes.map(n => [n.id, n]))
   const childrenOf = new Map<string, string[]>()
   const roots: string[] = []
@@ -281,81 +418,140 @@ function treeLayout(nodes: GenuiDiagramNode[], parentOf: (id: string) => string 
     const w = NODE_W
     let cursor = left
     if (kids.length === 0) {
-      placed.set(id, { x: left, y: MARGIN + depth * (NODE_H + GAP * 1.5), w, h: NODE_H })
-      return left + w
+      placed.set(id, { x: left, y: MARGIN + depth * (NODE_H + rowGap), w, h: NODE_H })
+      return left + w + treeColGap
     }
     for (const k of kids) cursor = assign(k, cursor)
     const first = placed.get(kids[0]!)!
     const last = placed.get(kids[kids.length - 1]!)!
     const cx = (first.x + last.x + last.w) / 2 - w / 2
-    placed.set(id, { x: Math.max(left, cx), y: MARGIN + depth * (NODE_H + GAP * 1.5), w, h: NODE_H })
+    placed.set(id, { x: Math.max(left, cx), y: MARGIN + depth * (NODE_H + rowGap), w, h: NODE_H })
     return cursor
   }
 
   let left = MARGIN
   for (const r of roots) {
-    left = assign(r, left) + GAP
+    measure(r, 0)
+    left = assign(r, left)
   }
-  return nodes.map(n => ({ node: n, box: placed.get(n.id) ?? { x: MARGIN, y: MARGIN, w: NODE_W, h: NODE_H } }))
+  if (placed.size !== nodes.length) return dagLayeredLayout(nodes, edges)
+  return nodes.map(n => ({ node: n, box: placed.get(n.id)! }))
 }
 
 /**
  * Resolve a diagram spec into a positioned layout. `parentOf` lets tree-like
  * kinds pass their hierarchy; other rule kinds use a generic grid.
  */
+function serpentineGridLayout(nodes: GenuiDiagramNode[], edges: readonly GenuiDiagramEdge[], cols = 3): LayoutNode[] {
+  const { colGap, rowGap } = dynamicSpacing(edges)
+  return nodes.map((node, i) => {
+    const row = Math.floor(i / cols)
+    const posInRow = i % cols
+    // Serpentine (S-curve): even rows left→right, odd rows right→left so
+    // sequential row-wrap edges drop straight down without crossing middle boxes.
+    const col = row % 2 === 1 ? cols - 1 - posInRow : posInRow
+    return {
+      node,
+      box: {
+        x: MARGIN + col * (NODE_W + colGap),
+        y: MARGIN + row * (NODE_H + rowGap),
+        w: NODE_W,
+        h: NODE_H,
+      },
+    }
+  })
+}
+
 export function resolveLayout(
   diagram: GenuiDiagram,
   parentOf?: (id: string) => string | undefined,
 ): DiagramLayout {
-  const nodes = diagram.nodes
-  const edges = diagram.edges ?? []
-
+  const nodes = diagram.nodes.slice(0, GENUI_LIMITS.maxDiagramNodes)
+  const edges = (diagram.edges ?? []).slice(0, GENUI_LIMITS.maxDiagramEdges)
+  const zones = (diagram.zones ?? []).slice(0, GENUI_LIMITS.maxDiagramZones)
   let placed: LayoutNode[]
   let edgeLabelCenters = new Map<number, number>()
-  if (isCoord(diagram.kind)) {
+  const hasGeometry = nodes.some(n => n.x !== undefined || n.y !== undefined || n.w !== undefined || n.h !== undefined)
+  if (isCoord(diagram.kind) && (hasGeometry || zones.length)) {
+    // Coordinates, sizes and zone membership belong to the author. A close
+    // pair is not an instruction to replace the entire diagram's geometry.
     placed = nodes.map((node, i) => ({
       node,
       box: {
-        x: node.x ?? MARGIN + (i % 3) * (NODE_W + GAP),
+        x: node.x ?? MARGIN + (i % 3) * (ROW_NODE_W + GAP),
         y: node.y ?? MARGIN + Math.floor(i / 3) * (NODE_H + GAP),
-        w: node.w ?? NODE_W,
+        w: node.w ?? ROW_NODE_W,
         h: node.h ?? NODE_H,
       },
     }))
   } else if (diagram.kind === 'tree' || diagram.kind === 'org-chart' || diagram.kind === 'nested') {
-    placed = treeLayout(nodes, parentOf ?? (() => undefined))
-  } else if (diagram.kind === 'layers' || diagram.kind === 'pyramid' || diagram.kind === 'gantt') {
-    placed = layerLayout(nodes)
-  } else if (diagram.kind === 'flowchart' || diagram.kind === 'process' || diagram.kind === 'sequence') {
-    // Directed flows read top-down.
-    placed = columnLayout(nodes)
+    placed = treeLayout(nodes, edges, parentOf ?? (() => undefined))
+  } else if (diagram.kind === 'sequence' || diagram.kind === 'flowchart') {
+    const hasBranch = new Set(edges.map(e => e.from)).size < edges.length
+    placed = diagram.kind === 'flowchart' && hasBranch ? dagLayeredLayout(nodes, edges) : columnLayout(nodes, edges)
   } else if (diagram.kind === 'timeline' || diagram.kind === 'line' || diagram.kind === 'scatter' || diagram.kind === 'bar') {
-    const row = rowLayout(nodes, edges, diagram.zones ?? [])
+    const row = rowLayout(nodes, edges, zones)
     placed = row.placed
     edgeLabelCenters = row.labelCenters
   } else {
-    placed = nodes.map((node, i) => ({ node, box: defaultBox(i, 3) }))
+    placed = dagLayeredLayout(nodes, edges, nodes.length <= 4 ? 2 : 3)
   }
 
-  // Canvas bounds.
+  // Canvas bounds from placed nodes before allocating outer detour corridors.
   let width = 0
   let height = 0
   for (const l of placed) {
     width = Math.max(width, l.box.x + l.box.w)
     height = Math.max(height, l.box.y + l.box.h)
   }
-  width = Math.max(320, Math.ceil((width + MARGIN) / 4) * 4)
-  // Hug the content: the old 200px floor plus the legend strip made a 4-node
-  // single row render inside a canvas twice its needed height, and the SVG
-  // scales to the container width, so the empty band was amplified on screen.
-  height = Math.max(96, Math.ceil((height + MARGIN) / 4) * 4)
+  for (const z of zones) {
+    width = Math.max(width, (z.x ?? 0) + (z.w ?? 100))
+    height = Math.max(height, (z.y ?? 0) + (z.h ?? 100))
+  }
+
+  const byId = new Map(placed.map(l => [l.node.id, l.box]))
 
   const edgesOut: LayoutEdge[] = edges.map((edge, index) => {
-    const labelCx = edgeLabelCenters.get(index)
-    return labelCx === undefined
-      ? { edge, fromId: edge.from, toId: edge.to }
-      : { edge, fromId: edge.from, toId: edge.to, labelCx }
+    const result: LayoutEdge = { edge, fromId: edge.from, toId: edge.to, labelCx: edgeLabelCenters.get(index) }
+    const from = byId.get(edge.from)
+    const to = byId.get(edge.to)
+    if (!from || !to) return result
+    const obstacles = placed.filter(n => n.box !== from && n.box !== to).map(n => n.box)
+    const points = detourAroundNodes(from, to, obstacles)
+    let cx: number
+    let maskY: number
+    if (points) {
+      const detour = drawDetour(points)
+      result.path = detour.d
+      cx = detour.labelCx
+      maskY = detour.labelCy - 6
+      width = Math.max(width, ...points.map(p => p.x))
+      height = Math.max(height, ...points.map(p => p.y))
+    } else {
+      const route = routeEdge(from, to)
+      result.path = route.d
+      const label = labelGeometry(route.a, route.b)
+      cx = result.labelCx ?? label.cx
+      maskY = label.maskY
+    }
+    if (edge.label?.trim()) {
+      const w = edgeLabelMetrics(edge.label).boxWidth
+      result.labelBox = { x: cx - w / 2, y: maskY, w, h: 12 }
+      width = Math.max(width, w)
+    }
+    return result
   })
+  width = Math.max(260, roundUpToGrid(width + MARGIN))
+  height = Math.max(88, roundUpToGrid(height + MARGIN))
 
+  const occupied = [...placed.map(n => n.box), ...zones.map(zoneTitleBox)]
+  for (const e of edgesOut) {
+    if (!e.labelBox) continue
+    const box = placeLabel(e.labelBox, occupied, width, height)
+      ?? { ...e.labelBox, x: Math.max(4, Math.min(width - e.labelBox.w - 4, e.labelBox.x)), y: height + 4 }
+    e.labelBox = box
+    height = Math.max(height, box.y + box.h + 4)
+    occupied.push(box)
+  }
   return { nodes: placed, edges: edgesOut, width, height }
 }

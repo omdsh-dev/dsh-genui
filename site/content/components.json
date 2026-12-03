@@ -1,14 +1,14 @@
 {
   "$schema": "internal-content-inventory-v1",
-  "count": 64,
-  "generated": "2026-11-30",
-  "auditNote": "Count verified at 2026-11-30 against origin/main (package.json 0.17.0, commit 3c47572): the renderer's own GENUI_NATIVE_TYPES set (src/client/genui-runtime/schema.ts, re-exported by src/client/spec.ts) contains 64 keys, adding schedule, gantt (#473), x-post, and linkedin-post (#470) on top of the 60 components in 0.16.0. Groups follow the site's five showcase tabs (layout/display/chart/interactive/advanced).",
+  "count": 65,
+  "generated": "2026-12-03",
+  "auditNote": "Count verified against GENUI_NATIVE_TYPES in src/client/genui-runtime/schema.ts. The visual node adds a freeform HTML surface to the advanced group.",
   "groups": [
     { "id": "layout", "zh": "布局", "en": "Layout", "count": 10 },
     { "id": "display", "zh": "展示", "en": "Display", "count": 24 },
     { "id": "chart", "zh": "图表", "en": "Chart", "count": 3 },
     { "id": "interactive", "zh": "交互", "en": "Interactive", "count": 18 },
-    { "id": "advanced", "zh": "高级", "en": "Advanced", "count": 9 }
+    { "id": "advanced", "zh": "高级", "en": "Advanced", "count": 10 }
   ],
   "components": [
     { "type": "text", "group": "layout", "zhLabel": "文字", "enLabel": "Text", "zhDesc": "分级标题、正文与说明，可对齐和语义着色。", "enDesc": "Display, heading, body and caption text with alignment and tone.", "source": "SKILL.md §布局 L43" },
@@ -70,6 +70,7 @@
     { "type": "popover", "group": "interactive", "zhLabel": "浮层", "enLabel": "Popover", "zhDesc": "点击或悬停出现的补充说明，边缘自动调整。", "enDesc": "Click- or hover-triggered note that repositions at the edges.", "source": "SKILL.md §交互 L119" },
     { "type": "choices", "group": "interactive", "zhLabel": "选项决策", "enLabel": "Choices", "zhDesc": "要读者做决定的选项：代价、证据、推荐与本地判分。", "enDesc": "Decision options with cost hints, evidence, recommendation and local grading.", "source": "SKILL.md §交互 L107（未列入 L36-40 的词汇汇总，属文档缺口）" },
 
+    { "type": "visual", "group": "advanced", "zhLabel": "自由展示区", "enLabel": "Freeform visual", "zhDesc": "用 HTML 和 SVG 自定版式、绘图或制作可操作的产品原型。", "enDesc": "Compose custom layouts, drawings and interactive prototypes with HTML and SVG.", "source": "SKILL.md §自由展示区" },
     { "type": "svg", "group": "advanced", "zhLabel": "SVG 预览", "enLabel": "SVG", "zhDesc": "独立 SVG 图形预览，隔离渲染。", "enDesc": "Standalone SVG preview in isolation.", "source": "SKILL.md §高级 L137" },
     { "type": "mermaid", "group": "advanced", "zhLabel": "Mermaid", "enLabel": "Mermaid", "zhDesc": "流程图、时序图、状态图与甘特图，主题跟随宿主。", "enDesc": "Flowcharts, sequence, state and gantt diagrams, themed by the host.", "source": "SKILL.md §高级 L139" },
     { "type": "diagram", "group": "advanced", "zhLabel": "图解", "enLabel": "Diagram", "zhDesc": "编辑级图解，27 种类型，节点可选择。", "enDesc": "Editorial diagrams with 27 kinds and selectable nodes.", "source": "SKILL.md §高级 L140" },

@@ -21,6 +21,8 @@ export interface GenuiPortabilityReport {
   customTypes: string[]
   externalMedia: string[]
   hasModelActions: boolean
+  /** The exported document needs to embed a local srcdoc. */
+  hasVisual?: true
 }
 
 export type GenuiExportErrorCode =
