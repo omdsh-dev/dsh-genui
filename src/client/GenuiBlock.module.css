@@ -1917,8 +1917,7 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
      3000px-tall poster, `max-height` keeps a tall one on screen. The viewBox
      keeps the aspect ratio, so the content letterboxes rather than stretches. */
   width: 100%;
-  max-width: 720px;
-  max-height: 520px;
+  max-width: 100%;
   height: auto;
 }
 .mermaidFallback { display: flex; flex-direction: column; gap: var(--dsl-g-gap-sm); }

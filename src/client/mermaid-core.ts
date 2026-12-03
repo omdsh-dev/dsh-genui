@@ -15,7 +15,7 @@
  * the last line of defense lives here, not inside mermaid.
  * @module @changfenhuang/dsh-genui/client/mermaid-core
  */
-import { assertSafeSvg, ensureFlowchartKind, repairMermaidSource } from './mermaid-safe.ts'
+import { assertSafeSvg, ensureFlowchartKind, prepareSankeySource, repairMermaidSource } from './mermaid-safe.ts'
 import { readMermaidThemeColor } from './mermaid-colors.ts'
 
 let mermaidPromise: Promise<typeof import('mermaid')> | null = null
@@ -68,7 +68,13 @@ async function loadMermaid(target?: HTMLElement): Promise<typeof import('mermaid
       nodeTextColor: token('--dsw-alias-label-primary', '#e6e6e6'),
       lineColor: token('--dsw-alias-label-tertiary', '#8a8a92'),
       textColor: token('--dsw-alias-label-primary', '#e6e6e6'),
-      edgeLabelBackground: 'transparent',
+      edgeLabelBackground: token('--dsw-alias-bg-layer-1', '#1a1a1e'),
+      noteBkgColor: token('--dsw-alias-bg-layer-2', '#2c2c2e'),
+      noteTextColor: token('--dsw-alias-label-primary', '#e6e6e6'),
+      noteBorderColor: token('--dsw-alias-border-l2', 'rgba(255,255,255,0.12)'),
+      actorTextColor: token('--dsw-alias-label-primary', '#e6e6e6'),
+      signalTextColor: token('--dsw-alias-label-primary', '#e6e6e6'),
+      sequenceNumberColor: '#ffffff',
       clusterBkg: 'transparent',
       clusterBorder: token('--dsw-alias-border-l2', 'rgba(255,255,255,0.12)'),
       titleColor: token('--dsw-alias-label-primary', '#e6e6e6'),
@@ -80,6 +86,8 @@ async function loadMermaid(target?: HTMLElement): Promise<typeof import('mermaid
       '.cluster rect { rx: 10px; ry: 10px; }',
       '.edgePath .path { stroke-width: 1.4px; }',
       '.label { color: inherit; }',
+      '.sequenceNumber { fill: #ffffff !important; font-weight: 700 !important; }',
+      '[id$="-sequencenumber"] { fill: #3b82f6 !important; stroke: none !important; }',
     ].join(' '),
     // Fail loudly: with suppressErrorRendering false (the default) mermaid
     // renders an "error" diagram on parse/draw failure — the caller then
@@ -94,9 +102,35 @@ async function loadMermaid(target?: HTMLElement): Promise<typeof import('mermaid
 
 /** Diagram kinds allowed through to the renderer. */
 const ALLOWED_KINDS = [
-  'flowchart', 'graph', 'sequenceDiagram', 'classDiagram', 'stateDiagram',
+  'flowchart', 'flowchart-v2', 'flowchart-elk', 'graph',
+  'sequenceDiagram', 'classDiagram', 'classDiagram-v2',
+  'stateDiagram', 'stateDiagram-v2',
   'gantt', 'pie', 'erDiagram', 'journey', 'gitGraph',
+  'mindmap', 'timeline', 'quadrantChart', 'requirementDiagram',
+  'sankey', 'sankey-beta', 'xychart-beta', 'block-beta', 'architecture-beta',
+  'kanban', 'packet-beta', 'radar-beta', 'treemap-beta',
+  'C4Context', 'C4Container', 'C4Component', 'C4Dynamic', 'C4Deployment',
 ]
+
+/** 跳过 frontmatter 和 %% 注释后再取图类型，避免 `sankey-beta` 被截成 `sankey`。 */
+function extractMermaidKind(source: string): string {
+  const lines = source.trim().split(/\r?\n/)
+  let i = 0
+  if (lines[0]?.trim() === '---') {
+    i = 1
+    while (i < lines.length && lines[i]?.trim() !== '---') i += 1
+    i += 1
+  }
+  while (i < lines.length) {
+    const line = lines[i]?.trim() ?? ''
+    if (line === '' || line.startsWith('%%')) {
+      i += 1
+      continue
+    }
+    return /^([A-Za-z][A-Za-z0-9-]*)/.exec(line)?.[1] ?? ''
+  }
+  return ''
+}
 
 /** One render attempt into a private container. mermaid ≥ 11.16 resolves the
  * diagram element via `document.body` while drawing flowcharts
@@ -130,8 +164,7 @@ async function renderInto(m: typeof import('mermaid'), id: string, code: string,
  */
 export async function renderMermaid(code: string, target?: HTMLElement): Promise<string> {
   let trimmed = code.trim()
-  const firstLine = trimmed.split('\n', 1)[0] ?? ''
-  let kind = /^([A-Za-z]+)/.exec(firstLine)?.[1] ?? ''
+  let kind = extractMermaidKind(trimmed)
   if (!ALLOWED_KINDS.includes(kind)) {
     // Lenient: model-generated sources frequently omit the mandatory
     // diagram-type declaration line (`A --> B` with no leading
@@ -147,6 +180,8 @@ export async function renderMermaid(code: string, target?: HTMLElement): Promise
   if (!ALLOWED_KINDS.includes(kind)) {
     throw new Error(`mermaid kind '${kind}' is not allowed`)
   }
+  const sankey = /^sankey(-beta)?$/i.test(kind) ? prepareSankeySource(trimmed) : null
+  const renderCode = sankey !== null ? sankey.code : trimmed
   const m = await loadMermaid(target)
   const container = document.createElement('div')
   const host = target?.ownerDocument
@@ -159,13 +194,15 @@ export async function renderMermaid(code: string, target?: HTMLElement): Promise
   }
   try {
     try {
-      return await renderInto(m, `genui-mermaid-${renderSeq++}`, trimmed, container)
+      const svg = await renderInto(m, `genui-mermaid-${renderSeq++}`, renderCode, container)
+      return sankey !== null ? sankey.restore(svg) : svg
     } catch (error) {
       // Retry once with the label-repair pass; a repaired source rendering
       // successfully beats a syntax-error fallback for the same content.
-      const repaired = repairMermaidSource(trimmed)
-      if (repaired !== trimmed) {
-        return await renderInto(m, `genui-mermaid-${renderSeq++}`, repaired, container)
+      const repaired = repairMermaidSource(renderCode)
+      if (repaired !== renderCode) {
+        const svg = await renderInto(m, `genui-mermaid-${renderSeq++}`, repaired, container)
+        return sankey !== null ? sankey.restore(svg) : svg
       }
       throw error
     }

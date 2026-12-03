@@ -6,7 +6,7 @@
  * event-handler attributes, or javascript: URIs must throw.
  */
 import { describe, expect, it } from 'vitest'
-import { assertSafeSvg, ensureFlowchartKind, repairMermaidSource } from '../src/client/mermaid-lazy.ts'
+import { assertSafeSvg, ensureFlowchartKind, prepareSankeySource, repairMermaidSource } from '../src/client/mermaid-lazy.ts'
 
 const LEGIT = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><style>#a{fill:red}</style><path d="M0 0L1 1" fill="none" stroke="#333"/><text>graph TD</text></svg>`
 
@@ -218,5 +218,20 @@ describe('ensureFlowchartKind', () => {
   it('trims surrounding whitespace before prepending', () => {
     const src = '\n  A --> B\n'
     expect(ensureFlowchartKind(src)).toBe('graph TD\nA --> B')
+  })
+})
+
+describe('repairMermaidSource node labels', () => {
+  it('quotes a square-bracket label that contains parentheses', () => {
+    const src = 'flowchart LR\nA[NFS(10.1.2.28) / K8s] --> B[plain]'
+    expect(repairMermaidSource(src)).toBe('flowchart LR\nA["NFS(10.1.2.28) / K8s"] --> B[plain]')
+  })
+})
+
+describe('prepareSankeySource', () => {
+  it('replaces non-ascii fields and restores them in the svg text', () => {
+    const { code, restore } = prepareSankeySource('sankey-beta\n更新清单,Windows 包名,1\nA,B,2\n')
+    expect(code).toBe('sankey-beta\nMSNK000X,MSNK001X,1\nA,B,2')
+    expect(restore('<text>MSNK000X</text>')).toBe('<text>更新清单</text>')
   })
 })

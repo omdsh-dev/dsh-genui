@@ -117,7 +117,19 @@ export function repairMermaidSource(code: string): string {
     i = end
   }
   maskedPipes += masked.slice(copied)
-  const quoted = maskedPipes.replace(
+  const quoted = maskedPipes
+    .replace(
+      /(\b[A-Za-z0-9_-]+)\[([^[\]"\n]+)\]/g,
+      (whole, id: string, label: string) => {
+        const trimmed = label.trim()
+        if (trimmed === '' || trimmed.startsWith('"') || trimmed.startsWith('(') || trimmed.startsWith('/')) return whole
+        if (/[():/]|[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]|\s/.test(trimmed)) {
+          return `${id}["${trimmed}"]`
+        }
+        return whole
+      },
+    )
+    .replace(
     /([\[\(])([^\[\]\(\)\{\}"'\n]*)([\]\)])/g,
     (whole, open: string, label: string, close: string) => {
       const trimmed = label.trim()
@@ -132,6 +144,68 @@ export function repairMermaidSource(code: string): string {
   return quoted
     .replace(/\uE002(\d+)\uE003/g, (whole, i: string) => pipeSpans[Number(i)] ?? whole)
     .replace(/\uE000(\d+)\uE001/g, (whole, i: string) => spans[Number(i)] ?? whole)
+}
+
+function escapeXmlText(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+/**
+ * Mermaid 11 的 sankey 词法只认 ASCII。中文节点名先换成占位符，SVG 画完再写回去。
+ */
+export function prepareSankeySource(source: string): { code: string; restore: (svg: string) => string } {
+  const tokens = new Map<string, string>()
+  const reverse = new Map<string, string>()
+  let seq = 0
+
+  const encodeField = (raw: string): string => {
+    const trimmed = raw.trim().replace(/^"(.*)"$/, '$1').replace(/""/g, '"')
+    if (trimmed === '' || /^[\u0020-\u0021\u0023-\u002B\u002D-\u007E]+$/.test(trimmed)) return raw.trim()
+    const existing = tokens.get(trimmed)
+    if (existing !== undefined) return existing
+    const id = `MSNK${String(seq++).padStart(3, '0')}X`
+    tokens.set(trimmed, id)
+    reverse.set(id, trimmed)
+    return id
+  }
+
+  const outLines: string[] = []
+  let inHeader = true
+  for (const line of source.split(/\r?\n/)) {
+    const t = line.trim()
+    if (inHeader) {
+      outLines.push(line)
+      if (/^sankey(-beta)?\b/i.test(t)) inHeader = false
+      continue
+    }
+    if (t === '' || t.startsWith('%%')) {
+      outLines.push(line)
+      continue
+    }
+    const parts = t.split(',')
+    if (parts.length >= 3) {
+      const value = parts[parts.length - 1]!.trim()
+      const target = parts[parts.length - 2]!
+      const src = parts.slice(0, parts.length - 2).join(',')
+      outLines.push(`${encodeField(src)},${encodeField(target)},${value}`)
+    } else {
+      outLines.push(line)
+    }
+  }
+
+  if (reverse.size === 0) return { code: source, restore: svg => svg }
+  return {
+    code: outLines.join('\n'),
+    restore: svg => svg.replace(/MSNK\d{3}X/g, token => {
+      const orig = reverse.get(token)
+      return orig === undefined ? token : escapeXmlText(orig)
+    }),
+  }
 }
 
 /** Flowchart edge arrows. The negative lookahead on `-->(?!>)` keeps
