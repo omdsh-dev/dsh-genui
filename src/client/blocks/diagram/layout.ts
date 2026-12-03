@@ -288,12 +288,12 @@ function dagLayeredLayout(
   if (nodes.length >= 4 && roots.length === 1 && [...adj.values()].every(next => next.length <= 1)) {
     const chain: GenuiDiagramNode[] = []
     const visited = new Set<string>()
-    let current = roots[0]
+    let current: GenuiDiagramNode | undefined = roots[0]
     while (current && !visited.has(current.id)) {
       chain.push(current)
       visited.add(current.id)
-      const next = adj.get(current.id)?.[0]
-      current = next === undefined ? undefined : byId.get(next)
+      const nextId: string | undefined = adj.get(current.id)?.[0]
+      current = nextId === undefined ? undefined : byId.get(nextId)
     }
     if (chain.length === nodes.length && !current) return serpentineGridLayout(chain, edges, maxPerRow)
   }
