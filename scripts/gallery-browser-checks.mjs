@@ -45,6 +45,13 @@ export function createGallerySpec(baseURL) {
       { src: new URL('/tall.svg', origin).href, alt: 'Gallery tall', caption: 'Synthetic portrait, 180 × 300' },
       { src: new URL('/missing.svg', origin).href, alt: 'Gallery missing', caption: 'Deliberate local 404' },
     ] },
+    { type: 'visual', title: 'Seating preview', html: `
+      <label>Seat size <input type="range" min="8" max="20" value="8"></label>
+      <svg viewBox="0 0 80 48" width="80" aria-label="Seat"><circle cx="40" cy="24" r="8"/></svg>
+      <script>
+        const slider = document.querySelector('input')
+        slider.addEventListener('input', () => document.querySelector('circle').setAttribute('r', slider.value))
+      </script>` },
   ] }
 }
 
@@ -191,6 +198,27 @@ export async function checkGalleryBrowser({ page, renderedRoot, artifactsDir,
   report.scenarios = []
   try {
     const initialInput = await checkInput('before-first-scenario')
+    // On supported replay hosts this is the real assistant's fence. The
+    // minimum host supplies the same gallery through its Markdown adapter.
+    const shell = renderedRoot.locator('[data-genui-visual] > iframe')
+    await shell.scrollIntoViewIfNeeded({ timeout: remaining() })
+    const content = shell.contentFrame().frameLocator('iframe')
+    const seatSize = content.getByRole('slider', { name: 'Seat size' })
+    try {
+      await seatSize.press('End', { timeout: remaining() })
+    } catch (error) {
+      const frames = await Promise.all(page.frames().filter(f => f.parentFrame()).map(f =>
+        f.evaluate(() => ({
+          protocol: location.protocol, children: window.frames.length,
+          hasSeatSource: document.querySelector('iframe')?.srcdoc.includes('Seat size') ?? false,
+          inputs: document.querySelectorAll('input').length, scripts: document.scripts.length,
+        })).catch(() => 'detached')))
+      console.error('Gallery visual state:', { shells: await shell.count(), frames })
+      throw error
+    }
+    assert.equal(await attribute(content.locator('circle'), 'r'), '20')
+    assert.equal(await renderedRoot.locator('[data-genui-visual] input').count(), 0)
+    report.freeformVisual = { seatSize: 20 }
     const screenshot = async file => {
       const options = { path: join(artifactsDir, artifact(file)), timeout: remaining() }
       // Playwright 1.61.1 captureBeyondViewport can alter touch capability.

@@ -1,5 +1,4 @@
 import type { LocaleId } from '../i18n/runtime.ts'
-import { bytesToDataUrl } from '../artifact/base64.ts'
 
 /** The outer document owns the child's navigation policy. A fragment can
  * replace its own document, so a policy in the fragment alone is insufficient. */
@@ -69,9 +68,6 @@ export function buildVisualDocument(html: string, label: string, locale: LocaleI
 <meta http-equiv="Content-Security-Policy" content="${LOCAL_POLICY}; frame-src ${frames}">
 <meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1">`
   const content = `${head("'none'")}<style>${contentStyle}</style><script>${contentBridge}</script></head><body>${html}</body></html>`
-  // Give the inner document its own inline URL, even when the host puts the
-  // sandboxed frames in separate browser processes. No server or blob store.
-  const contentUrl = bytesToDataUrl(new TextEncoder().encode(content), 'text/html;charset=utf-8')
-  return `${head('data:')}<style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block}html{color-scheme:light dark}</style></head>
-<body><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="${escapeAttribute(label)}" src="${contentUrl}"></iframe><script>${relay}</script></body></html>`
+  return `${head('about:')}<style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block}html{color-scheme:light dark}</style></head>
+<body><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="${escapeAttribute(label)}" srcdoc="${escapeAttribute(content)}"></iframe><script>${relay}</script></body></html>`
 }

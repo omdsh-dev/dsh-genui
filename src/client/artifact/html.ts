@@ -114,7 +114,7 @@ export function createStandaloneHtmlDocument(
   const runtime = bundles.get('standalone-runtime.js')
   if (runtime === undefined) throw new GenuiExportError('runtime-fetch-failed', 'standalone-runtime.js: bundle unavailable')
   const csp = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
-    + (portability.hasVisual ? '; frame-src about: data:' : '')
+    + (portability.hasVisual ? '; frame-src about:' : '')
   return `<!doctype html>
 <html lang="${artifact.presentation.locale === 'zh' ? 'zh-CN' : 'en'}">
 <head>
