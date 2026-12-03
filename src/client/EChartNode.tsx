@@ -429,6 +429,34 @@ function fontSizeOption(option: Record<string, unknown>): Record<string, unknown
   return result
 }
 
+function themeAwareOption(node: GenuiEChart, el: HTMLElement | null): Record<string, unknown> {
+  if (node.option === undefined) return presetOption(node, el)
+  const t = themeColors(el)
+  const raw = node.option
+  const patchAxis = (axis: unknown): unknown => {
+    if (Array.isArray(axis)) return axis.map(patchAxis)
+    if (axis === null || typeof axis !== 'object') return axis
+    const a = axis as Record<string, unknown>
+    return {
+      ...a,
+      axisLabel: { color: t.labelSecondary, ...(typeof a.axisLabel === 'object' && a.axisLabel !== null ? a.axisLabel as Record<string, unknown> : {}) },
+      axisLine: { lineStyle: { color: t.border }, ...(typeof a.axisLine === 'object' && a.axisLine !== null ? a.axisLine as Record<string, unknown> : {}) },
+      splitLine: { lineStyle: { color: t.border }, ...(typeof a.splitLine === 'object' && a.splitLine !== null ? a.splitLine as Record<string, unknown> : {}) },
+    }
+  }
+  const legend = raw.legend
+  const patchedLegend = legend !== undefined && typeof legend === 'object' && legend !== null && !Array.isArray(legend)
+    ? { textStyle: { color: t.labelSecondary }, ...(legend as Record<string, unknown>) }
+    : legend
+  return {
+    textStyle: { color: t.labelPrimary },
+    ...raw,
+    ...(raw.xAxis !== undefined ? { xAxis: patchAxis(raw.xAxis) } : {}),
+    ...(raw.yAxis !== undefined ? { yAxis: patchAxis(raw.yAxis) } : {}),
+    ...(patchedLegend !== undefined ? { legend: patchedLegend } : {}),
+  }
+}
+
 export function EChartNode({ node }: { node: GenuiEChart }) {
   const t = useT()
   const ref = useRef<HTMLDivElement | null>(null)
@@ -440,8 +468,7 @@ export function EChartNode({ node }: { node: GenuiEChart }) {
     const el = ref.current
     if (el === null) return
 
-    // Full `option` wins over preset shorthand.
-    const option = node.option ?? presetOption(node, el)
+    const option = themeAwareOption(node, el)
 
     const engine = echartEngineFor(node) === 'echarts-full' ? 'full' : 'core'
     void lazyCreateChart(el, option, { height: node.height ?? 300 }, engine).then((inst) => {
@@ -483,17 +510,25 @@ export function EChartNode({ node }: { node: GenuiEChart }) {
   // returned early when status was 'loading' and never re-run).
   useEffect(() => {
     if (status !== 'ready' || instanceRef.current === null) return
-    const option = node.option ?? presetOption(node, ref.current)
-    instanceRef.current.setOption(option, true)
-    if (node.option !== undefined) return
+    const apply = () => {
+      if (instanceRef.current !== null) instanceRef.current.setOption(themeAwareOption(node, ref.current), true)
+    }
+    apply()
+    let lastDark = document.body.hasAttribute('data-ds-dark-theme')
     let contentFontSize = getComputedStyle(document.body).getPropertyValue('--dsh-content-font-size').trim()
     const observer = new MutationObserver(() => {
+      const nextDark = document.body.hasAttribute('data-ds-dark-theme')
       const nextContentFontSize = getComputedStyle(document.body).getPropertyValue('--dsh-content-font-size').trim()
-      if (nextContentFontSize === contentFontSize) return
+      if (nextDark === lastDark && nextContentFontSize === contentFontSize) return
+      lastDark = nextDark
       contentFontSize = nextContentFontSize
-      if (instanceRef.current !== null) instanceRef.current.setOption(fontSizeOption(presetOption(node, ref.current)))
+      if (node.option === undefined && nextDark === lastDark) {
+        if (instanceRef.current !== null) instanceRef.current.setOption(fontSizeOption(presetOption(node, ref.current)))
+      } else {
+        apply()
+      }
     })
-    observer.observe(document.body, { attributes: true, attributeFilter: ['style'] })
+    observer.observe(document.body, { attributes: true, attributeFilter: ['style', 'data-ds-dark-theme'] })
     return () => observer.disconnect()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node, status])

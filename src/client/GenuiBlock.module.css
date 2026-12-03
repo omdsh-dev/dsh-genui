@@ -220,6 +220,9 @@ body[data-ds-dark-theme] .panel {
 /* Cards contain fluid charts/tables: divide the available row, not their
    min-content widths (which can collapse a horizontal chart's tracks). */
 .row > .card { flex: 1 1 0; align-self: stretch; }
+.row > .stat { flex: 1 1 140px; align-self: stretch; }
+.row > .echartWrap { flex: 1 1 0; min-width: 0; align-self: stretch; }
+.grid > .stat, .grid > .echartWrap { min-width: 0; align-self: stretch; }
 /* Default grid row alignment is `stretch`: a short card (a 4-line list) was
    stretched to the height of a tall sibling (a table), leaving a visible empty
    block inside its border. Cards hug their own content; the row may end
@@ -764,10 +767,11 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   width: calc(100% + 32px);
   max-width: none;
   height: 30px;
-  margin: 6px -16px -15px;
+  margin: auto -16px -15px;
+  padding-top: 6px;
   overflow: visible;
 }
-.statHero .statSpark { width: calc(100% + 40px); margin: 8px -20px -20px; }
+.statHero .statSpark { width: calc(100% + 40px); margin: auto -20px -20px; padding-top: 8px; }
 
 .statDelta.down { color: var(--dsw-alias-state-error-primary, #d94848); background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #f25a5a) 12%, transparent); }
 
@@ -2825,25 +2829,25 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
   letter-spacing: -0.01em;
   color: var(--dsw-alias-label-primary);
 }
-.blocksRows { display: flex; flex-direction: column; gap: var(--dsl-g-gap-xs); min-width: 0; }
-.blocksRow {
-  display: flex;
-  align-items: center;
-  gap: var(--dsl-g-gap-sm);
-  min-width: 0;
-}
+.blocksRows { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; row-gap: var(--dsl-g-gap-xs); column-gap: var(--dsl-g-gap-sm); min-width: 0; }
+.blocksRows:has(.blocksRowLabel) { grid-template-columns: max-content minmax(0, 1fr); }
+.blocksRow { display: contents; }
 .blocksRowLabel {
-  flex: none;
+  grid-column: 1;
   min-width: 3.2em;
+  white-space: nowrap;
   font-size: var(--dsl-g-font-meta);
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
 }
 .blocksCells {
-  flex: 1 1 auto;
+  grid-column: 1;
   display: grid;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
+}
+.blocksRows:has(.blocksRowLabel) .blocksCells {
+  grid-column: 2;
 }
 .blocksCell {
   display: flex;
