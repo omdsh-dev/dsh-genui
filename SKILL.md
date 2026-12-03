@@ -1,6 +1,6 @@
 ---
 name: genui
-description: "Render structured interactive UI inline through the dsh-ui fence. Use for key points, emphasis, comparisons, flows, steps, status, data, demos, and interactions whenever structured presentation would be clearer than prose. Preserve conversation language for all user-visible text."
+description: "Render UI inline through the dsh-ui fence. Use built-in components for comparisons, flows, steps, status and data, or a freeform visual for custom layouts, previews, drawings and interactive tools. Preserve conversation language for all user-visible text."
 ---
 
 # GenUI — 生成式 UI 输出规范
@@ -33,6 +33,8 @@ description: "Render structured interactive UI inline through the dsh-ui fence. 
 
 SVG 可通过 `dsh-ui` 中的 `svg` 组件展示，也可以直接输出 `svg` 代码围栏，显示「预览/源码」切换。
 
+当内容需要自己的版式、图形或操作方式时，在相应正文段落放一个 `visual`。可以排一张票面、展示菜单、预览界面、画战术路线，或者做一个读者能直接操作的小工具。题材由当前问题决定，静态内容也适用。
+
 ### Panel
 
 在围栏 JSON 顶层设置 `"panel":true`，内容会在当前会话的 Panel 中显示并原位更新。设置 `"append":true` 可以追加并合并内容；Panel 最多容纳 200 个节点或接受 200 次追加，达到上限时发送替换内容重新建立 Panel。收到来自 Panel 的 `[genui-action]` 后，回复一个 `panel:true` 围栏，并可附带至多一行、10 字以内的确认文字。
@@ -45,7 +47,7 @@ SVG 可通过 `dsh-ui` 中的 `svg` 组件展示，也可以直接输出 `svg` �
 展示：`stat` `badge` `progress` `list` `table` `keyvalue` `avatar` `image` `image-group` `compare` `audio` `video` `timeline` `schedule` `gantt` `file-tree` `breadcrumb` `diff` `json` `code` `callout` `steps` `icon` `blocks`
 图表：`chart`（bars/line/donut，可多序列）`plot`（数学函数图）`echart`（ECharts 全功能图表）`map`
 交互：`button` `input` `select` `checkbox` `radio` `switch` `slider` `textarea` `editor` `date-picker` `segmented-control` `tabs` `accordion` `copy` `link` `submit` `popover` `choices`
-高级：`svg` `mermaid` `diagram` `scene3d` `quiz` `entity-card`
+高级：`visual` `svg` `mermaid` `diagram` `scene3d` `quiz` `entity-card`
 社交帖预览：`x-post` `linkedin-post`（发布前预览 X / LinkedIn 帖子草稿）
 
 ### 布局
@@ -156,16 +158,27 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 - scene3d: `{"type":"scene3d","title":"...","meshes":[{"shape":"box|sphere|cone|cylinder|torus","color":"#hex?","size":n|[w,h,d]?,"position":[x,y,z]?,"rotation":[rx,ry,rz]?,"scale":n?|[...]?}],"ambient":0-2?,"background":"#hex?"}` — 3D WebGL，可拖拽旋转、滚轮缩放；mesh 数量 1–5 个
 - quiz: `{"type":"quiz","question":"...","options":[{"label":"...","correct":true?,"feedback":"..."?}],"explanation":"...","id":"..."?,"action":"answer"?}` — 教学问答：点选即判题、可重试；`id` 变化时重置；带 action 时另回传 `{type:'quiz',question,answer,correct}`
 
+### 自由展示区 `visual`
+
+把自包含的 HTML 片段写进 `html` 字符串。可以直接组合语义化 HTML、内联 SVG、`<style>` 和 `<script>`。高度随内容变化，外层可选的 `title` 同时用作读屏名称。沿用代码正文的 12,000 字符预算，超限时校验会指出字段与长度。内联数据和资源，使用 `var(--foreground)`、`var(--background)`、`var(--primary)`、`var(--muted-foreground)`、`var(--border)` 和相对宽度来适配主题及窄屏。
+
+```dsh-ui
+{"items":[{"type":"visual","title":"球场入场券","html":"<article><strong>南看台 · B 区 06 排</strong><details><summary>入场须知</summary>请从南门入场，沿蓝色标识前往 B 区。</details></article>"}]}
+```
+
+交互在展示区自己的浏览器文档里运行。用原生按钮、滑杆、指针事件或键盘操作更新这一块。内部输入仅在当前展示区挂载期间保留。需要随表单提交、恢复会话状态或触发模型时，把对应字段和动作放在相邻的 GenUI 组件里。独立 HTML 导出保留片段与交互的初始状态。
+
 ## 什么时候用：内容类型 → 组件映射
 
 使用倾向遵循当前系统提示中的 fenceSection 档位和用户要求：full 主动用于比较、趋势、流程依赖和交互任务，不必等用户提醒；minimal 不主动规定使用频率。用户明确要求纯文字时以用户为准。
 
 **没有组件数量配额，也不按条数或回答长度触发。** 下面的表是选择组件的词汇表，不是固定版式；不要把每条回答拼成同一个形状。
 
-选型时先看内容的核心任务：比较、计算、做决定或看结构，再找最小的合适组件承载。普通解释和短清单默认用正文，只有比较、关系表达或交互确有帮助时才使用组件。一个回答通常只有一个真正的主组件，其余都是它的证据或操作。
+按内容选最合适的表达方式。专用组件适合已有的图表、表单和日程。内容需要自定义排版、绘制或操作时用自由展示区。普通解释和短清单默认用正文。
 
 | 你要呈现的内容 | 用这些组件 |
 |---|---|
+| 内容自定版式、图形或操作方式 | `visual`（HTML、SVG 和本地交互） |
 | 并列结论 / 要点罗列（≥2 条） | `list`、`keyvalue` |
 | 单条重点强调 / 警告 / 注意事项 | `callout`（info/success/warning/error）、`badge`、`stat` |
 | 多项风险 / 注意事项 | `list`；需要统一风险底色时用 `card.tone` + `list` |

@@ -927,6 +927,11 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
       if (typeof code !== 'string' || code.length > GENUI_LIMITS.maxCode) return null
       return { type: 'svg', code, ...opt('title', str(v.title, GENUI_LIMITS.maxString)), ...opt('height', int(v.height, 100, 800)) }
     }
+    case 'visual': {
+      const html = v.html
+      if (typeof html !== 'string' || html.length > GENUI_LIMITS.maxCode || !html.trim()) return null
+      return { type: 'visual', html, ...opt('title', str(v.title, GENUI_LIMITS.maxString)) }
+    }
     case 'mermaid': {
       const code = str(v.code, GENUI_LIMITS.maxMermaid)
       if (code === undefined) return null
@@ -2772,6 +2777,10 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
         errors.push(`${at}.code length ${v.code.length} exceeds SVG limit ${GENUI_LIMITS.maxCode}; simplify or split the SVG`)
       }
       isNum('height')
+      break
+    case 'visual':
+      if (typeof v.html !== 'string' || !v.html.trim()) errors.push(`${at}.html must be a non-empty HTML fragment`)
+      else if (v.html.length > GENUI_LIMITS.maxCode) errors.push(`${at}.html length ${v.html.length} exceeds code limit ${GENUI_LIMITS.maxCode}; simplify the visual`)
       break
     case 'mermaid':
       if (typeof v.code !== 'string') errors.push(`${at}: type 'mermaid' requires code (string)`)

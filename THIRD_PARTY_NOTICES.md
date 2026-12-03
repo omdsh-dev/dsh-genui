@@ -1,5 +1,39 @@
 # Third-party notices
 
+## DSH WebUI Live HTML Cards (MIT)
+
+The isolated frame messaging and size reporting in
+`src/client/blocks/visual-document.ts` and `src/client/blocks/visual.tsx`
+adapt the bridge from [DSH WebUI Live HTML Cards](https://github.com/dsh-external/dsh-webui-live-html/blob/26ac3c2361d9c24b4a11a0a619cd5a0f2bbb23c4/packages/live-html-client/src/client/bridge.ts).
+
+```
+MIT License
+
+Copyright (c) 2026 dsh-webui-live-html contributors
+
+The card protocol, --lhc-* design token system, and comparison-card template
+are derived from hermes-webui-live-html-cards (https://github.com/perinchiang/hermes-webui-live-html-cards),
+Copyright (c) perinchiang, MIT License.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## OpenAI Apps SDK UI icons (MIT)
 
 The icon glyphs bundled in `src/client/icons/icon-data.ts` are copied from the
