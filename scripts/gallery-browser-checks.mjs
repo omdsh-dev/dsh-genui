@@ -231,32 +231,6 @@ export async function checkGalleryBrowser({ page, renderedRoot, artifactsDir,
       })
       document.body.append(button)
     }, probeId), remaining(), 'create gallery background probe')
-    // Use trusted input on the installed frame, including when Chromium keeps
-    // the nested document in another process. The authored script changes the
-    // SVG and its measured height is observable through the public renderer.
-    const shell = renderedRoot.locator('[data-genui-visual] > iframe')
-    const visualHeight = () => read(shell, element => element.style.height)
-    await poll(visualHeight, value => value === '76px', 'The drawing script initialized its 24px seat')
-    report.freeformVisual = { initialHeight: 76, inputs: [] }
-    await dismiss()
-    await read(shell, el => el.scrollIntoView({ behavior: 'instant', block: 'center' }))
-    const pointAtSlider = async x => {
-      const options = { position: { x, y: 36 }, timeout: remaining() }
-      if (touchContext) await shell.tap(options)
-      else await shell.click(options)
-      report.freeformVisual.inputs.push(await read(shell, (el, point) => {
-        const box = el.getBoundingClientRect()
-        return { x: point.x, y: point.y, frameLeft: box.left, frameTop: box.top,
-          hit: document.elementFromPoint(box.left + point.x, box.top + point.y)?.tagName,
-          focused: document.activeElement === el }
-      }, options.position))
-    }
-    await pointAtSlider(155)
-    await poll(visualHeight, value => value === '112px', 'Seat size 20 expands the SVG to 60px')
-    await pointAtSlider(5)
-    await poll(visualHeight, value => value === '76px', 'Seat size 8 shrinks the visual again')
-    assert.equal(await renderedRoot.locator('[data-genui-visual] input').count(), 0)
-    Object.assign(report.freeformVisual, { enlargedHeight: 112, restoredHeight: 76 })
     const carousel = renderedRoot.getByRole('region', { name: CAROUSEL, exact: true })
     const track = carousel.getByRole('group', { name: CAROUSEL, exact: true })
     const gallery = renderedRoot.getByRole('region', { name: TITLE, exact: true })
@@ -495,6 +469,33 @@ export async function checkGalleryBrowser({ page, renderedRoot, artifactsDir,
     }
     assert.notEqual(report.scenarios[0].theme.background, report.scenarios[3].theme.background, 'Host light/dark surfaces genuinely differ')
     assert.equal(report.scenarios[0].theme.background, report.scenarios[4].theme.background, 'Light theme round trip restores original surface')
+    // Exercise the embedded control after the images have decoded and the
+    // conversation has finished scrolling and animating.
+    const shell = renderedRoot.locator('[data-genui-visual] > iframe')
+    const visualHeight = () => read(shell, element => element.style.height)
+    await poll(visualHeight, value => value === '76px', 'The drawing script initialized its 24px seat')
+    report.freeformVisual = { initialHeight: 76, inputs: [] }
+    await dismiss()
+    await read(shell, el => el.scrollIntoView({ behavior: 'instant', block: 'center' }))
+    // Capture the composited viewport before sending input to the nested frame.
+    await screenshot('seating-before.png')
+    const pointAtSlider = async x => {
+      const options = { position: { x, y: 36 }, timeout: remaining() }
+      if (touchContext) await shell.tap(options)
+      else await shell.click(options)
+      report.freeformVisual.inputs.push(await read(shell, (el, point) => {
+        const box = el.getBoundingClientRect()
+        return { x: point.x, y: point.y, frameLeft: box.left, frameTop: box.top,
+          hit: document.elementFromPoint(box.left + point.x, box.top + point.y)?.tagName,
+          focused: document.activeElement === el }
+      }, options.position))
+    }
+    await pointAtSlider(155)
+    await poll(visualHeight, value => value === '112px', 'Seat size 20 expands the SVG to 60px')
+    await pointAtSlider(5)
+    await poll(visualHeight, value => value === '76px', 'Seat size 8 shrinks the visual again')
+    assert.equal(await renderedRoot.locator('[data-genui-visual] input').count(), 0)
+    Object.assign(report.freeformVisual, { enlargedHeight: 112, restoredHeight: 76 })
     report.passed = true
   } catch (error) {
     report.passed = false
