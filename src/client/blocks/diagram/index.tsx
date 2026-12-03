@@ -14,8 +14,8 @@ import css from '../../GenuiBlock.module.css'
 import type { GenuiDiagram } from '../../spec.ts'
 import type { AnswersState } from '../state.ts'
 import { GENUI_LIMITS } from '../../genui-runtime/index.ts'
-import { resolveLayout } from './layout.ts'
-import { routeEdge, labelGeometry, edgeLabelMetrics, EDGE_LABEL_FONT_SIZE, EDGE_LABEL_LETTER_SPACING, type Box } from './geometry.ts'
+import { resolveLayout, zoneTitleBox } from './layout.ts'
+import { edgeLabelMetrics, EDGE_LABEL_FONT_SIZE, EDGE_LABEL_LETTER_SPACING, wrapNodeText, type Box } from './geometry.ts'
 import { resolvePalette, nodeTreatment, edgeStroke, inkAt } from './theme.ts'
 import { t, type GenuiTextKey } from '../../i18n/index.ts'
 
@@ -23,7 +23,6 @@ const FONT_SANS = "'Geist', -apple-system, 'Segoe UI', sans-serif"
 const FONT_MONO = "'Geist Mono', ui-monospace, 'SF Mono', monospace"
 
 /** Editorial constants (diagram-design §5–7). */
-const NODE_H = 64 // node box height (48→64 for the editorial ramp)
 const LEGEND_COL_W = 150
 const LEGEND_ROW_H = 22
 /** Legend labels resolve per call from the active dictionary: a frozen label
@@ -49,7 +48,6 @@ function buildParentMap(edges: Array<{ from: string; to: string }>): (id: string
   return id => parents.get(id)
 }
 
-/** Render one node box + its text content (tag / name / sublabel). */
 function renderNodeBox(
   box: Box,
   label: string,
@@ -61,82 +59,82 @@ function renderNodeBox(
 ): React.ReactNode {
   const treatment = nodeTreatment(type, palette)
   const cx = box.x + box.w / 2
-  // Editorial 64px ramp: name centered, sublabel below, tag top-left.
-  const nameY = box.y + (box.h - NODE_H) / 2 + 28
-  const subY = box.y + (box.h - NODE_H) / 2 + 44
-  const tagW = Math.min(44, Math.max(24, (tag ?? '').length * 7 + 8))
+  const innerW = box.w - 12
+  const nameLines = wrapNodeText(label, innerW, 12, 2)
+  const subLine = sub ? wrapNodeText(sub, innerW, 9, 1)[0] : undefined
+  const tagLine = tag ? wrapNodeText(tag, innerW - 6, 7, 1)[0] : undefined
+  const tagHeight = tagLine ? 14 : 0
+  const lineHeight = 15
+  const contentHeight = tagHeight + nameLines.length * lineHeight + (subLine ? 12 : 0)
+  // Hand-positioned nodes can be shorter than the automatic layout. Scale
+  // their text block to fit without changing the specified node geometry.
+  const scale = Math.min(1, (box.h - 4) / contentHeight)
+  const top = box.y + (box.h - contentHeight * scale) / 2
+  const nameY = top + (tagHeight + 12) * scale
+  const tagW = Math.min(innerW, (tagLine?.width ?? 0) + 6)
   return (
     <g>
-      {/* opaque paper mask: arrows must not bleed through transparent fills */}
+      {(nameLines.at(-1)?.text.endsWith('…') || subLine?.text.endsWith('…') || tagLine?.text.endsWith('…')) &&
+        <title>{[tag, label, sub].filter(Boolean).join(' · ')}</title>}
       <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={6} fill={palette.paper} />
-      <rect
-        x={box.x}
-        y={box.y}
-        width={box.w}
-        height={box.h}
-        rx={6}
-        fill={treatment.fill}
-        stroke={selected ? palette.accent : treatment.stroke}
-        strokeWidth={selected ? 2.5 : 1}
-        strokeDasharray={treatment.dashed === true ? '5,4' : undefined}
-      />
-      {tag !== undefined && (
-        <>
-          <rect x={box.x + 8} y={box.y + 6} width={tagW} height={12} rx={2} fill="transparent" stroke={inkAt(treatment.stroke, 0.4)} strokeWidth={0.8} />
-          <text x={box.x + 8 + tagW / 2} y={box.y + 15} fill={inkAt(treatment.stroke, 0.8)} fontSize={7} fontFamily={FONT_MONO} textAnchor="middle" letterSpacing={0.8}>{tag}</text>
-        </>
+      <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={6}
+        fill={treatment.fill} stroke={selected ? palette.accent : treatment.stroke}
+        strokeWidth={selected ? 2.5 : 1} strokeDasharray={treatment.dashed === true ? '5,4' : undefined} />
+      {tagLine && (
+        <g>
+          <rect x={box.x + 6} y={top} width={tagW * scale} height={11 * scale} rx={2}
+            fill="transparent" stroke={inkAt(treatment.stroke, 0.4)} strokeWidth={0.8} />
+          <text x={box.x + 6 + tagW * scale / 2} y={top + 8 * scale} fontFamily={FONT_MONO}
+            fontSize={7 * scale} textAnchor="middle" fill={inkAt(treatment.stroke, 0.8)}>{tagLine.text}</text>
+        </g>
       )}
-      <text x={cx} y={nameY} fill={palette.ink} fontSize={12} fontWeight={600} fontFamily={FONT_SANS} textAnchor="middle">{label}</text>
-      {sub !== undefined && (
-        <text x={cx} y={subY} fill={palette.soft} fontSize={9} fontFamily={FONT_MONO} textAnchor="middle">{sub}</text>
+      <text x={cx} y={nameY} fill={palette.ink} fontSize={12 * scale}
+        fontWeight={600} fontFamily={FONT_SANS} textAnchor="middle">
+        {nameLines.map((line, index) => (
+          <tspan key={index} x={cx} dy={index === 0 ? 0 : lineHeight * scale}
+            textLength={line.width * scale} lengthAdjust="spacingAndGlyphs">{line.text}</tspan>
+        ))}
+      </text>
+      {subLine && (
+        <text x={cx} y={nameY + ((nameLines.length - 1) * lineHeight + 13) * scale}
+          fill={palette.soft} fontFamily={FONT_MONO} fontSize={9 * scale} textAnchor="middle"
+          textLength={subLine.width * scale} lengthAdjust="spacingAndGlyphs">{subLine.text}</text>
       )}
     </g>
   )
 }
 
-/** Render one routed edge: path, optional label mask + text. */
-function renderEdge(edge: { from: Box; to: Box; label?: string | undefined; kind?: string | undefined; labelCx?: number | undefined }, key: number, palette: ReturnType<typeof resolvePalette>, markerId: string): React.ReactNode {
-  const routed = routeEdge(edge.from, edge.to)
-  const stroke = edgeStroke(edge.kind, palette)
-  const dashed = edge.kind === 'dashed'
-  // Accent arrows are the focal signal: slightly heavier stroke (1.4).
-  const width = edge.kind === 'accent' ? 1.4 : 1.2
-  const lg = labelGeometry(routed.a, routed.b)
-  const labelMetrics = edge.label === undefined ? undefined : edgeLabelMetrics(edge.label)
-  const labelCx = edge.labelCx ?? lg.cx
+/** Render one routed edge path (drawn below nodes). */
+function renderEdgePath(
+  d: string, kind: string | undefined,
+  key: number,
+  palette: ReturnType<typeof resolvePalette>,
+  markerId: string,
+): React.ReactNode {
+  const stroke = edgeStroke(kind, palette)
+  const dashed = kind === 'dashed'
+  const width = kind === 'accent' ? 1.4 : 1.2
+  return (
+    <path
+      key={key}
+      d={d}
+      fill="none"
+      stroke={stroke}
+      strokeWidth={width}
+      strokeDasharray={dashed ? '5,4' : undefined}
+      markerEnd={`url(#${markerId})`}
+    />
+  )
+}
+
+/** Give the measured edge label an opaque surface; preserve the active diagram palette. */
+function renderEdgeLabel(box: Box, label: string, key: number, palette: ReturnType<typeof resolvePalette>): React.ReactNode {
   return (
     <g key={key}>
-      <path
-        d={routed.d}
-        fill="none"
-        stroke={stroke}
-        strokeWidth={width}
-        strokeDasharray={dashed ? '5,4' : undefined}
-        markerEnd={`url(#${markerId})`}
-      />
-      {edge.label !== undefined && labelMetrics !== undefined && (
-        <g>
-          <rect
-            x={labelCx - labelMetrics.boxWidth / 2}
-            y={lg.maskY}
-            width={labelMetrics.boxWidth}
-            height={12}
-            rx={2}
-            fill={palette.paper}
-          />
-          <text
-            x={labelCx}
-            y={lg.maskY + 9}
-            fill={palette.soft}
-            fontSize={EDGE_LABEL_FONT_SIZE}
-            fontFamily={FONT_MONO}
-            textAnchor="middle"
-            letterSpacing={EDGE_LABEL_LETTER_SPACING}
-            textLength={labelMetrics.textWidth}
-            lengthAdjust="spacingAndGlyphs"
-          >{edge.label}</text>
-        </g>
-      )}
+      <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={2} fill={palette.paper} />
+      <text x={box.x + box.w / 2} y={box.y + 9} fill={palette.soft} fontFamily={FONT_MONO}
+        fontSize={EDGE_LABEL_FONT_SIZE} letterSpacing={EDGE_LABEL_LETTER_SPACING}
+        textAnchor="middle" textLength={edgeLabelMetrics(label).textWidth} lengthAdjust="spacingAndGlyphs">{label}</text>
     </g>
   )
 }
@@ -175,12 +173,12 @@ function renderGround(uid: string, palette: ReturnType<typeof resolvePalette>): 
 
 /** Zone container: hairline dashed rect + mono uppercase eyebrow label. */
 function renderZone(z: { label: string; x: number; y: number; w: number; h: number }, palette: ReturnType<typeof resolvePalette>): React.ReactNode {
-  const labelW = z.label.length * 7 + 12
+  const title = zoneTitleBox(z)
   const cx = z.x + z.w / 2
   return (
     <g>
       <rect x={z.x} y={z.y} width={z.w} height={z.h} rx={8} fill={inkAt(palette.ink, 0.02)} stroke={inkAt(palette.ink, 0.10)} strokeWidth={0.8} />
-      <rect x={cx - labelW / 2} y={z.y + 4} width={labelW} height={12} rx={2} fill={palette.paper} />
+      <rect x={title.x} y={title.y} width={title.w} height={title.h} rx={2} fill={palette.paper} />
       <text x={cx} y={z.y + 13} fill={inkAt(palette.ink, 0.40)} fontSize={7} fontFamily={FONT_MONO} textAnchor="middle" letterSpacing={1.2}>{z.label}</text>
     </g>
   )
@@ -234,7 +232,6 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
   const palette = useMemo(() => resolvePalette(node.variant, node.theme), [node.variant, node.theme])
   const layout = useMemo(() => resolveLayout(node, buildParentMap(node.edges ?? [])), [node])
 
-  const byId = useMemo(() => new Map(layout.nodes.map(l => [l.node.id, l.box])), [layout])
   // figcaption gets its own id so aria-labelledby can point at the SVG <title>
   // alone — sharing one id between the two renders duplicates ids in the DOM.
   const titleId = `${uid}-title`
@@ -307,8 +304,11 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
         role="group"
         aria-labelledby={titleId}
         aria-describedby={descId}
+        width={layout.width}
         viewBox={`0 0 ${layout.width} ${canvasH}`}
         style={{
+          display: 'block',
+          margin: '0 auto',
           maxWidth: '100%',
           height: 'auto',
           background: palette.paper,
@@ -331,15 +331,14 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
             </g>
           ))}
         </g>
+        {/* edge paths below nodes */}
         <g>
-          {edges.map((e, i) => {
-            const from = byId.get(e.fromId)
-            const to = byId.get(e.toId)
-            if (from === undefined || to === undefined) return null
-            return renderEdge({ from, to, label: e.edge.label, kind: e.edge.kind, labelCx: e.labelCx }, i, palette, markerFor(e.edge.kind, uid))
-          })}
+          {edges.map((e, i) => e.path && renderEdgePath(e.path, e.edge.kind, i, palette, markerFor(e.edge.kind, uid)))}
         </g>
-        {/* nodes after edges */}
+        <g>
+          {edges.map((e, i) => e.labelBox && e.edge.label && renderEdgeLabel(e.labelBox, e.edge.label, i, palette))}
+        </g>
+        {/* nodes above edge paths */}
         <g>
           {nodes.map(l => {
             const effectiveType = l.node.type === 'focal' && focalSeen >= focalBudget ? undefined : l.node.type
