@@ -142,6 +142,7 @@ dsh-genui 核心能力矩阵
 
 ### 2. 🎨 30+ 丰富组件生态 (Components Matrix)
 - **自由展示区（`visual`）**。模型可以在回复里排一张票、预览界面、画示意图，或做一个能直接操作的小工具。每块接收一段自包含的 HTML，可以内嵌 CSS、SVG 和 JavaScript。
+  - 组件选集里的「印间」海报编辑器支持修改标题、切换配色和图案、调整线条密度，以及在编辑和预览之间切换。[组件选集](https://omdsh-dev.github.io/dsh-genui/anthology.html) · [原型源码](src/client/examples/poster-studio.ts)
 - **展示与排版**：包含指标卡（`stat`，支持 Hero 超大字号与微趋势线 Sparkline）、表格（`table`）、时间线（`timeline`）、代码对比（`diff`）、步骤条（`steps`）、文件树（`file-tree`，支持点击展开折叠）、提示卡（`callout`）、徽章（`badge`）等。
 - **内容字号**：卡片字号会随宿主「设置 → 外观 → 内容字号」增大；宿主设置为 17px 或更小时保留各组件原有字号。独立导出的 HTML 保留原有字号。
 - **高级表格**：

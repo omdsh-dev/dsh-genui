@@ -9,6 +9,7 @@
  * card.eyebrow overlines, text display/align, image.caption.
  */
 import type { GenuiSpec } from './spec.ts'
+import { posterStudioHtml } from './examples/poster-studio.ts'
 
 /** Canonical gallery spec for the built-in GenUI component vocabulary. */
 export const gallerySpec: GenuiSpec = {
@@ -265,6 +266,7 @@ export const gallerySpec: GenuiSpec = {
         <details><summary>入场路线</summary><p>从南门入场，沿 B 区标识上至二层。</p></details>
       </article>`,
     },
+    { type: 'visual', title: '印间 · 海报编辑器', html: posterStudioHtml },
     { type: 'svg', title: 'svg · 独立图片预览（隔离渲染）', height: 160, code: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 120"><rect width="220" height="120" rx="10" fill="#534ab7"/><rect x="16" y="16" width="88" height="40" rx="6" fill="#7f74f2"/><text x="60" y="42" text-anchor="middle" fill="#fff" font-size="13">网关</text><rect x="116" y="64" width="88" height="40" rx="6" fill="#3ecf8e"/><text x="160" y="90" text-anchor="middle" fill="#fff" font-size="13">服务</text><path d="M104 56 L116 76" stroke="#fff" stroke-width="2"/></svg>' },
   ],
 }

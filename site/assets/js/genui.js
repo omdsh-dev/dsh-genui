@@ -1,6 +1,6 @@
 /*!
  * genui.js — Shared-Hairline Architectural Gallery (Showcase-First Order),
- * Museum-Plaque Footers, Guaranteed 64/64 Eager Staggered Mounting & Scroll-Spy.
+ * Museum-Plaque Footers, Eager Staggered Mounting & Scroll-Spy.
  */
 (function () {
   'use strict';
@@ -24,7 +24,7 @@
   /* Highest visual impact first: Charts -> Advanced Visuals -> Display -> Interactive -> Layout */
   var CHAPTER_ORDER = ['chart', 'advanced', 'display', 'interactive', 'layout'];
 
-  /* Every desktop row sums cleanly to 12; all 64 whitelisted node types accounted for */
+  /* Every desktop row sums cleanly to 12; all whitelisted node types accounted for */
   var CHAPTER_LAYOUT = {
     chart: [
       { type: 'chart', span: 6 },
@@ -32,6 +32,7 @@
       { type: 'plot', span: 12 },
     ],
     advanced: [
+      { type: 'visual', span: 12 },
       { type: 'x-post', span: 6 },
       { type: 'linkedin-post', span: 6 },
       { type: 'scene3d', span: 6 },
@@ -549,7 +550,7 @@
     });
   }
 
-  /* Guarantee all 64 components mount cleanly even during fast scroll or hash jumps */
+  /* Guarantee all components mount cleanly even during fast scroll or hash jumps */
   function startMountingPipeline(allSpecimens) {
     allSpecimens.slice(0, 6).forEach(mountSpecimen);
     var rest = allSpecimens.slice(6);
