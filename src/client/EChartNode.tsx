@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from 'react'
 import css from './GenuiBlock.module.css'
 import { createChart as lazyCreateChart, type EChartsInstance } from './echarts-lazy.ts'
 import { echartEngineFor } from './echarts-engine.ts'
+import { obj } from './genui-runtime/value-utils.ts'
 import { CHART_COLORS } from './blocks/charts.tsx'
 import type { GenuiEChart } from './spec.ts'
 import { useT } from './i18n/index.ts'
@@ -409,24 +410,71 @@ function optItemStyleColor(color: string | undefined, _i: number, _series: unkno
   return color !== undefined ? { itemStyle: { color } } : {}
 }
 
-/** Refresh typography without replaying preset data or interactive defaults. */
-function fontSizeOption(option: Record<string, unknown>): Record<string, unknown> {
+/** ECharts merges component arrays by index. A style update must leave data,
+ * zoom ranges and legend selections in the live instance. */
+function presetAppearance(option: Record<string, unknown>, colors: boolean): Record<string, unknown> {
   const result: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(option)) {
-    if (key === 'fontSize' || key === 'sizeRange') {
+    if (key === 'data' || key === 'links') continue
+    if (key === 'fontSize' || key === 'sizeRange' ||
+        (colors && (key === 'color' || key === 'borderColor' || key === 'backgroundColor'))) {
       result[key] = value
     } else if (Array.isArray(value)) {
       const children = value.map(item => item !== null && typeof item === 'object'
-        ? fontSizeOption(item as Record<string, unknown>) : {})
+        ? presetAppearance(item as Record<string, unknown>, colors) : {})
       // ECharts merges component arrays by index. Keep empty entries so a
       // slider's text style cannot be applied to the preceding inside zoom.
       if (children.some(child => Object.keys(child).length > 0)) result[key] = children
     } else if (value !== null && typeof value === 'object') {
-      const child = fontSizeOption(value as Record<string, unknown>)
+      const child = presetAppearance(value as Record<string, unknown>, colors)
       if (Object.keys(child).length > 0) result[key] = child
     }
   }
   return result
+}
+
+/** Only walk known theme defaults. Explicit chart styles win, including on
+ * individual axes and legends in an array. A theme switch sends only defaults. */
+function withThemeDefaults(option: Record<string, unknown>, defaults: Record<string, unknown>, patchOnly: boolean): Record<string, unknown> {
+  const result: Record<string, unknown> = patchOnly ? {} : { ...option }
+  for (const [key, fallback] of Object.entries(defaults)) {
+    const current = option[key]
+    if (current === undefined) {
+      result[key] = fallback
+      continue
+    }
+    const nested = obj(fallback)
+    if (!nested) continue
+    const record = obj(current)
+    if (record) result[key] = withThemeDefaults(record, nested, patchOnly)
+    else if (Array.isArray(current)) {
+      result[key] = current.map(item => {
+        const entry = obj(item)
+        return entry ? withThemeDefaults(entry, nested, patchOnly) : item
+      })
+    }
+  }
+  return result
+}
+
+function themeAwareOption(node: GenuiEChart, el: HTMLElement | null, change?: 'font' | 'theme'): Record<string, unknown> {
+  if (node.option === undefined) {
+    const preset = presetOption(node, el)
+    return change ? presetAppearance(preset, change === 'theme') : preset
+  }
+  const t = themeColors(el)
+  const raw = node.option
+  const axis = {
+    axisLabel: { color: t.labelSecondary },
+    axisLine: { lineStyle: { color: t.border } },
+    splitLine: { lineStyle: { color: t.border } },
+  }
+  return withThemeDefaults(raw, {
+    textStyle: { color: t.labelPrimary },
+    ...(raw.xAxis !== undefined ? { xAxis: axis } : {}),
+    ...(raw.yAxis !== undefined ? { yAxis: axis } : {}),
+    ...(raw.legend !== undefined ? { legend: { textStyle: { color: t.labelSecondary } } } : {}),
+  }, change !== undefined)
 }
 
 export function EChartNode({ node }: { node: GenuiEChart }) {
@@ -440,8 +488,7 @@ export function EChartNode({ node }: { node: GenuiEChart }) {
     const el = ref.current
     if (el === null) return
 
-    // Full `option` wins over preset shorthand.
-    const option = node.option ?? presetOption(node, el)
+    const option = themeAwareOption(node, el)
 
     const engine = echartEngineFor(node) === 'echarts-full' ? 'full' : 'core'
     void lazyCreateChart(el, option, { height: node.height ?? 300 }, engine).then((inst) => {
@@ -483,17 +530,19 @@ export function EChartNode({ node }: { node: GenuiEChart }) {
   // returned early when status was 'loading' and never re-run).
   useEffect(() => {
     if (status !== 'ready' || instanceRef.current === null) return
-    const option = node.option ?? presetOption(node, ref.current)
-    instanceRef.current.setOption(option, true)
-    if (node.option !== undefined) return
+    instanceRef.current.setOption(themeAwareOption(node, ref.current), true)
+    let lastDark = document.body.hasAttribute('data-ds-dark-theme')
     let contentFontSize = getComputedStyle(document.body).getPropertyValue('--dsh-content-font-size').trim()
     const observer = new MutationObserver(() => {
+      const nextDark = document.body.hasAttribute('data-ds-dark-theme')
       const nextContentFontSize = getComputedStyle(document.body).getPropertyValue('--dsh-content-font-size').trim()
-      if (nextContentFontSize === contentFontSize) return
+      const themeChanged = nextDark !== lastDark
+      if (!themeChanged && (node.option !== undefined || nextContentFontSize === contentFontSize)) return
+      lastDark = nextDark
       contentFontSize = nextContentFontSize
-      if (instanceRef.current !== null) instanceRef.current.setOption(fontSizeOption(presetOption(node, ref.current)))
+      instanceRef.current?.setOption(themeAwareOption(node, ref.current, themeChanged ? 'theme' : 'font'))
     })
-    observer.observe(document.body, { attributes: true, attributeFilter: ['style'] })
+    observer.observe(document.body, { attributes: true, attributeFilter: ['style', 'data-ds-dark-theme'] })
     return () => observer.disconnect()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node, status])
