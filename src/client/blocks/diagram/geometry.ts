@@ -39,11 +39,11 @@ export interface Attach {
 const R = 8 // elbow radius (r=6 minimum allowed for tight layouts)
 
 /** Edge-label typography shared by layout and SVG rendering. */
-export const EDGE_LABEL_FONT_SIZE = 10.5
-export const EDGE_LABEL_LETTER_SPACING = 0.2
-const EDGE_LABEL_HORIZONTAL_PADDING = 8
-const EDGE_LABEL_LATIN_ADVANCE = EDGE_LABEL_FONT_SIZE * 0.62
-const EDGE_LABEL_WIDE_ADVANCE = EDGE_LABEL_FONT_SIZE * 1.05
+export const EDGE_LABEL_FONT_SIZE = 8
+export const EDGE_LABEL_LETTER_SPACING = 0.5
+const EDGE_LABEL_HORIZONTAL_PADDING = 4
+const EDGE_LABEL_LATIN_ADVANCE = EDGE_LABEL_FONT_SIZE * 0.6
+const EDGE_LABEL_WIDE_ADVANCE = EDGE_LABEL_FONT_SIZE
 const EDGE_LABEL_SEGMENTER = typeof Intl.Segmenter === 'undefined'
   ? undefined
   : new Intl.Segmenter('en', { granularity: 'grapheme' })
@@ -70,6 +70,41 @@ function isWideCodePoint(codePoint: number): boolean {
   )
 }
 
+function graphemes(text: string): string[] {
+  return EDGE_LABEL_SEGMENTER === undefined
+    ? Array.from(text)
+    : Array.from(EDGE_LABEL_SEGMENTER.segment(text), item => item.segment)
+}
+
+function isWide(grapheme: string): boolean {
+  return Array.from(grapheme).some(character => isWideCodePoint(character.codePointAt(0) ?? 0))
+}
+
+/** Fit title and metadata lines to the node while keeping whole text visible to assistive technology. */
+export function wrapNodeText(text: string, width: number, fontSize: number, maxLines: number): Array<{ text: string; width: number }> {
+  const lines: Array<{ text: string; width: number }> = []
+  const line: string[] = []
+  let advance = 0
+  const measure = (g: string) => isWide(g) ? fontSize : fontSize * 0.6
+  for (const g of graphemes(text)) {
+    const size = measure(g)
+    if (line.length && advance + size > width) {
+      if (lines.length + 1 === maxLines) {
+        while (line.length && advance + fontSize > width) advance -= measure(line.pop()!)
+        lines.push({ text: line.join('') + '…', width: advance + fontSize })
+        return lines
+      }
+      lines.push({ text: line.join(''), width: advance })
+      line.length = 0
+      advance = 0
+    }
+    line.push(g)
+    advance += size
+  }
+  if (line.length) lines.push({ text: line.join(''), width: advance })
+  return lines
+}
+
 /**
  * Measure labels using the 8px Geist Mono advance: 0.6em for Latin glyphs,
  * 1em for CJK/full-width/emoji graphemes, plus the renderer's 0.5px tracking.
@@ -77,15 +112,7 @@ function isWideCodePoint(codePoint: number): boolean {
  * the label mask and the rendered glyph run geometrically consistent.
  */
 export function edgeLabelMetrics(label: string): EdgeLabelMetrics {
-  const graphemes = EDGE_LABEL_SEGMENTER === undefined
-    ? Array.from(label)
-    : Array.from(EDGE_LABEL_SEGMENTER.segment(label), item => item.segment)
-  const advances = graphemes.map(grapheme => {
-    for (const character of grapheme) {
-      if (isWideCodePoint(character.codePointAt(0) ?? 0)) return EDGE_LABEL_WIDE_ADVANCE
-    }
-    return EDGE_LABEL_LATIN_ADVANCE
-  })
+  const advances = graphemes(label).map(g => isWide(g) ? EDGE_LABEL_WIDE_ADVANCE : EDGE_LABEL_LATIN_ADVANCE)
   const textWidth = Math.round((
     advances.reduce((sum, advance) => sum + advance, 0)
     + Math.max(0, advances.length - 1) * EDGE_LABEL_LETTER_SPACING
@@ -158,35 +185,7 @@ export function attachPoint(box: Box, toward: Box, prefer: Port | undefined): At
  * of radius R with proper directional signs.
  */
 export function orthogonalPath(a: Attach, b: Attach): string {
-  if (a.x === b.x) return `M ${a.x} ${a.y} L ${b.x} ${b.y}`
-  if (a.y === b.y) return `M ${a.x} ${a.y} L ${b.x} ${b.y}`
-
-  const horizA = a.port === 'left' || a.port === 'right'
-  const horizB = b.port === 'left' || b.port === 'right'
-  const dirX = b.x >= a.x ? 1 : -1
-  const dirY = b.y >= a.y ? 1 : -1
-
-  // Horizontal exit + horizontal entry: two elbows through the midpoint x.
-  if (horizA && horizB) {
-    const midX = (a.x + b.x) / 2
-    const r = Math.min(R, Math.abs(midX - a.x), Math.abs(b.y - a.y) / 2)
-    return `M ${a.x} ${a.y} H ${midX - dirX * r} Q ${midX} ${a.y} ${midX} ${a.y + dirY * r} V ${b.y - dirY * r} Q ${midX} ${b.y} ${midX + dirX * r} ${b.y} H ${b.x}`
-  }
-
-  // Vertical exit + vertical entry: two elbows through the midpoint y.
-  if (!horizA && !horizB) {
-    const midY = (a.y + b.y) / 2
-    const r = Math.min(R, Math.abs(midY - a.y), Math.abs(b.x - a.x) / 2)
-    return `M ${a.x} ${a.y} V ${midY - dirY * r} Q ${a.x} ${midY} ${a.x + dirX * r} ${midY} H ${b.x - dirX * r} Q ${b.x} ${midY} ${b.x} ${midY + dirY * r} V ${b.y}`
-  }
-
-  // Mixed exit/entry: one orthogonal bend toward the target axis.
-  if (horizA) {
-    const r = Math.min(R, Math.abs(b.x - a.x), Math.abs(b.y - a.y))
-    return `M ${a.x} ${a.y} H ${b.x - dirX * r} Q ${b.x} ${a.y} ${b.x} ${a.y + dirY * r} V ${b.y}`
-  }
-  const r = Math.min(R, Math.abs(b.x - a.x), Math.abs(b.y - a.y))
-  return `M ${a.x} ${a.y} V ${b.y - dirY * r} Q ${a.x} ${b.y} ${a.x + dirX * r} ${b.y} H ${b.x}`
+  return roundedPath(orthogonalPoints(a, b))
 }
 
 /**
@@ -219,9 +218,11 @@ export function labelGeometry(a: Attach, b: Attach): { cx: number; cy: number; m
   const cx = (a.x + b.x) / 2
   const cy = (a.y + b.y) / 2
   const vertical = Math.abs(a.x - b.x) < Math.abs(a.y - b.y)
-  // Center the pill cleanly on the connector midpoint so it stays inside the
-  // allocated row/column channel without jumping into neighboring boxes.
-  return { cx, cy, maskY: cy - 6, vertical }
+  if (vertical) {
+    const side = b.x >= a.x ? 1 : -1
+    return { cx: cx + side * 16, cy, maskY: cy - 6, vertical }
+  }
+  return { cx, cy, maskY: cy - 20, vertical }
 }
 
 /** Hop / bridge arc for a crossing connector (applied to the less important edge). */
@@ -262,43 +263,110 @@ function segmentHitsBox(p1: Point, p2: Point, box: Box, pad = 2): boolean {
   )
 }
 
-/** True when the default orthogonal route between `from` and `to` cuts through any obstacle node. */
-export function edgeHitsObstacles(from: Box, to: Box, obstacles: readonly Box[]): boolean {
-  if (obstacles.length === 0) return false
-  const { a, b } = routeEdge(from, to)
-  const pts = orthogonalPoints(a, b)
-  for (let i = 0; i < pts.length - 1; i++) {
-    const p1 = pts[i]!
-    const p2 = pts[i + 1]!
-    if (obstacles.some(box => segmentHitsBox(p1, p2, box))) return true
+const PORTS: Port[] = ['right', 'bottom', 'left', 'top']
+
+function distance(a: Point, b: Point): number {
+  return Math.abs(b.x - a.x) + Math.abs(b.y - a.y)
+}
+
+function roundedPath(points: Point[]): string {
+  const first = points[0]!
+  const last = points[points.length - 1]!
+  if (points.length === 2) return `M ${first.x} ${first.y} L ${last.x} ${last.y}`
+  let d = `M ${first.x} ${first.y}`
+  for (let i = 1; i < points.length; i++) {
+    const p = points[i]!
+    const before = points[i - 1]!
+    const after = points[i + 1]
+    const r = after ? Math.min(R, distance(before, p) / 2, distance(p, after) / 2) : 0
+    d += p.x === before.x ? ` V ${p.y - Math.sign(p.y - before.y) * r}` : ` H ${p.x - Math.sign(p.x - before.x) * r}`
+    if (after) d += ` Q ${p.x} ${p.y} ${p.x + Math.sign(after.x - p.x) * r} ${p.y + Math.sign(after.y - p.y) * r}`
   }
-  return false
+  return d
 }
 
-/** Detour an obstructed vertical/skip-layer edge through an outer corridor at `corridorX`. */
-export function routeCorridorRight(from: Box, to: Box, corridorX: number): { d: string; labelCx: number; labelCy: number } {
-  const ax = from.x + from.w
-  const ay = from.y + from.h / 2
-  const bx = to.x + to.w
-  const by = to.y + to.h / 2
-  const dirY = by >= ay ? 1 : -1
-  const r = Math.max(0, Math.min(R, corridorX - Math.max(ax, bx), Math.abs(by - ay) / 2))
-  const d = r > 0
-    ? `M ${ax} ${ay} H ${corridorX - r} Q ${corridorX} ${ay} ${corridorX} ${ay + dirY * r} V ${by - dirY * r} Q ${corridorX} ${by} ${corridorX - r} ${by} H ${bx}`
-    : `M ${ax} ${ay} H ${corridorX} V ${by} H ${bx}`
-  return { d, labelCx: corridorX, labelCy: (ay + by) / 2 }
+/** Find a clear orthogonal path only when a third node blocks the default route.
+ * The grid contains port centers and the free channels outside the boxes. Each
+ * step stays outside all node interiors; its cost favors short paths with few bends.
+ */
+export function detourAroundNodes(from: Box, to: Box, obstacles: Box[]): Point[] | undefined {
+  const a = attachPoint(from, to, undefined)
+  const b = attachPoint(to, from, undefined)
+  const direct = orthogonalPoints(a, b)
+  const blocked = direct.some((p, i) => i > 0 && obstacles.some(box => segmentHitsBox(direct[i - 1]!, p, box)))
+  if (from !== to && !blocked) return undefined
+
+  const boxes = [from, to, ...obstacles]
+  // Leave a full elbow radius around cards so rounded corners also clear them.
+  const channel = R * 2
+  const xs = [...new Set(boxes.flatMap(box => [box.x - channel, box.x + box.w / 2, box.x + box.w + channel]))]
+    .filter(x => x >= 0).sort((x, y) => x - y)
+  const ys = [...new Set(boxes.flatMap(box => [box.y - channel, box.y + box.h / 2, box.y + box.h + channel]))]
+    .filter(y => y >= 0).sort((x, y) => x - y)
+  const gridPoint = (id: number): Point => ({ x: xs[id % xs.length]!, y: ys[Math.floor(id / xs.length)]! })
+  const exits = (box: Box, other: Box) => PORTS.flatMap(port => {
+    const at = attachPoint(box, other, port)
+    const outside = { x: at.x + (port === 'left' ? -channel : port === 'right' ? channel : 0),
+      y: at.y + (port === 'top' ? -channel : port === 'bottom' ? channel : 0) }
+    if (outside.x < 0 || outside.y < 0 || boxes.some(n => n !== box && segmentHitsBox(at, outside, n))) return []
+    return [{ at, id: ys.indexOf(outside.y) * xs.length + xs.indexOf(outside.x), horizontal: at.y === outside.y }]
+  })
+  const starts = exits(from, to)
+  // A self-connection leaves through one port and returns through another.
+  if (from === to) starts.splice(1)
+  const ends = new Map(exits(to, from)
+    .filter(exit => from !== to || exit.id !== starts[0]?.id)
+    .map(exit => [exit.id, exit.at]))
+  if (!ends.size) return undefined
+
+  interface Step { id: number; horizontal: boolean; cost: number; start: Point; previous?: Step }
+  const queue: Step[] = starts.map(exit => ({ id: exit.id, horizontal: exit.horizontal, cost: 0, start: exit.at }))
+  const best = new Map(queue.map(step => [step.id * 2 + Number(step.horizontal), step.cost]))
+  const visited = new Set<number>()
+  while (queue.length) {
+    queue.sort((x, y) => y.cost - x.cost)
+    const step = queue.pop()!
+    const key = step.id * 2 + Number(step.horizontal)
+    if (visited.has(key)) continue
+    visited.add(key)
+    const point = gridPoint(step.id)
+    const end = ends.get(step.id)
+    if (end) {
+      const reverse: Point[] = [end]
+      for (let at: Step | undefined = step; at; at = at.previous) reverse.push(gridPoint(at.id))
+      reverse.push(step.start)
+      const path = reverse.reverse()
+      return path.filter((p, i) => {
+        const before = path[i - 1], after = path[i + 1]
+        return !before || !after || !(before.x === p.x && p.x === after.x || before.y === p.y && p.y === after.y)
+      })
+    }
+    const x = step.id % xs.length
+    const y = Math.floor(step.id / xs.length)
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const nx = x + dx, ny = y + dy
+      if (xs[nx] === undefined || ys[ny] === undefined) continue
+      const id = ny * xs.length + nx
+      const horizontal = dx !== 0
+      const key = id * 2 + Number(horizontal)
+      if (visited.has(key)) continue
+      const next = gridPoint(id)
+      const cost = step.cost + distance(point, next) + (horizontal === step.horizontal ? 0 : channel)
+      if (cost >= (best.get(key) ?? Infinity)) continue
+      if (boxes.some(box => segmentHitsBox(point, next, box, R))) continue
+      best.set(key, cost)
+      queue.push({ id, horizontal, start: step.start, previous: step, cost })
+    }
+  }
+  return undefined
 }
 
-/** Detour an obstructed horizontal/same-row edge through a bottom corridor at `corridorY`. */
-export function routeCorridorBottom(from: Box, to: Box, corridorY: number): { d: string; labelCx: number; labelCy: number } {
-  const ax = from.x + from.w / 2
-  const ay = from.y + from.h
-  const bx = to.x + to.w / 2
-  const by = to.y + to.h
-  const dirX = bx >= ax ? 1 : -1
-  const r = Math.max(0, Math.min(R, corridorY - Math.max(ay, by), Math.abs(bx - ax) / 2))
-  const d = r > 0
-    ? `M ${ax} ${ay} V ${corridorY - r} Q ${ax} ${corridorY} ${ax + dirX * r} ${corridorY} H ${bx - dirX * r} Q ${bx} ${corridorY} ${bx} ${corridorY - r} V ${by}`
-    : `M ${ax} ${ay} V ${corridorY} H ${bx} V ${by}`
-  return { d, labelCx: (ax + bx) / 2, labelCy: corridorY }
+/** Place the label on the longest clear leg of the detour. */
+export function drawDetour(points: Point[]): { d: string; labelCx: number; labelCy: number } {
+  let longest = 1
+  for (let i = 2; i < points.length; i++) {
+    if (distance(points[i - 1]!, points[i]!) > distance(points[longest - 1]!, points[longest]!)) longest = i
+  }
+  const a = points[longest - 1]!, b = points[longest]!
+  return { d: roundedPath(points), labelCx: (a.x + b.x) / 2, labelCy: (a.y + b.y) / 2 }
 }

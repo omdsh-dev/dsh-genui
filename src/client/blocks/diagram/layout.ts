@@ -16,8 +16,9 @@
  * @module @changfenhuang/dsh-genui/client/blocks/diagram/layout
  */
 import type { GenuiDiagram, GenuiDiagramEdge, GenuiDiagramKind, GenuiDiagramNode, GenuiDiagramZone } from '../../spec.ts'
+import { GENUI_LIMITS } from '../../genui-runtime/limits.ts'
 import {
-  edgeHitsObstacles, edgeLabelMetrics, labelGeometry, routeCorridorBottom, routeCorridorRight, routeEdge, type Box,
+  detourAroundNodes, drawDetour, edgeLabelMetrics, labelGeometry, routeEdge, type Box,
 } from './geometry.ts'
 
 export interface LayoutNode {
@@ -32,10 +33,9 @@ export interface LayoutEdge {
   toId: string
   /** Horizontal center of a label slot when row layout allocates a widened gap or detour. */
   labelCx?: number | undefined
-  /** Vertical center of a label slot when an obstructed edge detours through an outer corridor. */
-  labelCy?: number | undefined
-  /** Pre-routed orthogonal SVG path when an edge detours around intermediate nodes. */
-  detourPath?: string | undefined
+  /** Final SVG path and measured label position shared by all render passes. */
+  path?: string
+  labelBox?: Box
 }
 
 export interface DiagramLayout {
@@ -51,10 +51,12 @@ const COORDINATE_KINDS: readonly GenuiDiagramKind[] = [
   'architecture', 'it-state', 'high-level', 'process', 'medallion', 'data-flow', 'dp-integration',
 ]
 
-const GAP = 28 // crisp vertical/horizontal spacing matching ChatGPT diagram rhythm
+const GAP = 32
 const NODE_W = 204
-const NODE_H = 58
-const MARGIN = 16
+const NODE_H = 64
+// Horizontal diagrams and existing hand-positioned specimens share this grid.
+const ROW_NODE_W = 128
+const MARGIN = 40
 
 function isCoord(kind: GenuiDiagramKind): boolean {
   return COORDINATE_KINDS.includes(kind)
@@ -64,10 +66,9 @@ function isCoord(kind: GenuiDiagramKind): boolean {
 function columnLayout(nodes: GenuiDiagramNode[], edges: readonly GenuiDiagramEdge[]): LayoutNode[] {
   const hasLabels = edges.some(e => e.label !== undefined && e.label.trim() !== '')
   const rowGap = hasLabels ? 56 : 36
-  const x = Math.max(MARGIN, Math.floor((260 - NODE_W) / 2))
   return nodes.map((node, i) => ({
     node,
-    box: { x, y: MARGIN + i * (NODE_H + rowGap), w: NODE_W, h: NODE_H },
+    box: { x: MARGIN, y: MARGIN + i * (NODE_H + rowGap), w: NODE_W, h: NODE_H },
   }))
 }
 
@@ -92,8 +93,8 @@ function roundUpToGrid(value: number): number {
 function placeRowNodes(nodes: GenuiDiagramNode[], gaps: number[]): LayoutNode[] {
   let x = MARGIN
   return nodes.map((node, i) => {
-    const placed = { node, box: { x, y: MARGIN, w: NODE_W, h: NODE_H } }
-    x += NODE_W + (gaps[i] ?? 0)
+    const placed = { node, box: { x, y: MARGIN, w: ROW_NODE_W, h: NODE_H } }
+    x += ROW_NODE_W + (gaps[i] ?? 0)
     return placed
   })
 }
@@ -123,8 +124,35 @@ function boxesOverlap(a: Box, b: Box): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
 }
 
+/** Find the closest free position for a label near its connector. The nearest
+ * valid rectangle can touch a canvas boundary or an obstacle's clearance.
+ */
+function placeLabel(initial: Box, obstacles: Box[], width: number, height: number): Box | undefined {
+  const gap = 4
+  const clampX = (x: number) => Math.max(gap, Math.min(width - initial.w - gap, x))
+  const clampY = (y: number) => Math.max(gap, Math.min(height - initial.h - gap, y))
+  const origin = { ...initial, x: clampX(initial.x), y: clampY(initial.y) }
+  const free = (box: Box) => !obstacles.some(obstacle => boxesOverlap(box, obstacle))
+  if (free(origin)) return origin
+  const xs = new Set([origin.x, ...obstacles.flatMap(b => [clampX(b.x - initial.w - gap), clampX(b.x + b.w + gap)])])
+  const ys = new Set([origin.y, ...obstacles.flatMap(b => [clampY(b.y - initial.h - gap), clampY(b.y + b.h + gap)])])
+  let best: Box | undefined
+  let closest = Infinity
+  for (const x of xs) {
+    for (const y of ys) {
+      const distance = (x - initial.x) ** 2 + (y - initial.y) ** 2
+      if (distance >= closest) continue
+      const candidate = { ...initial, x, y }
+      if (!free(candidate)) continue
+      best = candidate
+      closest = distance
+    }
+  }
+  return best
+}
+
 /** Match the opaque title plate painted by renderZone in index.tsx. */
-function zoneTitleBox(zone: GenuiDiagramZone): Box {
+export function zoneTitleBox(zone: GenuiDiagramZone): Box {
   const width = zone.label.length * 7 + 12
   const x = zone.x ?? 0
   const y = zone.y ?? 0
@@ -235,30 +263,9 @@ function dynamicSpacing(edges: readonly GenuiDiagramEdge[]): { colGap: number; r
   return { colGap, rowGap }
 }
 
-/** Detect whether the graph is mostly a single sequential chain (suited to serpentine S-curve). */
-function isLinearChain(nodes: readonly GenuiDiagramNode[], edges: readonly GenuiDiagramEdge[]): boolean {
-  if (nodes.length < 4 || edges.length === 0) return false
-  const ids = new Set(nodes.map(n => n.id))
-  const inDeg = new Map<string, number>()
-  const outDeg = new Map<string, number>()
-  let validEdges = 0
-  for (const e of edges) {
-    if (!ids.has(e.from) || !ids.has(e.to) || e.from === e.to) continue
-    validEdges += 1
-    outDeg.set(e.from, (outDeg.get(e.from) ?? 0) + 1)
-    inDeg.set(e.to, (inDeg.get(e.to) ?? 0) + 1)
-  }
-  if (validEdges < nodes.length - 1 || validEdges > nodes.length) return false
-  for (const id of ids) {
-    if ((inDeg.get(id) ?? 0) > 1 || (outDeg.get(id) ?? 0) > 1) return false
-  }
-  return true
-}
-
 /**
- * Topological DAG layered layout with cycle breaking, barycenter ordering,
- * centered rows, and dynamic edge-label channels. Falls back to serpentine
- * grid for pure chains or edgeless grids.
+ * Layer by the directed edges. Stable row ordering keeps parents close to
+ * their children. A single chain folds across rows in graph order.
  */
 function dagLayeredLayout(
   nodes: GenuiDiagramNode[],
@@ -266,21 +273,29 @@ function dagLayeredLayout(
   maxPerRow = 3,
 ): LayoutNode[] {
   if (nodes.length === 0) return []
-  if (isLinearChain(nodes, edges)) {
-    return serpentineGridLayout(nodes, edges, nodes.length <= 4 ? 2 : 3)
-  }
-
-  const ids = new Set(nodes.map(n => n.id))
+  const byId = new Map(nodes.map(n => [n.id, n]))
   const adj = new Map<string, string[]>(nodes.map(n => [n.id, []]))
-  const rawEdges: Array<{ from: string; to: string }> = []
+  const incoming = new Set<string>()
   for (const e of edges) {
-    if (!ids.has(e.from) || !ids.has(e.to) || e.from === e.to) continue
-    rawEdges.push({ from: e.from, to: e.to })
+    if (!byId.has(e.from) || !byId.has(e.to) || e.from === e.to) continue
     adj.get(e.from)!.push(e.to)
+    incoming.add(e.to)
   }
+  if (!incoming.size) return serpentineGridLayout(nodes, edges, maxPerRow)
 
-  if (rawEdges.length === 0) {
-    return serpentineGridLayout(nodes, edges, nodes.length <= 4 ? 2 : maxPerRow)
+  // A serpentine chain follows graph order even if the node declarations do not.
+  const roots = nodes.filter(n => !incoming.has(n.id))
+  if (nodes.length >= 4 && roots.length === 1 && [...adj.values()].every(next => next.length <= 1)) {
+    const chain: GenuiDiagramNode[] = []
+    const visited = new Set<string>()
+    let current = roots[0]
+    while (current && !visited.has(current.id)) {
+      chain.push(current)
+      visited.add(current.id)
+      const next = adj.get(current.id)?.[0]
+      current = next === undefined ? undefined : byId.get(next)
+    }
+    if (chain.length === nodes.length && !current) return serpentineGridLayout(chain, edges, maxPerRow)
   }
 
   // Break cycles via DFS back-edge removal so longest-path ranking terminates cleanly.
@@ -314,12 +329,7 @@ function dagLayeredLayout(
   }
   for (const n of nodes) memoRank(n.id)
 
-  const maxRank = Math.max(0, ...rank.values())
-  // If every node landed on rank 0, use serpentine grid.
-  if (maxRank === 0) {
-    return serpentineGridLayout(nodes, edges, nodes.length <= 4 ? 2 : maxPerRow)
-  }
-
+  const maxRank = Math.max(...rank.values())
   // Group nodes by rank, splitting any over-wide rank into chunks of maxPerRow.
   const rawBuckets: GenuiDiagramNode[][] = Array.from({ length: maxRank + 1 }, () => [])
   for (const n of nodes) rawBuckets[rank.get(n.id) ?? 0]!.push(n)
@@ -367,11 +377,6 @@ function dagLayeredLayout(
     node,
     box: placedMap.get(node.id) ?? { x: MARGIN, y: MARGIN, w: NODE_W, h: NODE_H },
   }))
-}
-
-/** Layered horizontal layout (layers, pyramid, gantt phases): DAG-aware stacked rows. */
-function layerLayout(nodes: GenuiDiagramNode[], edges: readonly GenuiDiagramEdge[], perRow = 3): LayoutNode[] {
-  return dagLayeredLayout(nodes, edges, perRow)
 }
 
 /** Tree layout: level = depth, children fan out horizontally under the parent. */
@@ -429,7 +434,8 @@ function treeLayout(
     measure(r, 0)
     left = assign(r, left)
   }
-  return nodes.map(n => ({ node: n, box: placed.get(n.id) ?? { x: MARGIN, y: MARGIN, w: NODE_W, h: NODE_H } }))
+  if (placed.size !== nodes.length) return dagLayeredLayout(nodes, edges)
+  return nodes.map(n => ({ node: n, box: placed.get(n.id)! }))
 }
 
 /**
@@ -456,62 +462,35 @@ function serpentineGridLayout(nodes: GenuiDiagramNode[], edges: readonly GenuiDi
   })
 }
 
-/** Reject LLM-guessed explicit coordinates when boxes overlap or squeeze labeled edges. */
-function explicitCoordsAreHealthy(boxes: readonly Box[], hasLabels: boolean): boolean {
-  const minClearance = hasLabels ? 36 : 16
-  for (let i = 0; i < boxes.length; i++) {
-    for (let j = i + 1; j < boxes.length; j++) {
-      const a = boxes[i]!
-      const b = boxes[j]!
-      const expandedA = {
-        x: a.x - minClearance / 2,
-        y: a.y - minClearance / 2,
-        w: a.w + minClearance,
-        h: a.h + minClearance,
-      }
-      if (boxesOverlap(expandedA, b)) return false
-    }
-  }
-  return true
-}
-
 export function resolveLayout(
   diagram: GenuiDiagram,
   parentOf?: (id: string) => string | undefined,
 ): DiagramLayout {
-  const nodes = diagram.nodes
-  const edges = diagram.edges ?? []
-  const hasLabels = edges.some(e => e.label !== undefined && e.label.trim() !== '')
-
+  const nodes = diagram.nodes.slice(0, GENUI_LIMITS.maxDiagramNodes)
+  const edges = (diagram.edges ?? []).slice(0, GENUI_LIMITS.maxDiagramEdges)
+  const zones = (diagram.zones ?? []).slice(0, GENUI_LIMITS.maxDiagramZones)
   let placed: LayoutNode[]
   let edgeLabelCenters = new Map<number, number>()
-  const hasExplicitCoords = nodes.some(n => n.x !== undefined || n.y !== undefined)
-  if (isCoord(diagram.kind) && hasExplicitCoords) {
-    const candidate = nodes.map((node, i) => ({
+  const hasGeometry = nodes.some(n => n.x !== undefined || n.y !== undefined || n.w !== undefined || n.h !== undefined)
+  if (isCoord(diagram.kind) && (hasGeometry || zones.length)) {
+    // Coordinates, sizes and zone membership belong to the author. A close
+    // pair is not an instruction to replace the entire diagram's geometry.
+    placed = nodes.map((node, i) => ({
       node,
       box: {
-        x: node.x ?? MARGIN + (i % 3) * (NODE_W + GAP),
+        x: node.x ?? MARGIN + (i % 3) * (ROW_NODE_W + GAP),
         y: node.y ?? MARGIN + Math.floor(i / 3) * (NODE_H + GAP),
-        w: node.w ?? NODE_W,
+        w: node.w ?? ROW_NODE_W,
         h: node.h ?? NODE_H,
       },
     }))
-    placed = explicitCoordsAreHealthy(candidate.map(c => c.box), hasLabels)
-      ? candidate
-      : dagLayeredLayout(nodes, edges, nodes.length <= 4 ? 2 : 3)
-  } else if (isCoord(diagram.kind)) {
-    placed = dagLayeredLayout(nodes, edges, nodes.length <= 4 ? 2 : 3)
   } else if (diagram.kind === 'tree' || diagram.kind === 'org-chart' || diagram.kind === 'nested') {
     placed = treeLayout(nodes, edges, parentOf ?? (() => undefined))
-  } else if (diagram.kind === 'layers' || diagram.kind === 'pyramid' || diagram.kind === 'gantt') {
-    placed = layerLayout(nodes, edges)
-  } else if (diagram.kind === 'flowchart' || diagram.kind === 'process' || diagram.kind === 'sequence') {
-    // Directed flows read top-down unless branching.
-    placed = edges.length > nodes.length
-      ? dagLayeredLayout(nodes, edges, 3)
-      : columnLayout(nodes, edges)
+  } else if (diagram.kind === 'sequence' || diagram.kind === 'flowchart') {
+    const hasBranch = new Set(edges.map(e => e.from)).size < edges.length
+    placed = diagram.kind === 'flowchart' && hasBranch ? dagLayeredLayout(nodes, edges) : columnLayout(nodes, edges)
   } else if (diagram.kind === 'timeline' || diagram.kind === 'line' || diagram.kind === 'scatter' || diagram.kind === 'bar') {
-    const row = rowLayout(nodes, edges, diagram.zones ?? [])
+    const row = rowLayout(nodes, edges, zones)
     placed = row.placed
     edgeLabelCenters = row.labelCenters
   } else {
@@ -525,45 +504,54 @@ export function resolveLayout(
     width = Math.max(width, l.box.x + l.box.w)
     height = Math.max(height, l.box.y + l.box.h)
   }
+  for (const z of zones) {
+    width = Math.max(width, (z.x ?? 0) + (z.w ?? 100))
+    height = Math.max(height, (z.y ?? 0) + (z.h ?? 100))
+  }
 
   const byId = new Map(placed.map(l => [l.node.id, l.box]))
-  let rightCursor = width
-  let bottomCursor = height
 
   const edgesOut: LayoutEdge[] = edges.map((edge, index) => {
-    const fromBox = byId.get(edge.from)
-    const toBox = byId.get(edge.to)
-    if (fromBox !== undefined && toBox !== undefined && edge.from !== edge.to) {
-      const obstacles = placed
-        .filter(l => l.node.id !== edge.from && l.node.id !== edge.to)
-        .map(l => l.box)
-      if (edgeHitsObstacles(fromBox, toBox, obstacles)) {
-        const sameRow = Math.abs((fromBox.y + fromBox.h / 2) - (toBox.y + toBox.h / 2)) < Math.max(fromBox.h, toBox.h) / 2
-        if (sameRow) {
-          const corridorY = roundUpToGrid(bottomCursor + 24)
-          const detour = routeCorridorBottom(fromBox, toBox, corridorY)
-          bottomCursor = corridorY + 18
-          height = Math.max(height, bottomCursor)
-          return { edge, fromId: edge.from, toId: edge.to, detourPath: detour.d, labelCx: detour.labelCx, labelCy: detour.labelCy }
-        }
-        const halfLabelW = edge.label !== undefined && edge.label.trim() !== ''
-          ? edgeLabelMetrics(edge.label).boxWidth / 2
-          : 0
-        const corridorX = roundUpToGrid(rightCursor + Math.max(24, halfLabelW + 14))
-        const detour = routeCorridorRight(fromBox, toBox, corridorX)
-        rightCursor = corridorX + Math.max(12, halfLabelW + 8)
-        width = Math.max(width, rightCursor)
-        return { edge, fromId: edge.from, toId: edge.to, detourPath: detour.d, labelCx: detour.labelCx, labelCy: detour.labelCy }
-      }
+    const result: LayoutEdge = { edge, fromId: edge.from, toId: edge.to, labelCx: edgeLabelCenters.get(index) }
+    const from = byId.get(edge.from)
+    const to = byId.get(edge.to)
+    if (!from || !to) return result
+    const obstacles = placed.filter(n => n.box !== from && n.box !== to).map(n => n.box)
+    const points = detourAroundNodes(from, to, obstacles)
+    let cx: number
+    let maskY: number
+    if (points) {
+      const detour = drawDetour(points)
+      result.path = detour.d
+      cx = detour.labelCx
+      maskY = detour.labelCy - 6
+      width = Math.max(width, ...points.map(p => p.x))
+      height = Math.max(height, ...points.map(p => p.y))
+    } else {
+      const route = routeEdge(from, to)
+      result.path = route.d
+      const label = labelGeometry(route.a, route.b)
+      cx = result.labelCx ?? label.cx
+      maskY = label.maskY
     }
-    const labelCx = edgeLabelCenters.get(index)
-    return labelCx === undefined
-      ? { edge, fromId: edge.from, toId: edge.to }
-      : { edge, fromId: edge.from, toId: edge.to, labelCx }
+    if (edge.label?.trim()) {
+      const w = edgeLabelMetrics(edge.label).boxWidth
+      result.labelBox = { x: cx - w / 2, y: maskY, w, h: 12 }
+      width = Math.max(width, w)
+    }
+    return result
   })
+  width = Math.max(260, roundUpToGrid(width + MARGIN))
+  height = Math.max(88, roundUpToGrid(height + MARGIN))
 
-  width = Math.max(260, Math.ceil((width + MARGIN) / 4) * 4)
-  height = Math.max(88, Math.ceil((height + MARGIN) / 4) * 4)
-
+  const occupied = [...placed.map(n => n.box), ...zones.map(zoneTitleBox)]
+  for (const e of edgesOut) {
+    if (!e.labelBox) continue
+    const box = placeLabel(e.labelBox, occupied, width, height)
+      ?? { ...e.labelBox, x: Math.max(4, Math.min(width - e.labelBox.w - 4, e.labelBox.x)), y: height + 4 }
+    e.labelBox = box
+    height = Math.max(height, box.y + box.h + 4)
+    occupied.push(box)
+  }
   return { nodes: placed, edges: edgesOut, width, height }
 }

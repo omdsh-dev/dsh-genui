@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GenuiDiagram, GenuiDiagramEdge, GenuiDiagramKind } from '../src/client/spec.ts'
-import { edgeLabelMetrics } from '../src/client/blocks/diagram/geometry.ts'
+import { detourAroundNodes, edgeLabelMetrics } from '../src/client/blocks/diagram/geometry.ts'
 import { resolveLayout } from '../src/client/blocks/diagram/layout.ts'
 
 const nodes: GenuiDiagram['nodes'] = [
@@ -126,5 +126,71 @@ describe('horizontal diagram edge-label spacing', () => {
     const layout = resolveLayout(diagram)
     expect(nodeXs(diagram)).toEqual([40, 200, 360])
     expect(layout.edges[0]?.labelCx).toBeUndefined()
+  })
+})
+
+describe('directed diagram layout', () => {
+  it('keeps authored positions, dimensions and zones when close nodes have labelled edges', () => {
+    const spec: GenuiDiagram = { type: 'diagram', kind: 'architecture',
+      nodes: [{ id: 'a', label: '入口', x: 40, y: 40, w: 96, h: 40 },
+        { id: 'b', label: '出口', x: 144, y: 40, w: 80, h: 48 }],
+      edges: [{ from: 'a', to: 'b', label: '审批' }], zones: [{ label: '边界', x: 0, y: 0, w: 420, h: 180 }] }
+    const layout = resolveLayout(spec)
+    expect(layout.nodes.map(n => n.box)).toEqual([{ x: 40, y: 40, w: 96, h: 40 }, { x: 144, y: 40, w: 80, h: 48 }])
+    expect(layout.width).toBeGreaterThanOrEqual(420)
+    expect(layout.height).toBeGreaterThanOrEqual(180)
+    const sized = resolveLayout({ ...spec, zones: [], nodes: [{ id: 'a', label: '入口', w: 112, h: 36 }] })
+    expect(sized.nodes[0]?.box).toMatchObject({ w: 112, h: 36 })
+  })
+
+  it('folds a shuffled chain in connection order and places sibling branches together', () => {
+    const chain = resolveLayout({ type: 'diagram', kind: 'layers',
+      nodes: ['c', 'b', 'd', 'a'].map(id => ({ id, label: id })),
+      edges: [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }, { from: 'c', to: 'd' }] })
+    const box = (id: string) => chain.nodes.find(n => n.node.id === id)!.box
+    expect(box('a').x).toBeLessThan(box('b').x)
+    expect(box('a').y).toBe(box('b').y)
+    expect(box('b').x).toBe(box('c').x)
+    expect(box('b').y).toBeLessThan(box('c').y)
+    expect(box('d').x).toBeLessThan(box('c').x)
+    const branch = resolveLayout(createDiagram('flowchart', [{ from: 'a', to: 'b' }, { from: 'a', to: 'c' }]))
+    const [parent, left, right] = branch.nodes.map(n => n.box)
+    expect(left!.y).toBe(right!.y)
+    expect(left!.y).toBeGreaterThan(parent!.y)
+    expect(left!.x + left!.w).toBeLessThan(right!.x)
+  })
+
+  it('clears the intermediate node and the neighbors beside both endpoints', () => {
+    const spec: GenuiDiagram = { type: 'diagram', kind: 'architecture',
+      nodes: [['a', 40, 40], ['b', 148, 40], ['c', 40, 152], ['d', 40, 264], ['e', 148, 264]]
+        .map(([id, x, y]) => ({ id: String(id), label: String(id), x: Number(x), y: Number(y), w: 96, h: 60 })),
+      edges: [{ from: 'a', to: 'd', label: '跨层归档' }] }
+    const { nodes: items, edges, width, height } = resolveLayout(spec)
+    const [from, bySource, intermediate, to, byTarget] = items.map(n => n.box)
+    const obstacles = [bySource!, intermediate!, byTarget!]
+    const points = detourAroundNodes(from!, to!, obstacles)!
+    expect(edges[0]?.path).toBeDefined()
+    expect(points.length).toBeGreaterThan(2)
+    for (const [i, p] of points.entries()) {
+      expect(p.x).toBeGreaterThanOrEqual(0)
+      expect(p.y).toBeGreaterThanOrEqual(0)
+      expect(p.x).toBeLessThan(width)
+      expect(p.y).toBeLessThan(height)
+      if (!i) continue
+      const prev = points[i - 1]!
+      expect(p.x === prev.x || p.y === prev.y).toBe(true)
+      for (const obstacle of obstacles) {
+        expect(Math.max(p.x, prev.x) <= obstacle.x || Math.min(p.x, prev.x) >= obstacle.x + obstacle.w
+          || Math.max(p.y, prev.y) <= obstacle.y || Math.min(p.y, prev.y) >= obstacle.y + obstacle.h).toBe(true)
+      }
+    }
+  })
+
+  it('routes a loop back to a different port of the same node', () => {
+    const { nodes: items, edges } = resolveLayout(createDiagram('state', [{ from: 'a', to: 'a', label: '重试' }]))
+    const [first, ...others] = items.map(n => n.box)
+    const points = detourAroundNodes(first!, first!, others)!
+    expect(points[0]).not.toEqual(points.at(-1))
+    expect(edges[0]?.path).toContain(' Q ')
   })
 })

@@ -14,8 +14,8 @@ import css from '../../GenuiBlock.module.css'
 import type { GenuiDiagram } from '../../spec.ts'
 import type { AnswersState } from '../state.ts'
 import { GENUI_LIMITS } from '../../genui-runtime/index.ts'
-import { resolveLayout } from './layout.ts'
-import { routeEdge, labelGeometry, edgeLabelMetrics, type Box } from './geometry.ts'
+import { resolveLayout, zoneTitleBox } from './layout.ts'
+import { edgeLabelMetrics, EDGE_LABEL_FONT_SIZE, EDGE_LABEL_LETTER_SPACING, wrapNodeText, type Box } from './geometry.ts'
 import { resolvePalette, nodeTreatment, edgeStroke, inkAt } from './theme.ts'
 import { t, type GenuiTextKey } from '../../i18n/index.ts'
 
@@ -23,7 +23,6 @@ const FONT_SANS = "'Geist', -apple-system, 'Segoe UI', sans-serif"
 const FONT_MONO = "'Geist Mono', ui-monospace, 'SF Mono', monospace"
 
 /** Editorial constants (diagram-design §5–7). */
-// Node height is driven by layout.ts (76px for CJK two-line labels).
 const LEGEND_COL_W = 150
 const LEGEND_ROW_H = 22
 /** Legend labels resolve per call from the active dictionary: a frozen label
@@ -49,39 +48,6 @@ function buildParentMap(edges: Array<{ from: string; to: string }>): (id: string
   return id => parents.get(id)
 }
 
-/** Render one node box + its text content (tag / name / sublabel). */
-function charWidthPx(ch: string, fontSize: number): number {
-  const code = ch.codePointAt(0) ?? 0
-  if (code >= 0x2e80 && code <= 0x9fff || code >= 0xf900 && code <= 0xfaff || code >= 0xff00 && code <= 0xffef) {
-    return fontSize * 1.05
-  }
-  return ch === ' ' ? fontSize * 0.35 : fontSize * 0.6
-}
-
-function wrapSvgText(text: string, maxPx: number, fontSize: number, maxLines: number): string[] {
-  const lines: string[] = []
-  let current = ''
-  let width = 0
-  for (const ch of Array.from(text)) {
-    const cw = charWidthPx(ch, fontSize)
-    if (width + cw > maxPx && current.length > 0) {
-      lines.push(current.trimEnd())
-      if (lines.length === maxLines) {
-        const last = lines[maxLines - 1]!
-        lines[maxLines - 1] = last.length > 1 ? `${last.slice(0, -1)}…` : '…'
-        return lines
-      }
-      current = ch === ' ' ? '' : ch
-      width = ch === ' ' ? 0 : cw
-    } else {
-      current += ch
-      width += cw
-    }
-  }
-  if (current.trim() !== '') lines.push(current.trim())
-  return lines.length > 0 ? lines : ['']
-}
-
 function renderNodeBox(
   box: Box,
   label: string,
@@ -93,122 +59,61 @@ function renderNodeBox(
 ): React.ReactNode {
   const treatment = nodeTreatment(type, palette)
   const cx = box.x + box.w / 2
-  const innerW = Math.max(60, box.w - 22)
-  const labelFontSize = 13
-  const labelLineH = 17
-  const labelLines = wrapSvgText(label, innerW, labelFontSize, 2)
-  const subLines = sub !== undefined ? wrapSvgText(sub, innerW, 10.5, 1) : []
-  const totalTextH = labelLines.length * labelLineH + (subLines.length > 0 ? 15 : 0)
-  const topOffset = tag !== undefined ? 8 : 0
-  const startY = box.y + topOffset + Math.max(18, (box.h - topOffset - totalTextH) / 2 + 12)
-  const subY = startY + labelLines.length * labelLineH + 2
-  const tagW = Math.min(54, Math.max(24, (tag ?? '').length * 7 + 8))
+  const innerW = box.w - 12
+  const nameLines = wrapNodeText(label, innerW, 12, 2)
+  const subLine = sub ? wrapNodeText(sub, innerW, 9, 1)[0] : undefined
+  const tagLine = tag ? wrapNodeText(tag, innerW - 6, 7, 1)[0] : undefined
+  const tagHeight = tagLine ? 14 : 0
+  const lineHeight = 15
+  const contentHeight = tagHeight + nameLines.length * lineHeight + (subLine ? 12 : 0)
+  // Hand-positioned nodes can be shorter than the automatic layout. Scale
+  // their text block to fit without changing the specified node geometry.
+  const scale = Math.min(1, (box.h - 4) / contentHeight)
+  const top = box.y + (box.h - contentHeight * scale) / 2
+  const nameY = top + (tagHeight + 12) * scale
+  const tagW = Math.min(innerW, (tagLine?.width ?? 0) + 6)
   return (
     <g>
-      {/* Opaque host-matched mask so jump arrows never bleed through translucent cards */}
-      <rect
-        x={box.x}
-        y={box.y}
-        width={box.w}
-        height={box.h}
-        rx={14}
-        ry={14}
-        fill="var(--dsw-alias-bg-base, #17181c)"
-      />
-      <rect
-        x={box.x}
-        y={box.y}
-        width={box.w}
-        height={box.h}
-        rx={14}
-        ry={14}
-        fill={treatment.fill}
-        stroke={selected ? palette.accent : treatment.stroke}
-        strokeWidth={selected ? 2 : 1.2}
-        strokeDasharray={treatment.dashed === true ? '4,3' : undefined}
-      />
-      {tag !== undefined && (
-        <>
-          <rect x={box.x + 10} y={box.y + 5} width={tagW} height={12} rx={4} fill="transparent" stroke={inkAt(treatment.stroke, 0.45)} strokeWidth={0.8} />
-          <text x={box.x + 10 + tagW / 2} y={box.y + 13.5} fill={inkAt(treatment.stroke, 0.85)} fontSize={7.5} fontFamily={FONT_MONO} textAnchor="middle" letterSpacing={0.6}>{tag}</text>
-        </>
+      {(nameLines.at(-1)?.text.endsWith('…') || subLine?.text.endsWith('…') || tagLine?.text.endsWith('…')) &&
+        <title>{[tag, label, sub].filter(Boolean).join(' · ')}</title>}
+      <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={6} fill={palette.paper} />
+      <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={6}
+        fill={treatment.fill} stroke={selected ? palette.accent : treatment.stroke}
+        strokeWidth={selected ? 2.5 : 1} strokeDasharray={treatment.dashed === true ? '5,4' : undefined} />
+      {tagLine && (
+        <g>
+          <rect x={box.x + 6} y={top} width={tagW * scale} height={11 * scale} rx={2}
+            fill="transparent" stroke={inkAt(treatment.stroke, 0.4)} strokeWidth={0.8} />
+          <text x={box.x + 6 + tagW * scale / 2} y={top + 8 * scale} fontFamily={FONT_MONO}
+            fontSize={7 * scale} textAnchor="middle" fill={inkAt(treatment.stroke, 0.8)}>{tagLine.text}</text>
+        </g>
       )}
-      <text x={cx} y={startY} fill={palette.ink} fontSize={labelFontSize} fontWeight={600} fontFamily={FONT_SANS} textAnchor="middle">
-        {labelLines.map((line, idx) => (
-          <tspan key={idx} x={cx} dy={idx === 0 ? 0 : labelLineH}>{line}</tspan>
+      <text x={cx} y={nameY} fill={palette.ink} fontSize={12 * scale}
+        fontWeight={600} fontFamily={FONT_SANS} textAnchor="middle">
+        {nameLines.map((line, index) => (
+          <tspan key={index} x={cx} dy={index === 0 ? 0 : lineHeight * scale}
+            textLength={line.width * scale} lengthAdjust="spacingAndGlyphs">{line.text}</tspan>
         ))}
       </text>
-      {subLines.length > 0 && (
-        <text x={cx} y={subY} fill={palette.soft} fontSize={10.5} fontFamily={FONT_SANS} textAnchor="middle">{subLines[0]}</text>
+      {subLine && (
+        <text x={cx} y={nameY + ((nameLines.length - 1) * lineHeight + 13) * scale}
+          fill={palette.soft} fontFamily={FONT_MONO} fontSize={9 * scale} textAnchor="middle"
+          textLength={subLine.width * scale} lengthAdjust="spacingAndGlyphs">{subLine.text}</text>
       )}
     </g>
   )
 }
 
-const PILL_H = 22
-
-function rectOverlaps(a: Box, b: Box, pad = 4): boolean {
-  return (
-    a.x < b.x + b.w + pad
-    && a.x + a.w + pad > b.x
-    && a.y < b.y + b.h + pad
-    && a.y + a.h + pad > b.y
-  )
-}
-
-function resolvePillPlacement(
-  cx: number,
-  cy: number,
-  w: number,
-  nodeBoxes: readonly Box[],
-  placedPills: readonly Box[],
-  canvasW: number,
-  canvasH: number,
-): Box {
-  const clamp = (x: number, y: number): Box => ({
-    x: Math.max(4, Math.min(canvasW - w - 4, x)),
-    y: Math.max(4, Math.min(canvasH - PILL_H - 4, y)),
-    w,
-    h: PILL_H,
-  })
-  const sideStep = Math.ceil(w / 2) + 112
-  const offsets: Array<[number, number]> = [
-    [0, 0],
-    [0, -26],
-    [0, 26],
-    [40, 0],
-    [-40, 0],
-    [0, -52],
-    [0, 52],
-    [60, -26],
-    [-60, 26],
-    [sideStep, 0],
-    [-sideStep, 0],
-    [sideStep, -26],
-    [sideStep, 26],
-    [0, -78],
-    [0, 78],
-  ]
-  for (const [dx, dy] of offsets) {
-    const cand = clamp(cx + dx - w / 2, cy + dy - PILL_H / 2)
-    const hitsNode = nodeBoxes.some(nb => rectOverlaps(cand, nb, 3))
-    const hitsPill = placedPills.some(pb => rectOverlaps(cand, pb, 4))
-    if (!hitsNode && !hitsPill) return cand
-  }
-  return clamp(cx - w / 2, cy - PILL_H / 2)
-}
-
 /** Render one routed edge path (drawn below nodes). */
 function renderEdgePath(
-  edge: { from: Box; to: Box; kind?: string | undefined; detourPath?: string | undefined },
+  d: string, kind: string | undefined,
   key: number,
   palette: ReturnType<typeof resolvePalette>,
   markerId: string,
 ): React.ReactNode {
-  const d = edge.detourPath ?? routeEdge(edge.from, edge.to).d
-  const stroke = edgeStroke(edge.kind, palette)
-  const dashed = edge.kind === 'dashed'
-  const width = edge.kind === 'accent' ? 1.4 : 1.2
+  const stroke = edgeStroke(kind, palette)
+  const dashed = kind === 'dashed'
+  const width = kind === 'accent' ? 1.4 : 1.2
   return (
     <path
       key={key}
@@ -222,44 +127,14 @@ function renderEdgePath(
   )
 }
 
-/** Render one edge label pill (drawn above nodes with collision avoidance). */
-function renderEdgeLabelPill(
-  box: Box,
-  label: string,
-  key: number,
-  palette: ReturnType<typeof resolvePalette>,
-): React.ReactNode {
+/** Give the measured edge label an opaque surface; preserve the active diagram palette. */
+function renderEdgeLabel(box: Box, label: string, key: number, palette: ReturnType<typeof resolvePalette>): React.ReactNode {
   return (
     <g key={key}>
-      <rect
-        x={box.x}
-        y={box.y}
-        width={box.w}
-        height={box.h}
-        rx={PILL_H / 2}
-        ry={PILL_H / 2}
-        fill="var(--dsw-alias-bg-base, #17181c)"
-      />
-      <rect
-        x={box.x}
-        y={box.y}
-        width={box.w}
-        height={box.h}
-        rx={PILL_H / 2}
-        ry={PILL_H / 2}
-        fill={palette.accentTint}
-        stroke={inkAt(palette.accent, 0.35)}
-        strokeWidth={0.9}
-      />
-      <text
-        x={box.x + box.w / 2}
-        y={box.y + box.h / 2 + 3.5}
-        fill={palette.ink}
-        fontSize={10.5}
-        fontWeight={600}
-        fontFamily={FONT_SANS}
-        textAnchor="middle"
-      >{label}</text>
+      <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={2} fill={palette.paper} />
+      <text x={box.x + box.w / 2} y={box.y + 9} fill={palette.soft} fontFamily={FONT_MONO}
+        fontSize={EDGE_LABEL_FONT_SIZE} letterSpacing={EDGE_LABEL_LETTER_SPACING}
+        textAnchor="middle" textLength={edgeLabelMetrics(label).textWidth} lengthAdjust="spacingAndGlyphs">{label}</text>
     </g>
   )
 }
@@ -298,12 +173,12 @@ function renderGround(uid: string, palette: ReturnType<typeof resolvePalette>): 
 
 /** Zone container: hairline dashed rect + mono uppercase eyebrow label. */
 function renderZone(z: { label: string; x: number; y: number; w: number; h: number }, palette: ReturnType<typeof resolvePalette>): React.ReactNode {
-  const labelW = z.label.length * 7 + 12
+  const title = zoneTitleBox(z)
   const cx = z.x + z.w / 2
   return (
     <g>
       <rect x={z.x} y={z.y} width={z.w} height={z.h} rx={8} fill={inkAt(palette.ink, 0.02)} stroke={inkAt(palette.ink, 0.10)} strokeWidth={0.8} />
-      <rect x={cx - labelW / 2} y={z.y + 4} width={labelW} height={12} rx={2} fill={palette.paper} />
+      <rect x={title.x} y={title.y} width={title.w} height={title.h} rx={2} fill={palette.paper} />
       <text x={cx} y={z.y + 13} fill={inkAt(palette.ink, 0.40)} fontSize={7} fontFamily={FONT_MONO} textAnchor="middle" letterSpacing={1.2}>{z.label}</text>
     </g>
   )
@@ -357,7 +232,6 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
   const palette = useMemo(() => resolvePalette(node.variant, node.theme), [node.variant, node.theme])
   const layout = useMemo(() => resolveLayout(node, buildParentMap(node.edges ?? [])), [node])
 
-  const byId = useMemo(() => new Map(layout.nodes.map(l => [l.node.id, l.box])), [layout])
   // figcaption gets its own id so aria-labelledby can point at the SVG <title>
   // alone — sharing one id between the two renders duplicates ids in the DOM.
   const titleId = `${uid}-title`
@@ -414,16 +288,15 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
     .filter(item => item.type !== undefined
       && nodes.some(n => (n.node.type ?? 'backend') === item.type))
     .map(item => ({ label: t(item.key), type: item.type }))
-  const showLegend = legendItems.length >= 2 && node.kind !== 'flowchart'
-  const legendCols = Math.max(1, Math.floor((layout.width - 32) / LEGEND_COL_W))
-  const legendRows = showLegend ? Math.ceil(legendItems.length / legendCols) : 0
-  const legendH = showLegend ? 20 + legendRows * LEGEND_ROW_H : 0
-  const canvasH = contentH + legendH + (showLegend ? 8 : 0)
+  const legendCols = Math.max(1, Math.floor((layout.width - 40) / LEGEND_COL_W))
+  const legendRows = Math.max(1, Math.ceil(legendItems.length / legendCols))
+  const legendH = 24 + legendRows * LEGEND_ROW_H
+  const canvasH = contentH + legendH + 12
 
   return (
     <figure className="genui-diagram" data-genui-diagram>
       {node.title !== undefined && (
-        <figcaption id={captionId} style={{ fontFamily: 'inherit', fontSize: 'var(--dsl-g-font-h3)', fontWeight: 600, lineHeight: 1.4, marginBottom: 8, color: palette.ink }}>
+        <figcaption id={captionId} style={{ fontFamily: 'inherit', fontSize: 'var(--dsl-g-font-h3)', fontWeight: 600, lineHeight: 1.4, marginBottom: 10, color: palette.ink }}>
           {renderInline(node.title)}
         </figcaption>
       )}
@@ -434,18 +307,22 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
         width={layout.width}
         viewBox={`0 0 ${layout.width} ${canvasH}`}
         style={{
-          width: `${layout.width}px`,
-          maxWidth: '100%',
-          height: 'auto',
           display: 'block',
           margin: '0 auto',
-          background: 'transparent',
+          maxWidth: '100%',
+          height: 'auto',
+          background: palette.paper,
+          /* Match the card surface the diagram sits next to: same radius, same
+             hairline. A full-bleed square slab read as an image pasted into the
+             answer rather than a component of it. */
+          borderRadius: 'var(--dsl-g-radius-surface)',
+          border: '1px solid var(--dsl-g-border)',
         }}
       >
         <title id={titleId}>{node.title ?? node.kind}</title>
         <desc id={descId}>{`${node.kind} diagram with ${nodes.length} nodes and ${edges.length} connectors`}</desc>
         {renderMarkers(uid, palette)}
-        {void renderGround}
+        {renderGround(uid, palette)}
         {/* zones drawn before arrows and nodes */}
         <g>
           {zones.map((z, i) => (
@@ -456,12 +333,10 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
         </g>
         {/* edge paths below nodes */}
         <g>
-          {edges.map((e, i) => {
-            const from = byId.get(e.fromId)
-            const to = byId.get(e.toId)
-            if (from === undefined || to === undefined) return null
-            return renderEdgePath({ from, to, kind: e.edge.kind, detourPath: e.detourPath }, i, palette, markerFor(e.edge.kind, uid))
-          })}
+          {edges.map((e, i) => e.path && renderEdgePath(e.path, e.edge.kind, i, palette, markerFor(e.edge.kind, uid)))}
+        </g>
+        <g>
+          {edges.map((e, i) => e.labelBox && e.edge.label && renderEdgeLabel(e.labelBox, e.edge.label, i, palette))}
         </g>
         {/* nodes above edge paths */}
         <g>
@@ -485,33 +360,10 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
             )
           })}
         </g>
-        {/* edge label pills on top, collision-avoided against nodes and other pills */}
-        <g>
-          {(() => {
-            const nodeBoxes = nodes.map(n => n.box)
-            const placedPills: Box[] = []
-            return edges.map((e, i) => {
-              if (e.edge.label === undefined || e.edge.label.trim() === '') return null
-              const from = byId.get(e.fromId)
-              const to = byId.get(e.toId)
-              if (from === undefined || to === undefined) return null
-              const routed = routeEdge(from, to)
-              const lg = labelGeometry(routed.a, routed.b)
-              const metrics = edgeLabelMetrics(e.edge.label)
-              const cx = e.labelCx ?? lg.cx
-              const cy = e.labelCy ?? lg.cy
-              const box = resolvePillPlacement(cx, cy, metrics.boxWidth, nodeBoxes, placedPills, layout.width, contentH)
-              placedPills.push(box)
-              return renderEdgeLabelPill(box, e.edge.label, i, palette)
-            })
-          })()}
+        {/* legend strip */}
+        <g transform={`translate(0, ${contentH + 8})`}>
+          {renderLegend(palette, legendItems, layout.width, legendCols)}
         </g>
-        {/* legend strip only when multiple semantic roles are used */}
-        {showLegend && (
-          <g transform={`translate(0, ${contentH + 4})`}>
-            {renderLegend(palette, legendItems, layout.width, legendCols)}
-          </g>
-        )}
       </svg>
       {selectedNode !== undefined && (
         <section className={css.diagramDetails} aria-live="polite">
