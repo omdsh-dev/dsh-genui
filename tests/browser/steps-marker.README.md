@@ -6,7 +6,8 @@ installed Chromium over loopback CDP and Vite, without an extra browser package,
 model, credentials, or host service. CI runs the export palette checks.
 
 The real `GenuiBlock` renders the issue's four completed steps and a numbered
-sequence (`current: 0`, including the active and pending states). It covers host
+sequence (`current: 0`, including the active and pending states), and neutral
+steps with no `current`. It covers host
 content font tokens of 14, 17 and 20px, inherited body line heights of 1.45 and
 2.1, 390px and 1100px viewports, and light/dark themes. Wrapped CJK titles and
 descriptions must remain clear of the marker and within the viewport.

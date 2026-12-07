@@ -855,7 +855,7 @@ export interface GenuiStep {
 
 export interface GenuiSteps {
   type: 'steps'
-  /** Completed steps are rendered in the accent color, the rest muted. */
+  /** Zero-based current step; omit for neutral steps, or use steps.length when all are complete. */
   current?: number
   steps: GenuiStep[]
 }
