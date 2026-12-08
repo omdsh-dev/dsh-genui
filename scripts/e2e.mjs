@@ -141,7 +141,7 @@ const killWeb = () => {
 // fail() 会直接退出；exit 钩子保证失败路径也只清理本脚本创建的临时环境。
 process.on('exit', () => {
   killWeb()
-  if (!KEEP) rmSync(DSH_HOME, { recursive: true, force: true })
+  if (!KEEP) rmSync(DSH_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 
 const cleanup = async () => {
@@ -159,7 +159,7 @@ const cleanup = async () => {
     finally { clearTimeout(timer) }
   }
   killWeb()
-  if (!KEEP) await rm(DSH_HOME, { recursive: true, force: true })
+  if (!KEEP) await rm(DSH_HOME, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
   else log(`保留临时环境: ${DSH_HOME}（日志: ${webLog}）`)
   if (errors.length) throw new AggregateError(errors, 'Owned smoke resources did not close normally')
 }

@@ -202,8 +202,11 @@ export async function prepareGalleryConversation({ dshRoot, dshHome, spec, publi
       assert.equal(action.message.source.kind, 'user')
       assert.ok(typeof action.message.source.rpcId === 'string' && action.message.source.rpcId.length > 0)
       assert.notEqual(action.message.source.rpcId, initialRequestId)
-      assert.ok(textOf(action).startsWith('[genui-action] gallery-choose-one。'))
-      const payload = JSON.parse(textOf(action).split(' 组件数据: ')[1])
+      const actionText = textOf(action)
+      // Desktop uses the OS locale; the same action is localized in Web.
+      const fields = actionText.match(/^\[genui-action\] gallery-choose-one(?:。|\.)[^\n]*? (?:组件数据|Component data): (\{.*\})$/u)
+      assert.ok(fields, 'Choose must carry the action ID and a JSON component payload in the active locale')
+      const payload = JSON.parse(fields[1])
       assert.equal(payload.type, 'button')
       assert.equal(payload.label, 'Choose One')
       const assistants = rows.filter(row => row.type === 'assistant-message')
