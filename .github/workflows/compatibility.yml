@@ -1,0 +1,90 @@
+name: DSH version compatibility
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dsh-compat-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      versions: ${{ steps.matrix.outputs.versions }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - run: pnpm install --frozen-lockfile
+      - id: matrix
+        run: echo "versions=$(node -p 'JSON.stringify(require("./scripts/compat-host-versions.json"))')" >> "$GITHUB_OUTPUT"
+      - id: pack
+        run: node scripts/verify-pack.mjs --keep
+      - name: Stage the verified tarball
+        env:
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+          SHA256: ${{ steps.pack.outputs.sha256 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/genui-compat-candidate"
+          cp "$TARBALL" "$RUNNER_TEMP/genui-compat-candidate/genui.tgz"
+          printf '%s  genui.tgz\n' "$SHA256" > "$RUNNER_TEMP/genui-compat-candidate/SHA256SUMS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genui-compat-candidate
+          path: ${{ runner.temp }}/genui-compat-candidate/
+          if-no-files-found: error
+          retention-days: 7
+
+  exact-host:
+    needs: package
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        version: ${{ fromJSON(needs.package.outputs.versions) }}
+    name: DSH ${{ matrix.version }} installed package
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: genui-compat-candidate
+          path: ${{ runner.temp }}/genui-compat-candidate/
+      - name: Install the exact released host
+        id: host
+        env:
+          DSH_VERSION: ${{ matrix.version }}
+        run: node scripts/prepare-published-host.mjs "$DSH_VERSION"
+      - name: Render and interact in a real replay conversation
+        env:
+          DSH_ROOT: ${{ steps.host.outputs.root }}
+          DSH_BIN: ${{ steps.host.outputs.bin }}
+          DSH_HOST_LAYOUT: registry
+          DSH_HOST_VERSION: ${{ matrix.version }}
+          TARBALL_SHA: ${{ needs.package.outputs.sha256 }}
+        run: node scripts/e2e.mjs --smoke --compat --install tarball --tarball "$RUNNER_TEMP/genui-compat-candidate/genui.tgz" --tarball-sha256 "$TARBALL_SHA" --port 3190

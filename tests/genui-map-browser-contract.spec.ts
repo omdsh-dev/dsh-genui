@@ -170,12 +170,12 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
     expect(safeMapError(new Error('http://127.0.0.1:3190/?token=secret-token&key=other'))).toBe('http://127.0.0.1:3190/?token=[redacted]&key=[redacted]')
     expect(safeMapError('x'.repeat(3000))).toHaveLength(2500)
   })
-  it('sanitizes Map-only throw, outer console and host-log tail without changing other modes', async () => {
+  it('sanitizes Map and compatibility errors without changing other modes', async () => {
     const runner = await readFile('scripts/map-acceptance/run.mjs', 'utf8')
     const e2e = await readFile('scripts/e2e.mjs', 'utf8')
     expect(runner).toContain('throw new Error(safeMapError(error))')
-    expect(e2e).toContain("console.error('✗ e2e 异常:', MAP ? safeMapError(e) : e)")
-    expect(e2e).toContain("console.error(MAP ? safeMapError(lines.join('\\n') || '(空)')")
+    expect(e2e).toContain("console.error('✗ e2e 异常:', MAP || COMPAT ? safeMapError(e) : e)")
+    expect(e2e).toContain("console.error(MAP || COMPAT ? safeMapError(lines.join('\\n') || '(空)')")
   })
   it('prepares pinned official replay and explicitly excludes rc.1 host-action claims', async () => {
     const root = await mkdtemp(join(tmpdir(), 'map-replay-contract-')); directories.push(root)
@@ -275,7 +275,13 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
   })
   it('requires older RC APIs, current RC browser replay and the new alpha prompt before publication', async () => {
     const workflow = parse(await readFile('.github/workflows/release.yml', 'utf8'))
+    expect(workflow.jobs.compatibility.uses).toBe('./.github/workflows/compatibility.yml')
+    expect(workflow.jobs.publish.needs).toBe('compatibility')
+    const matrix = parse(await readFile('.github/workflows/compatibility.yml', 'utf8'))
+    expect(matrix.jobs['exact-host'].strategy.matrix.version).toBe('${{ fromJSON(needs.package.outputs.versions) }}')
+    expect(matrix.jobs['exact-host'].steps.at(-1).run).toContain('--smoke --compat --install tarball')
     const steps = workflow.jobs.publish.steps
+    expect(steps.find((s: { id?: string }) => s.id === 'pack').run).toContain('sha256sum --check')
     const publish = steps.findIndex((s: { name?: string }) => s.name === 'Publish to npm')
     for (const name of ['Check published alpha API', 'Install exact published alpha host', 'Alpha packed gallery and computed acceptance', 'Alpha packed Map browser acceptance', 'Check published current API', 'Check previous published RC APIs', 'Install exact published current host', 'Current packed gallery and computed acceptance', 'Current packed Map browser acceptance', 'DSH 0.2.3-alpha.3 prompt assembly', 'DSH 0.2.3-alpha.4 prompt assembly', 'Install exact published preview host', 'Preview packed conversation acceptance']) {
       const index = steps.findIndex((s: { name?: string }) => s.name === name)
@@ -301,7 +307,7 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
     const source = await readFile('scripts/e2e.mjs', 'utf8')
     expect(source.indexOf('validateMapMode({')).toBeLessThan(source.indexOf('const probe = createServer()'))
     expect(source).toContain('MAP ? mapBrowserLaunchOptions(process.env.E2E_CHROMIUM)')
-    expect(source).toContain('} else if (SMOKE) {\n    galleryAssets = await startGalleryImageServer()')
+    expect(source).toContain('if (!COMPAT) galleryAssets = await startGalleryImageServer()')
     expect(source).toContain('await runGalleryFixedContexts({')
     expect(source).toContain('await runSidechatCI({')
   })

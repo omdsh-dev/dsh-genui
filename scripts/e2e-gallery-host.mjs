@@ -5,6 +5,10 @@ import { mkdir, readFile, writeFile, access, copyFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+const compatibilityVersions = new Set(JSON.parse(await readFile(
+  new URL('./compat-host-versions.json', import.meta.url), 'utf8',
+)))
+
 import { computedSpec, panelBase, panelAppend, editPanelBeforeAppend, checkPanelAfterAppend, runComputedBrowserChecks } from './computed-browser-checks.mjs'
 
 /** 将组件 spec 编码为 DSH 正文中的 dsh-ui 围栏。 */
@@ -34,13 +38,14 @@ export function gallerySmokeEnvironment(source, dshHome) {
 }
 
 /** 在真实宿主中建立本地 ReplayAdapter 会话并打开浏览器页面。 */
-export async function prepareGalleryConversation({ dshRoot, dshHome, spec, publishedHost }) {
+export async function prepareGalleryConversation({ dshRoot, dshHome, spec, publishedHost, compatibility = false }) {
   const host = publishedHost === undefined
     ? JSON.parse(await readFile(join(dshRoot, 'apps/cli/package.json'), 'utf8'))
     : { version: publishedHost.hostVersion }
   // Minimum rc.1 continues to run the reusable DOM-fence visual checks only.
-  if (host.version === '0.2.0-rc.1') return null
-  assert.ok(['0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-alpha.2', '0.2.2-rc.1', '0.2.2-rc.5', '0.2.3-alpha.3', '0.2.3-alpha.4'].includes(host.version), 'Unrecognized host must not silently skip conversation coverage')
+  if (host.version === '0.2.0-rc.1' && !compatibility) return null
+  if (compatibility) assert.ok(publishedHost && compatibilityVersions.has(host.version), 'Expected an exact compatibility host')
+  else assert.ok(['0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-alpha.2', '0.2.2-rc.1', '0.2.2-rc.5', '0.2.3-alpha.3', '0.2.3-alpha.4'].includes(host.version), 'Unrecognized host must not silently skip conversation coverage')
   const replayModule = publishedHost?.modules.replayModule ?? join(dshRoot, 'packages/test-support/llm-replay/lib/index.js')
   await access(replayModule) // Missing official build output is a failure, not a skip.
   const root = join(dshHome, 'gallery-e2e')
@@ -51,7 +56,7 @@ export async function prepareGalleryConversation({ dshRoot, dshHome, spec, publi
   const replayFile = join(root, 'replay.json')
   const config = { sessionId, provider: 'gallery-e2e-replay', model: 'gallery-e2e', replayModule, replayFile, auditFile }
   await writeFile(auditFile, '')
-  const initialText = [spec, computedSpec, panelBase].map(fence).join('\n\n')
+  const initialText = (compatibility ? [spec] : [spec, computedSpec, panelBase]).map(fence).join('\n\n')
   const choiceText = `${ACK}\n\n${fence(panelAppend)}`
   await writeFile(replayFile, JSON.stringify([replayChunks(initialText), replayChunks(choiceText), replayChunks(COMPUTED_ACK)]))
   const patchFile = join(root, 'cordis.patch.yml')

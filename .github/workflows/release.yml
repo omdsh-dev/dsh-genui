@@ -13,7 +13,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  compatibility:
+    uses: ./.github/workflows/compatibility.yml
+    permissions:
+      contents: read
+
   publish:
+    needs: compatibility
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -142,9 +148,20 @@ jobs:
         id: current_host
         run: node scripts/prepare-published-host.mjs "$CURRENT_HOST_VERSION"
 
-      - name: Verify and pack plugin tarball
+      - name: Download the exact tarball tested by the compatibility matrix
+        uses: actions/download-artifact@v4
+        with:
+          name: genui-compat-candidate
+          path: ${{ runner.temp }}/genui-compat-candidate/
+
+      - name: Verify the compatibility tarball SHA and release version
         id: pack
-        run: node scripts/verify-pack.mjs --keep
+        working-directory: ${{ runner.temp }}/genui-compat-candidate/
+        run: |
+          sha256sum --check SHA256SUMS
+          test "$(tar -xOf genui.tgz package/package.json | node -pe 'JSON.parse(require("node:fs").readFileSync(0)).version')" = "${RELEASE_TAG#v}"
+          echo "tarball=$PWD/genui.tgz" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum genui.tgz | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: DSH 0.2.3-alpha.3 prompt assembly
         run: node scripts/check-published-host-prompt.mjs "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.sha256 }}"
