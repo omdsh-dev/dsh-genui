@@ -73,18 +73,28 @@ try {
   await waitFor('packaged Electron DevTools', async () => (await fetch(`${endpoint}/json/version`).catch(() => null))?.ok)
   browser = await chromium.connectOverCDP(endpoint)
   const pages = () => browser.contexts().flatMap(c => c.pages())
-  const page = await waitFor('native workspace', async () => {
+  // Electron preloads the application document offscreen before the Host is
+  // assigned. Finding dsh-app://app/ alone does not mean it can service RPCs.
+  const welcome = await waitFor('native sign-in choices', async () => {
     for (const candidate of pages()) {
-      if (candidate.url().startsWith('dsh-app://app/')) return candidate
-      if (!(await candidate.locator('#api-key').isVisible().catch(() => false))) continue
-      await candidate.locator('#api-key').click({ timeout: 3000 })
-      await candidate.locator('#skip-key').click({ timeout: 3000 })
+      if (await candidate.locator('#api-key').isVisible().catch(() => false)) return candidate
     }
     return null
-  })
+  }, 45000)
+  await welcome.locator('#api-key').click({ timeout: 10000 })
+  await welcome.locator('#skip-key').click({ timeout: 10000 })
+  const page = await waitFor('native workspace', async () => pages().find(p => p.url().startsWith('dsh-app://app/')))
+  const waitForBoot = async () => {
+    await page.waitForFunction(() => Boolean(globalThis.__DSH_BOOT_READY__?.promise), null, { timeout: 45000 })
+    await Promise.race([
+      page.evaluate(async () => { await globalThis.__DSH_BOOT_READY__.promise }),
+      delay(45000, undefined, { ref: false }).then(() => { throw new Error('Desktop boot did not complete') }),
+    ])
+  }
   const pageErrors = []
   page.on('pageerror', error => pageErrors.push(error.message))
   const dismiss = async () => {
+    await waitForBoot()
     const action = page.getByRole('button', { name: /^(继续|Continue|稍后配置|Configure later)$/u })
     if (await action.count() === 1 && await action.isVisible()) await action.click({ timeout: 5000 })
   }
@@ -95,9 +105,10 @@ try {
       if (key === 'request') return { post: async (url, { data }) => {
         const { status, payload } = await page.evaluate(async ({ url, data }) => {
           const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })
-          return { status: res.status, payload: await res.json() }
+          return { status: res.status, payload: res.ok ? await res.json() : null }
         }, { url, data })
-        return { ok: () => status >= 200 && status < 300, status: () => status, json: async () => payload }
+        assert.ok(status >= 200 && status < 300, `Desktop renderer RPC ${new URL(url).pathname} returned HTTP ${status}`)
+        return { ok: () => true, status: () => status, json: async () => payload }
       } }
       const value = instance[key]
       return typeof value === 'function' ? value.bind(instance) : value
