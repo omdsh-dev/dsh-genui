@@ -88,3 +88,54 @@ jobs:
           DSH_HOST_VERSION: ${{ matrix.version }}
           TARBALL_SHA: ${{ needs.package.outputs.sha256 }}
         run: node scripts/e2e.mjs --smoke --compat --install tarball --tarball "$RUNNER_TEMP/genui-compat-candidate/genui.tgz" --tarball-sha256 "$TARBALL_SHA" --port 3190
+
+  mac-native:
+    needs: package
+    if: github.event_name == 'release' || startsWith(github.head_ref, 'release/genui-')
+    name: Official macOS Desktop 0.2.3-alpha.4
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.release.tag_name || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.22.3
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 11.7.0
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: genui-compat-candidate
+          path: ${{ runner.temp }}/genui-compat-candidate/
+      - id: replay
+        run: node scripts/prepare-published-host.mjs 0.2.3-alpha.4
+      - name: Fetch and verify the exact official signed application
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          mkdir -p "$RUNNER_TEMP/dsh-desktop"
+          cd "$RUNNER_TEMP/dsh-desktop"
+          curl --fail --show-error --silent --location --retry 2 --max-time 360 -o Desktop.zip \
+            https://download.deepseek.com/dsh-desk/bin/mac-arm64/develop/deepseek-harness-0.2.3-alpha.4-mac-arm64.zip
+          printf '%s  Desktop.zip\n' "$(printf '%s' 'SMiaioYc/PZ+JpohNV7Gf+vlMofCrDnmF5PEMfIKgq/8uYsxFubofUQ3hBbP/p9gco4a70gZCpMvW0JuQQgRyQ==' | openssl base64 -d -A | xxd -p -c 128)" | shasum -a 512 -c -
+          ditto -x -k Desktop.zip .
+          app="$(find "$PWD" -maxdepth 2 -type d -name '*.app' -print -quit)"
+          test -n "$app"
+          codesign --verify --strict "$app"
+          echo "DESKTOP_APP=$app" >> "$GITHUB_ENV"
+      - name: Replay a conversation in Desktop
+        env:
+          CANDIDATE: ${{ runner.temp }}/genui-compat-candidate/genui.tgz
+          SHA: ${{ needs.package.outputs.sha256 }}
+          REPLAY_ROOT: ${{ steps.replay.outputs.root }}
+        run: node scripts/check-desktop-release.mjs "$DESKTOP_APP" "$CANDIDATE" "$SHA" "$REPLAY_ROOT"
+      - name: Archive the synthetic Desktop screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: genui-native-desktop-acceptance
+          path: ${{ runner.temp }}/genui-compat-candidate/desktop-0.2.3-alpha.4.png
+          if-no-files-found: warn
