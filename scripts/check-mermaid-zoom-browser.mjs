@@ -30,6 +30,7 @@ const fixture = `
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { MermaidNode } from '/src/client/blocks/advanced.tsx'
+import { GenuiBlock } from '/src/client/GenuiBlock.tsx'
 import { renderMermaid } from '/src/client/mermaid-core.ts'
 import { assertSafeSvg } from '/src/client/mermaid-safe.ts'
 
@@ -83,6 +84,17 @@ window.mountWide = () => {
     node: { type: 'mermaid', code: 'WIDE' },
   }))
 }
+window.mountTabs = () => {
+  const mount = document.createElement('div')
+  mount.style.cssText = card.style.cssText
+  document.body.prepend(mount)
+  createRoot(mount).render(React.createElement(GenuiBlock, { spec: { items: [
+    { type: 'tabs', tabs: [
+      { label: 'Router', items: [{ type: 'mermaid', code: ${JSON.stringify(SOURCE)} }] },
+      { label: 'Worker', items: [{ type: 'mermaid', code: 'flowchart TD\\nA --> B --> C' }] },
+    ] },
+  ] } }))
+}
 window.fixtureReady = true
 `
 
@@ -92,7 +104,13 @@ try {
     root,
     configFile: false,
     server: { host: '127.0.0.1', port: 0, fs: { allow: [root, resolve(root, 'node_modules')] } },
-    optimizeDeps: { noDiscovery: true, include: ['mermaid', 'react', 'react-dom/client', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'] },
+    optimizeDeps: {
+      noDiscovery: true,
+      include: [
+        'mermaid', 'react', 'react-dom/client', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime',
+        'twitter-text/dist/extractUrlsWithIndices.js', 'twitter-text/dist/configs.js', 'twitter-text/dist/parseTweet.js',
+      ],
+    },
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: [{
@@ -230,16 +248,55 @@ try {
   check('原生模态打开，焦点在关闭按钮', opened.modal === true && opened.focus === '关闭图表预览', opened)
   check('弹层内是同一份 SVG，且没有重跑 Mermaid', opened.svgCount === 1 && opened.renderCount === 1, opened)
   check('closedby=any 渐进增强已声明', opened.closedby === 'any', opened)
+  const windowLayout = await evaluate(sessionId, `(() => {
+    const dialog = document.querySelector('dialog');
+    const stage = dialog.querySelector('[data-genui-mermaid-stage]');
+    return { width: dialog.getBoundingClientRect().width, height: dialog.getBoundingClientRect().height,
+      viewportWidth: innerWidth, viewportHeight: innerHeight, stageHeight: stage.getBoundingClientRect().height,
+      heading: dialog.querySelector('h3')?.textContent, toolbar: [...dialog.querySelectorAll('button')].map(b => b.getAttribute('aria-label')),
+      hint: dialog.querySelector(':scope > p')?.textContent };
+  })()`)
+  check('预览保留原版窗口边距、标题、工具栏与操作提示',
+    windowLayout.width === Math.min(1200, windowLayout.viewportWidth - 32)
+    && windowLayout.height <= windowLayout.viewportHeight - 32
+    && Math.abs(windowLayout.stageHeight - (windowLayout.viewportHeight * .72 + 2)) < 1
+    && windowLayout.heading === '图表预览'
+    && windowLayout.toolbar.join(',') === '缩小,放大,重置,关闭图表预览'
+    && windowLayout.hint === '滚轮缩放 · 拖拽平移 · Esc 关闭', windowLayout)
   await shot(sessionId, 'after.png')
 
   await evaluate(sessionId, 'window.scrollTo(0, 1200)')
   const scrollBefore = await evaluate(sessionId, 'window.scrollY')
   const stage = await rectOf(sessionId, '[data-genui-mermaid-stage]')
-  await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: stage.x, y: stage.y, deltaX: 0, deltaY: -240, button: 'none' }, sessionId)
+  const wheel = deltaY => send('Input.dispatchMouseEvent', {
+    type: 'mouseWheel', x: stage.x, y: stage.y, deltaX: 0, deltaY, button: 'none',
+  }, sessionId)
+  const measureZoom = () => evaluate(sessionId, `(() => {
+    const transform = document.querySelector('[data-genui-mermaid-surface]').style.transform;
+    return { scale: new DOMMatrix(transform).a, transform, renderCount: window.renderCount,
+      scrollY: window.scrollY, scrollBefore: ${scrollBefore}, scrollable: document.documentElement.scrollHeight > innerHeight };
+  })()`)
+  // CSSOM serializes the transform with rounded decimal values.
+  const near = (actual, expected) => Math.abs(actual - expected) < 1e-5
+
+  await wheel(-1)
+  await new Promise(r => setTimeout(r, 100))
+  const smallZoom = await measureZoom()
+  check('单个微小滚动仍生效，放大不到 0.16%', smallZoom.scale > 1 && smallZoom.scale < 1.0016, smallZoom)
+  for (let i = 1; i < 12; i++) await wheel(-1)
+  await new Promise(r => setTimeout(r, 100))
+  const accumulated = await measureZoom()
+  check('12 个微小输入仍连续累积，放大 1.5%–2%', accumulated.scale > 1.015 && accumulated.scale < 1.02, accumulated)
+  for (let i = 0; i < 12; i++) await wheel(1)
+  await new Promise(r => setTimeout(r, 100))
+  const reversed = await measureZoom()
+  check('同一串微小输入反向滚动恢复原比例', near(reversed.scale, 1), reversed)
+
+  await wheel(-120)
   await new Promise(r => setTimeout(r, 250))
-  const zoomed = await evaluate(sessionId, `(() => ({ transform: document.querySelector('[data-genui-mermaid-surface]').style.transform, renderCount: window.renderCount, scrollY: window.scrollY, scrollBefore: ${scrollBefore}, scrollable: document.documentElement.scrollHeight > innerHeight }))()`)
+  const zoomed = await measureZoom()
   report.zoomed = zoomed
-  check('页面确实可滚，滚轮放大时不带动页面', zoomed.scrollable === true && zoomed.scrollBefore > 0 && zoomed.scrollY === zoomed.scrollBefore && /scale\(1\.25\)/.test(zoomed.transform), zoomed)
+  check('120 像素滚动放大 25%，背景页停在原位', near(zoomed.scale, 1.25) && zoomed.scrollable && zoomed.scrollBefore > 0 && zoomed.scrollY === zoomed.scrollBefore, zoomed)
   const svgIsolation = await evaluate(sessionId, `(() => {
     const card = document.querySelector('[data-genui-mermaid] svg').getBoundingClientRect();
     const pane = document.querySelector('[data-genui-mermaid-surface] svg').getBoundingClientRect();
@@ -293,6 +350,38 @@ try {
   await shot(sessionId, 'after-wide.png')
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }, sessionId)
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }, sessionId)
+
+  await evaluate(sessionId, 'window.mountTabs(); window.scrollTo(0, 0)')
+  for (const label of ['Router', 'Worker']) {
+    const tab = await rectOf(sessionId, `button[role="tab"][id$="-tab-${label === 'Router' ? 0 : 1}"]`)
+    await mouse(sessionId, 'mousePressed', tab.x, tab.y)
+    await mouse(sessionId, 'mouseReleased', tab.x, tab.y)
+    await poll(sessionId, `!!document.querySelector('[role="tabpanel"][id$="-panel-${label === 'Router' ? 0 : 1}"] [data-genui-mermaid] svg')`, label + ' inline chart')
+    const opener = await rectOf(sessionId, '[role="tabpanel"] button[aria-haspopup="dialog"]')
+    await mouse(sessionId, 'mousePressed', opener.x, opener.y)
+    await mouse(sessionId, 'mouseReleased', opener.x, opener.y)
+    await poll(sessionId, '!!document.querySelector(\'[role="tabpanel"] dialog[open] svg\')', label + ' preview SVG')
+    const chart = await rectOf(sessionId, '[role="tabpanel"] [data-genui-mermaid-stage]')
+    await evaluate(sessionId, 'window.previewSvg = document.querySelector(\'dialog[open] svg\')')
+    await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: chart.x, y: chart.y, deltaX: 0, deltaY: -120, button: 'none' }, sessionId)
+    await poll(sessionId, `document.querySelector('dialog[open] [data-genui-mermaid-surface]').style.transform.includes('scale(1.25)')`, label + ' wheel zoom')
+    check(`${label} 页签的滚轮缩放复用原 SVG DOM`, await evaluate(sessionId, `window.previewSvg === document.querySelector('dialog[open] svg')`), label)
+    const result = await evaluate(sessionId, `(() => {
+      const stage = document.querySelector('dialog[open] [data-genui-mermaid-stage]').getBoundingClientRect();
+      const svg = document.querySelector('dialog[open] svg').getBoundingClientRect();
+      const card = document.querySelector('[role="tabpanel"] [data-genui-mermaid] svg').parentElement;
+      return { stageWidth: stage.width, stageHeight: stage.height, svgHeight: svg.height, inlineHeight: card.clientHeight, inlineScrollHeight: card.scrollHeight };
+    })()`)
+    report[label] = result
+    check(`${label} 页签使用同一尺寸的预览视口`, Math.abs(result.stageWidth - geom.stageRect.w) <= 2 && Math.abs(result.stageHeight - geom.stageRect.h) <= 2, { ...result, standalone: geom.stageRect })
+    if (label === 'Router') {
+      check('长图在卡片内可滚动，展开后缩放舞台内的 SVG', result.inlineScrollHeight > result.inlineHeight && result.svgHeight > result.stageHeight, result)
+      await shot(sessionId, 'after-tabs.png')
+    }
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }, sessionId)
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }, sessionId)
+    await poll(sessionId, '!document.querySelector(\'[role="tabpanel"] dialog[open]\')', label + ' preview closed')
+  }
 
   report.passed = true
   await writeFile(resolve(out, 'results.json'), JSON.stringify(report, null, 2) + '\n')
