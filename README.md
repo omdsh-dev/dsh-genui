@@ -81,7 +81,7 @@ https://github.com/user-attachments/assets/f5db33ec-7471-4d4a-a85b-79c9962ab4ef
 ### 1. Prerequisites
 
 Ensure your environment meets the following requirements:
-- **DSH Version**: `^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-alpha.2`. Packed browser acceptance covers `0.2.0-rc.1`, `0.2.1-rc.3` and the exact npm hosts `0.2.2-rc.5` and `0.2.2-alpha.2`. The two npm hosts require **Node.js >=24.9.0**. The earlier RC versions `0.2.1-rc.4`, `0.2.1-rc.5` and `0.2.2-rc.1` retain API, full test and build checks.
+- **DSH Version**: `^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-alpha.2 || ^0.2.3-alpha.3`. Packed browser acceptance covers `0.2.0-rc.1`, `0.2.1-rc.3` and the exact npm hosts `0.2.2-rc.5` and `0.2.2-alpha.2`. These npm hosts require **Node.js >=24.9.0**. The 0.2.3 alpha validation uses **Node.js 24.22.3**. The earlier RC versions `0.2.1-rc.4`, `0.2.1-rc.5` and `0.2.2-rc.1` retain API, full test and build checks.
 - **pnpm on PATH**: The `dsh plugin` CLI requires pnpm. If missing: run `corepack enable` or `npm i -g pnpm`, then **open a new terminal** and confirm `pnpm -v` prints a version number.
 
 ### 2. Install & Activate
@@ -302,7 +302,7 @@ node scripts/verify-pack.mjs --keep  # Verify and inspect npm tarball
 
 CI and the release workflow use `scripts/prepare-published-host.mjs` to install exact npm hosts `0.2.2-rc.5` and `0.2.2-alpha.2` for browser checks in fresh web profiles. Set `DSH_HOST_LAYOUT=registry` and `DSH_HOST_VERSION` to the exact version, and use the returned `DSH_ROOT` and `DSH_BIN`. The setup pins Cordis dependencies to each host's published manifest. Gallery, computed fields and Linux Map use official local replay. Source-host jobs stay pinned to official tags, with third-party sidebar integration checked on `0.2.1-rc.3`.
 
-The `0.2.3-alpha.3` check installs the packed GenUI plugin and exercises prompt assembly with the published host services on Node.js `24.22.3`. Both the browser and prompt checks are required before npm publication. Android devices and the original Windows Desktop environment have separate acceptance procedures.
+CI checks prompt assembly and a real Web conversation with the packed plugin on `0.2.3-alpha.3` and `0.2.3-alpha.4`, using Node.js `24.22.3`. The release job repeats the alpha.4 prompt and conversation checks before npm publication. Web checks are not native Desktop or physical-device acceptance.
 
 - **Visual E2E Smoke (No Model API Key Required)**:
   ```sh
@@ -417,7 +417,7 @@ dsh plugin --profile web add @changfenhuang/dsh-genui
 <details>
 <summary><strong>Q: The chat screen goes blank when rendering a fence?</strong></summary>
 
-This version requires DSH `^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-alpha.2`. Older host versions lack necessary React slot/context capabilities; please upgrade DSH.
+This version requires DSH `^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-alpha.2 || ^0.2.3-alpha.3`. Older host versions lack necessary React slot/context capabilities; please upgrade DSH.
 </details>
 
 ---

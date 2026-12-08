@@ -81,7 +81,7 @@ https://github.com/user-attachments/assets/f5db33ec-7471-4d4a-a85b-79c9962ab4ef
 ### 1. 环境准备
 
 安装前请确认满足以下条件：
-- **DSH 版本**：`^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-alpha.2`。安装包浏览器验收覆盖 `0.2.0-rc.1`、`0.2.1-rc.3` 与 npm 精确安装的 `0.2.2-rc.5` 和 `0.2.2-alpha.2`。这两个 npm 宿主要求 **Node.js >=24.9.0**。较早的 `0.2.1-rc.4`、`0.2.1-rc.5` 和 `0.2.2-rc.1` 继续执行公开接口、完整测试和构建检查。
+- **DSH 版本**：`^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-alpha.2 || ^0.2.3-alpha.3`。安装包浏览器验收覆盖 `0.2.0-rc.1`、`0.2.1-rc.3` 与 npm 精确安装的 `0.2.2-rc.5` 和 `0.2.2-alpha.2`。这两个 npm 宿主要求 **Node.js >=24.9.0**；0.2.3 alpha 验收使用 **Node.js 24.22.3**。较早的 `0.2.1-rc.4`、`0.2.1-rc.5` 和 `0.2.2-rc.1` 继续执行公开接口、完整测试和构建检查。
 - **pnpm 处于 PATH 中**：`dsh plugin` 底层依赖 pnpm。如尚未安装，请执行 `corepack enable` 或 `npm i -g pnpm`，之后**重新打开终端**，确认 `pnpm -v` 可正常输出。
 
 ### 2. 一键安装与激活
@@ -303,7 +303,7 @@ Windows CI 校验检出后的 `SKILL.md` 文档头和示例，并执行 `npm pac
 
 CI 与发布任务通过 `scripts/prepare-published-host.mjs` 从 npm 安装精确的 `0.2.2-rc.5` 和 `0.2.2-alpha.2`，在独立 Web 配置中验收插件安装包。设置 `DSH_HOST_LAYOUT=registry` 和精确的 `DSH_HOST_VERSION`，并使用脚本返回的 `DSH_ROOT`、`DSH_BIN`。脚本根据宿主发布清单固定 Cordis 依赖版本。图片集合、计算字段和 Linux 地图验收使用官方本地回放。源码宿主继续固定到官方标签，第三方侧栏接入在 `0.2.1-rc.3` 上验收。
 
-`0.2.3-alpha.3` 在 Node.js `24.22.3` 上加载 GenUI 安装包，用宿主的真实服务验证提示词组装。浏览器与提示词检查都通过后，才会发布到 npm。Android 真机和原 Windows Desktop 环境各有独立的验收步骤。
+CI 用正式打包后的插件在 `0.2.3-alpha.3` 与 `0.2.3-alpha.4` 上验收提示词组装和真实 Web 会话，使用 Node.js `24.22.3`。发版时会在 npm 发布前重跑 alpha.4 的两项检查。Web 验收不等同于原生 Desktop 或移动设备实机验收。
 
 - **视觉回归 E2E（无需模型 API Key）**：
   ```sh
@@ -393,7 +393,7 @@ dsh plugin --profile web add @changfenhuang/dsh-genui
 <details>
 <summary><strong>Q: 渲染 dsh-ui 时界面出现白屏？</strong></summary>
 
-当前版本要求 DSH `^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-alpha.2`。如运行在较老版本的 DSH 上可能存在 React 上下文兼容问题，请升级 DSH 宿主。
+当前版本要求 DSH `^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-alpha.2 || ^0.2.3-alpha.3`。如运行在较老版本的 DSH 上可能存在 React 上下文兼容问题，请升级 DSH 宿主。
 </details>
 
 ---

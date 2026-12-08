@@ -236,6 +236,7 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
       expect(acceptance.env.DSH_HOST_VERSION).toBe('${{ matrix.version }}')
       expect(acceptance['continue-on-error']).not.toBe(true)
     }
+    expect(workflow.jobs['alpha-prompt'].strategy.matrix.version).toEqual(['0.2.3-alpha.3', '0.2.3-alpha.4'])
     const promptSteps = workflow.jobs['alpha-prompt'].steps
     const pack = promptSteps.findIndex((s: { id?: string }) => s.id === 'pack')
     const prompt = promptSteps.findIndex((s: { name?: string }) => s.name === 'Assemble prompt with packed GenUI')
@@ -245,6 +246,10 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
     expect(promptSteps[prompt].run).toContain('steps.pack.outputs.tarball')
     expect(promptSteps[prompt].run).toContain('steps.pack.outputs.sha256')
     expect(promptSteps[prompt]['continue-on-error']).not.toBe(true)
+    const preview = promptSteps.find((s: { name?: string }) => s.name === 'Packed 0.2.3 alpha conversation acceptance')
+    expect(preview.run).toContain('steps.pack.outputs.sha256')
+    expect(preview.env.DSH_HOST_VERSION).toBe('${{ matrix.version }}')
+    expect(preview['continue-on-error']).not.toBe(true)
   })
   it('pins the alpha host Cordis family before npm installation', async () => {
     const source = await readFile('scripts/prepare-published-host.mjs', 'utf8')
@@ -272,13 +277,17 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
     const workflow = parse(await readFile('.github/workflows/release.yml', 'utf8'))
     const steps = workflow.jobs.publish.steps
     const publish = steps.findIndex((s: { name?: string }) => s.name === 'Publish to npm')
-    for (const name of ['Check published alpha API', 'Install exact published alpha host', 'Alpha packed gallery and computed acceptance', 'Alpha packed Map browser acceptance', 'Check published current API', 'Check previous published RC APIs', 'Install exact published current host', 'Current packed gallery and computed acceptance', 'Current packed Map browser acceptance', 'DSH 0.2.3-alpha.3 prompt assembly']) {
+    for (const name of ['Check published alpha API', 'Install exact published alpha host', 'Alpha packed gallery and computed acceptance', 'Alpha packed Map browser acceptance', 'Check published current API', 'Check previous published RC APIs', 'Install exact published current host', 'Current packed gallery and computed acceptance', 'Current packed Map browser acceptance', 'DSH 0.2.3-alpha.3 prompt assembly', 'DSH 0.2.3-alpha.4 prompt assembly', 'Install exact published preview host', 'Preview packed conversation acceptance']) {
       const index = steps.findIndex((s: { name?: string }) => s.name === name)
       expect(index).toBeGreaterThanOrEqual(0)
       expect(index).toBeLessThan(publish)
       expect(steps[index]['continue-on-error']).not.toBe(true)
     }
     expect(workflow.jobs.publish.env.CURRENT_HOST_VERSION).toBe('0.2.2-rc.5')
+    expect(workflow.jobs.publish.env.PREVIEW_HOST_VERSION).toBe('0.2.3-alpha.4')
+    const preview = steps.find((s: { name?: string }) => s.name === 'Preview packed conversation acceptance')
+    expect(preview.run).toContain('steps.pack.outputs.sha256')
+    expect(preview.env.DSH_HOST_VERSION).toBe('${{ env.PREVIEW_HOST_VERSION }}')
     expect(steps.find((s: { name?: string }) => s.name === 'Check published current API').run).toContain('dsh-v$CURRENT_HOST_VERSION')
     expect(steps.find((s: { name?: string }) => s.name === 'Install exact published current host').run).toContain('prepare-published-host.mjs "$CURRENT_HOST_VERSION"')
     const prompt = steps.find((s: { name?: string }) => s.name === 'DSH 0.2.3-alpha.3 prompt assembly')
