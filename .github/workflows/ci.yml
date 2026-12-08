@@ -321,7 +321,11 @@ jobs:
           if-no-files-found: ignore
 
   alpha-prompt:
-    name: DSH 0.2.3-alpha.3 prompt assembly
+    name: DSH ${{ matrix.version }} prompt assembly and browser replay
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['0.2.3-alpha.3', '0.2.3-alpha.4']
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -338,4 +342,14 @@ jobs:
         id: pack
         run: node scripts/verify-pack.mjs --keep
       - name: Assemble prompt with packed GenUI
-        run: node scripts/check-published-host-prompt.mjs "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.sha256 }}"
+        run: node scripts/check-published-host-prompt.mjs "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.sha256 }}" "${{ matrix.version }}"
+      - name: Install exact 0.2.3 alpha host
+        id: host
+        run: node scripts/prepare-published-host.mjs "${{ matrix.version }}"
+      - name: Packed 0.2.3 alpha conversation acceptance
+        run: node scripts/e2e.mjs --smoke --install tarball --tarball "${{ steps.pack.outputs.tarball }}" --tarball-sha256 "${{ steps.pack.outputs.sha256 }}" --port 3190
+        env:
+          DSH_ROOT: ${{ steps.host.outputs.root }}
+          DSH_BIN: ${{ steps.host.outputs.bin }}
+          DSH_HOST_LAYOUT: registry
+          DSH_HOST_VERSION: ${{ matrix.version }}

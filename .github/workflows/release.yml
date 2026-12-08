@@ -13,15 +13,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  compatibility:
+    uses: ./.github/workflows/compatibility.yml
+    permissions:
+      contents: read
+
   publish:
+    needs: compatibility
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name }}
       PRERELEASE: ${{ github.event.release.prerelease }}
       HOST_REF: dsh-v0.2.1-rc.3
       MINIMUM_HOST_REF: dsh-v0.2.0-rc.1
       CURRENT_HOST_VERSION: 0.2.2-rc.5
+      PREVIEW_HOST_VERSION: 0.2.3-alpha.4
 
     steps:
       # actions/checkout@v4
@@ -141,9 +148,20 @@ jobs:
         id: current_host
         run: node scripts/prepare-published-host.mjs "$CURRENT_HOST_VERSION"
 
-      - name: Verify and pack plugin tarball
+      - name: Download the exact tarball tested by the compatibility matrix
+        uses: actions/download-artifact@v4
+        with:
+          name: genui-compat-candidate
+          path: ${{ runner.temp }}/genui-compat-candidate/
+
+      - name: Verify the compatibility tarball SHA and release version
         id: pack
-        run: node scripts/verify-pack.mjs --keep
+        working-directory: ${{ runner.temp }}/genui-compat-candidate/
+        run: |
+          sha256sum --check SHA256SUMS
+          test "$(tar -xOf genui.tgz package/package.json | node -pe 'JSON.parse(require("node:fs").readFileSync(0)).version')" = "${RELEASE_TAG#v}"
+          echo "tarball=$PWD/genui.tgz" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum genui.tgz | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: DSH 0.2.3-alpha.3 prompt assembly
         run: node scripts/check-published-host-prompt.mjs "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.sha256 }}"
@@ -237,6 +255,21 @@ jobs:
             .e2e-artifacts/map/map-*.json
             .e2e-artifacts/map/map-offline.html
           if-no-files-found: ignore
+
+      - name: DSH 0.2.3-alpha.4 prompt assembly
+        run: node scripts/check-published-host-prompt.mjs "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.sha256 }}" "$PREVIEW_HOST_VERSION"
+
+      - name: Install exact published preview host
+        id: preview_host
+        run: node scripts/prepare-published-host.mjs "$PREVIEW_HOST_VERSION"
+
+      - name: Preview packed conversation acceptance
+        run: node scripts/e2e.mjs --smoke --install tarball --tarball "${{ steps.pack.outputs.tarball }}" --tarball-sha256 "${{ steps.pack.outputs.sha256 }}" --port 3190
+        env:
+          DSH_ROOT: ${{ steps.preview_host.outputs.root }}
+          DSH_BIN: ${{ steps.preview_host.outputs.bin }}
+          DSH_HOST_LAYOUT: registry
+          DSH_HOST_VERSION: ${{ env.PREVIEW_HOST_VERSION }}
 
       - name: Publish to npm
         run: npm publish "${{ steps.pack.outputs.tarball }}" --access public --tag "${{ steps.release.outputs.npm_tag }}"

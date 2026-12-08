@@ -44,6 +44,7 @@ try {
   await mkdir(join(checkRoot, '.github/workflows'), { recursive: true })
   await cp(join(repoRoot, '.github/workflows/ci.yml'), join(checkRoot, '.github/workflows/ci.yml'))
   await cp(join(repoRoot, '.github/workflows/release.yml'), join(checkRoot, '.github/workflows/release.yml'))
+  await cp(join(repoRoot, '.github/workflows/compatibility.yml'), join(checkRoot, '.github/workflows/compatibility.yml'))
 
   // 所有直接 DSH 依赖统一到目标版本，避免测试辅助包把另一版宿主混入检查。
   // pnpm 在隔离目录安装发布包，源码中的 import 由该目录的 node_modules 解析。

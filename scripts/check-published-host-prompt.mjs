@@ -8,8 +8,12 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { verifyTarball } from './sidechat-acceptance/scripts/sidechat-host-contract.mjs'
 
-const HOST_VERSION = '0.2.3-alpha.3'
-const [tarball, sha256] = process.argv.slice(2)
+const [tarball, sha256, HOST_VERSION = '0.2.3-alpha.3'] = process.argv.slice(2)
+const cordis = new Map([
+  ['0.2.3-alpha.3', '4.2.0-alpha.2'],
+  ['0.2.3-alpha.4', '4.2.0-alpha.3'],
+]).get(HOST_VERSION)
+assert.ok(cordis, 'An explicit supported prompt host is required')
 await verifyTarball(tarball, sha256)
 
 const root = await mkdtemp(join(tmpdir(), 'dsh-genui-host-prompt-'))
@@ -20,7 +24,7 @@ try {
     'system-prompt', 'tool-registry-native', 'tools', 'user-approval',
   ]
   const dependencies = {
-    '@deepseek-ai/cordis': '4.2.0-alpha.2',
+    '@deepseek-ai/cordis': cordis,
     ...Object.fromEntries(hostPackages.map(name => [`@deepseek-ai/dsh-${name}`, HOST_VERSION])),
     '@changfenhuang/dsh-genui': `file:${tarball}`,
   }
