@@ -135,11 +135,12 @@ try {
         const results = JSON.parse(document.getElementById('results').textContent)
         await writeFile(join(out, `${name}.json`), JSON.stringify(results, null, 2) + '\n')
         await writeFile(join(out, `${name}.log`), stderr)
-        assert.equal(results.samples.length, 48, `${name}: real renderer marker count`)
+        assert.equal(results.samples.length, 72, `${name}: real renderer marker count`)
         check(!results.overflow, `${name}: horizontal overflow`)
         if (width === 390) check(results.samples.some(sample => sample.hostFont === 20 && sample.titleLines > 1.5), `${name}: narrow case must exercise title wrapping`)
         for (const sample of results.samples) {
           const label = `${name}/${sample.hostFont}/${sample.hostLineHeight}/${sample.state}/${sample.text}`
+          if (sample.state === 'neutral') check(!sample.done && !sample.active && /^[1-4]$/.test(sample.text), `${label}: unspecified progress must be neutral`)
           check(Math.abs(sample.width - 24) < 0.01 && Math.abs(sample.height - 24) < 0.01, `${label}: marker size changed`)
           // The marker's own line box must fit and remain independent of body leading.
           check(Math.abs(sample.lineHeight - sample.font) < 0.02, `${label}: inherited line-height ${sample.lineHeight}px`)

@@ -75,7 +75,7 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
         const p: NativeView = {type:'progress',value:item.value,...(item.label ? {label:item.label}:{}),...(item.valueLabel ? {caption:item.valueLabel}:{})}
         return item.target === undefined ? p:stack([p,text(`${en ? 'Target':'目标'}: ${item.target}%`)])
       }
-      case 'steps': return {type:'steps',items:item.steps.map((step,i) => ({label:step.title,status:i < (item.current ?? item.steps.length) ? 'done':i === item.current ? 'current':'todo',...(step.desc ? {detail:step.desc}:{})}))}
+      case 'steps': return {type:'steps',items:item.steps.map((step,i) => ({label:step.title,status:item.current !== undefined && i < item.current ? 'done':i === item.current ? 'current':'todo',...(step.desc ? {detail:step.desc}:{})}))}
       case 'timeline': return {type:'steps',items:item.items.map(i => ({label:i.title,status:'todo',...([i.time,i.desc].some(Boolean) ? {detail:[i.time,i.desc].filter(Boolean).join(' · ')}:{})}))}
       case 'keyvalue': return surface === 'fence' ? stack(item.pairs.map(p => text(`${p.key}: ${p.value}`))):{type:'keyValue',items:item.pairs.map(p => [p.key,p.value])}
       case 'list': {

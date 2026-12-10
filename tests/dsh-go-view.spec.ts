@@ -43,13 +43,22 @@ describe('dsh-go native projection', () => {
     ] }])
   })
 
-  it('preserves default completed steps and card headings', () => {
+  it('renders steps without current in a neutral state and preserves card headings', () => {
     expect(toDshGoView({ items: [{ type: 'card', title: 'Card', eyebrow: 'Section', items: [
-      { type: 'steps', steps: [{ title: 'Done' }] },
+      { type: 'steps', steps: [{ title: 'First' }, { title: 'Second' }] },
     ] }] })?.children).toEqual([{ type: 'stack', children: [
       { type: 'text', text: 'Section' }, { type: 'text', text: 'Card' },
-      { type: 'steps', items: [{ label: 'Done', status: 'done' }] },
+      { type: 'steps', items: [{ label: 'First', status: 'todo' }, { label: 'Second', status: 'todo' }] },
     ] }])
+  })
+
+  it.each([
+    [0, ['current', 'todo']],
+    [1, ['done', 'current']],
+    [2, ['done', 'done']],
+  ])('projects steps with current %i', (current, statuses) => {
+    expect(toDshGoView({ items: [{ type: 'steps', current, steps: [{ title: 'First' }, { title: 'Second' }] }] })?.children)
+      .toEqual([{ type: 'steps', items: statuses.map((status, i) => ({ label: i === 0 ? 'First' : 'Second', status })) }])
   })
 
   it.each([

@@ -5,6 +5,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { MarkdownText } from './genui-markdown.tsx'
 import { compileMathExpr, sampleExpr } from '../src/client/safe-math.ts'
+import css from '../src/client/GenuiBlock.module.css'
 
 afterEach(cleanup)
 
@@ -92,6 +93,20 @@ describe('GenUI v1.1 components', () => {
     expect(screen.getByText('验证')).toBeTruthy()
     expect(document.querySelectorAll('ol li')).toHaveLength(3)
     expect(document.querySelectorAll('li').length).toBe(3)
+  })
+
+  it.each([
+    [undefined, ['1', '2', '3'], 0, 0],
+    [0, ['1', '2', '3'], 0, 1],
+    [1, ['✓', '2', '3'], 1, 1],
+    [3, ['✓', '✓', '✓'], 3, 0],
+  ])('renders steps with current %s', (current, markers, doneCount, activeCount) => {
+    render(<MarkdownText text={fenced({ items: [{ type: 'steps', current, steps: [
+      { title: 'First' }, { title: 'Second' }, { title: 'Third' },
+    ] }] })} />)
+    expect([...document.querySelectorAll(`.${css.stepMarker}`)].map(node => node.textContent)).toEqual(markers)
+    expect(document.querySelectorAll(`.${css.stepDone}`)).toHaveLength(doneCount)
+    expect(document.querySelectorAll(`.${css.stepActive}`)).toHaveLength(activeCount)
   })
 
   it('renders keyvalue pairs', () => {
