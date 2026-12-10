@@ -45,6 +45,7 @@ import { resolveExactHost } from './sidechat-acceptance/scripts/sidechat-host-co
 import { prepareMapConversation } from './e2e-map-host.mjs'
 import { createMapSpec, mapBrowserLaunchOptions, validateMapMode, safeMapError } from './map-acceptance/contract.mjs'
 import { runMapAcceptance } from './map-acceptance/run.mjs'
+import { stopWebProcess } from './e2e-process.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DSH_ROOT = process.env.DSH_ROOT ?? resolve(process.env.HOME ?? '', '.dsh/source/current')
@@ -126,6 +127,8 @@ const smokeCwd = join(DSH_HOME, 'smoke-workspace')
 const webLog = join(DSH_HOME, 'dsh-web.log')
 const artifactsDir = process.cwd()
 let webChild = null
+let webClosed = null
+let webLogStream = null
 let browser = null
 let galleryAssets = null
 let galleryConversation = null
@@ -158,8 +161,16 @@ const cleanup = async () => {
     } catch (error) { errors.push(error) }
     finally { clearTimeout(timer) }
   }
-  killWeb()
-  if (!KEEP) await rm(DSH_HOME, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
+  if (webChild !== null) {
+    await stopWebProcess(webChild, webClosed)
+    webChild = null
+    webClosed = null
+  }
+  if (webLogStream !== null) {
+    await new Promise((resolve, reject) => webLogStream.end(error => error ? reject(error) : resolve()))
+    webLogStream = null
+  }
+  if (!KEEP) await rm(DSH_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   else log(`保留临时环境: ${DSH_HOME}（日志: ${webLog}）`)
   if (errors.length) throw new AggregateError(errors, 'Owned smoke resources did not close normally')
 }
@@ -233,15 +244,16 @@ try {
   }
 
   log(`启动 dsh web (port ${PORT}, DSH_HOME=${DSH_HOME})...`)
-  const logStream = createWriteStream(webLog, { flags: 'a' })
+  webLogStream = createWriteStream(webLog, { flags: 'a' })
   // Launcher --patch flags precede web-app flags; both are official CLI paths.
   webChild = spawn(DSH_BIN, ['web', ...(galleryConversation?.webArgs ?? []), '--no-open', '--port', String(PORT)], {
     env, cwd: SMOKE ? galleryConversation?.cwd ?? smokeCwd : undefined,
     detached: true, stdio: ['ignore', 'pipe', 'pipe'],
   })
+  webClosed = new Promise(resolve => webChild.once('close', resolve))
   let webOutput = ''
   const captureWebOutput = (chunk) => {
-    logStream.write(chunk)
+    webLogStream.write(chunk)
     webOutput += chunk.toString()
   }
   webChild.stdout.on('data', captureWebOutput)
