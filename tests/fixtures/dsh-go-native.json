@@ -194,6 +194,7 @@
           "items": [
             {
               "type": "steps",
+              "current": 1,
               "steps": [
                 {
                   "title": "Done",

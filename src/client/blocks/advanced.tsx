@@ -42,11 +42,11 @@ export const CalloutNode = memo(function CalloutNode({ node }: { node: GenuiCall
 /** Steps: a vertical progress checklist with an optional current index. */
 export const StepsNode = memo(function StepsNode({ steps }: { steps: GenuiSteps }) {
   const list = steps.steps.slice(0, GENUI_LIMITS.maxSteps)
-  const current = steps.current ?? list.length
+  const current = steps.current
   return (
     <ol className={css.steps}>
       {list.map((step, i) => {
-        const done = i < current
+        const done = current !== undefined && i < current
         const active = i === current
         return (
           <li key={i} className={`${css.step} ${done ? css.stepDone : ''} ${active ? css.stepActive : ''}`}>
