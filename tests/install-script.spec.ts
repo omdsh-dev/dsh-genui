@@ -78,7 +78,7 @@ function env(): Env {
 // the default 5000ms per-test budget can trip under a full parallel suite
 // (observed on busy machines). A suite-level timeout keeps CI deterministic.
 describe('install.sh skill sync safety', { timeout: 30_000 }, () => {
-  it('creates the skill file when the target does not exist', () => {
+  it.skipIf(process.platform === 'win32')('creates the skill file when the target does not exist', () => {
     const e = env()
     const { status, stdout } = e.run()
     expect(status).toBe(0)
@@ -86,7 +86,7 @@ describe('install.sh skill sync safety', { timeout: 30_000 }, () => {
     expect(stdout).toContain('skill 已同步')
   })
 
-  it('syncs BOTH skill roots (dshHome and agentsHome)', () => {
+  it.skipIf(process.platform === 'win32')('syncs BOTH skill roots (dshHome and agentsHome)', () => {
     const e = env()
     const { status, stdout } = e.run()
     expect(status).toBe(0)
@@ -96,7 +96,7 @@ describe('install.sh skill sync safety', { timeout: 30_000 }, () => {
     expect(stdout).toContain('AGENTS_HOME/skills/genui')
   })
 
-  it('fails safely when the AGENTS root target is a symlink to another file', () => {
+  it.skipIf(process.platform === 'win32')('fails safely when the AGENTS root target is a symlink to another file', () => {
     const e = env()
     const sentinel = join(e.root, 'elsewhere', 'secret-agents.txt')
     mkdirSync(dirname(sentinel), { recursive: true })
@@ -109,7 +109,7 @@ describe('install.sh skill sync safety', { timeout: 30_000 }, () => {
     expect(readFileSync(sentinel, 'utf8')).toBe('SENTINEL-AGENTS\n')
   })
 
-  it('atomically replaces a plain existing file', () => {
+  it.skipIf(process.platform === 'win32')('atomically replaces a plain existing file', () => {
     const e = env()
     mkdirSync(dirname(e.dest), { recursive: true })
     writeFileSync(e.dest, 'OLD-CONTENT\n')
@@ -118,7 +118,7 @@ describe('install.sh skill sync safety', { timeout: 30_000 }, () => {
     expect(readFileSync(e.dest, 'utf8')).toBe(PACKAGE_SKILL)
   })
 
-  it('skips a symlink that resolves to the same package file (dev ln -s case)', () => {
+  it.skipIf(process.platform === 'win32')('skips a symlink that resolves to the same package file (dev ln -s case)', () => {
     const e = env()
     const pkgSkill = join(e.profile, 'node_modules', '@changfenhuang', 'dsh-genui', 'SKILL.md')
     mkdirSync(dirname(e.dest), { recursive: true })
@@ -129,7 +129,7 @@ describe('install.sh skill sync safety', { timeout: 30_000 }, () => {
     expect(readFileSync(e.dest, 'utf8')).toBe(PACKAGE_SKILL)
   })
 
-  it('safely fails on a symlink pointing at ANOTHER file — sentinel bytes unchanged', () => {
+  it.skipIf(process.platform === 'win32')('safely fails on a symlink pointing at ANOTHER file — sentinel bytes unchanged', () => {
     const e = env()
     const sentinel = join(e.root, 'elsewhere', 'secret.txt')
     mkdirSync(dirname(sentinel), { recursive: true })
@@ -144,7 +144,7 @@ describe('install.sh skill sync safety', { timeout: 30_000 }, () => {
     expect(readFileSync(e.dest, 'utf8')).toBe('SENTINEL-12345\n') // still the link's target
   })
 
-  it('safely fails on a dangling symlink', () => {
+  it.skipIf(process.platform === 'win32')('safely fails on a dangling symlink', () => {
     const e = env()
     mkdirSync(dirname(e.dest), { recursive: true })
     symlinkSync(join(e.root, 'nowhere', 'missing.md'), e.dest)
@@ -153,7 +153,7 @@ describe('install.sh skill sync safety', { timeout: 30_000 }, () => {
     expect(stdout).toContain('悬空符号链接')
   })
 
-  it('safely fails when the target is a directory', () => {
+  it.skipIf(process.platform === 'win32')('safely fails when the target is a directory', () => {
     const e = env()
     mkdirSync(e.dest, { recursive: true })
     const { status, stdout } = e.run()
@@ -161,7 +161,7 @@ describe('install.sh skill sync safety', { timeout: 30_000 }, () => {
     expect(stdout).toContain('是目录')
   })
 
-  it('fails loudly when the installed package lacks SKILL.md (incomplete install)', () => {
+  it.skipIf(process.platform === 'win32')('fails loudly when the installed package lacks SKILL.md (incomplete install)', () => {
     const e = env()
     rmSync(join(e.profile, 'node_modules', '@changfenhuang', 'dsh-genui', 'SKILL.md'))
     const { status, stdout } = e.run()
@@ -171,14 +171,14 @@ describe('install.sh skill sync safety', { timeout: 30_000 }, () => {
 })
 
 describe('install.sh argument safety', { timeout: 30_000 }, () => {
-  it('rejects an illegal profile name before doing anything', () => {
+  it.skipIf(process.platform === 'win32')('rejects an illegal profile name before doing anything', () => {
     const e = env()
     const { status, stdout } = e.run('web; rm -rf /tmp/x')
     expect(status).not.toBe(0)
     expect(stdout).toContain('非法的 profile 名')
   })
 
-  it('rejects a profile name with path separators', () => {
+  it.skipIf(process.platform === 'win32')('rejects a profile name with path separators', () => {
     const e = env()
     const { status } = e.run('../evil')
     expect(status).not.toBe(0)

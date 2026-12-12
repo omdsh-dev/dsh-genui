@@ -4,8 +4,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { prepareContext, installSystemPrompt } from './helpers/host.ts'
+import { makeSession, openSession } from './helpers/session.ts'
 import { createAssistantMessage, createUserMessage, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
-import SessionStore from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import {
@@ -139,7 +140,7 @@ const userEvent = (): unknown => ({ type: 'user/message', seq: 2, time: 1, data:
 async function persistedFeedbackHarness() {
   const ctx = prepareContext()
   const sessionPlugin = await ctx.plugin(SessionStore)
-  const session = ctx.sessions.create('persisted-feedback')
+  const session = openSession(ctx, 'persisted-feedback')
   const applyFeedback = (feedbackCtx: Context) => installFenceFeedback(feedbackCtx, true)
   let feedback = await ctx.plugin(applyFeedback)
   let turn = 7
@@ -1133,7 +1134,7 @@ describe('persisted fence feedback lifecycle', () => {
       h.boundary()
       h.assistant('{"items":[{"type":"stat","label":"second"}]}')
       h.boundary()
-      const restored = h.ctx.sessions.create('restored-feedback', { seed: h.session.snapshotEvents() })
+      const restored = openSession(h.ctx, 'restored-feedback', h.session.snapshotEvents())
       const steer = vi.fn()
       restored.append('assistant/message', {
         turn: 7, step: 1, stream: [],

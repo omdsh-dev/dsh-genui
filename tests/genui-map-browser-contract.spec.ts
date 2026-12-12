@@ -326,8 +326,15 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
       jsx: ts.JsxEmit.ReactJSX, allowImportingTsExtensions: true, baseUrl: process.cwd(), paths: {
         '@changfenhuang/dsh-genui/embed': ['src/client/embed.ts'], '@map-test/i18n': ['src/client/i18n/runtime.ts'],
         '@map-test/theme': ['src/client/artifact/standalone-theme.ts'],
+        '@deepseek-ai/dsh-util-file-drag': ['tests/browser/dsh-util-file-drag.d.ts'],
       } }
     const program = ts.createProgram([resolve('tests/browser/map.tsx')], options)
-    expect(ts.getPreEmitDiagnostics(program).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([])
+    // DSH 0.3.0-rc.1 的 `dsh-client-ui-primitives` 源码自身有 3 处类型错误
+    // （缺少 dsh-util-file-drag、React 19 的 ref 只读、setTimeout 返回 NodeJS.Timeout），
+    // 与 genui 无关，这里只对仓库内文件断言干净。
+    const diagnostics = ts.getPreEmitDiagnostics(program)
+      .filter(d => !d.file?.fileName.includes('node_modules'))
+      .map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'))
+    expect(diagnostics).toEqual([])
   }, 60000)
 })

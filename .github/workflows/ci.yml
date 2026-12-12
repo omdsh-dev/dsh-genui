@@ -18,13 +18,13 @@ jobs:
         # minimum 与 current 覆盖支持下限和当前 DSH 发布版。
         include:
           - node: 24
-            host-ref: "dsh-v0.2.0-rc.1"
+            host-ref: "dsh-v0.3.0-rc.1"
             role: minimum
           - node: 22
-            host-ref: "dsh-v0.2.1-rc.3"
+            host-ref: "dsh-v0.3.0-rc.1"
             role: current
           - node: 24
-            host-ref: "dsh-v0.2.1-rc.3"
+            host-ref: "dsh-v0.3.0-rc.1"
             role: current
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -93,7 +93,7 @@ jobs:
       # rc.4 is on npm next; retain rc.3 for source-host browser acceptance.
       - name: Check next published host API
         if: matrix.role == 'current'
-        run: pnpm run check:host-api dsh-v0.2.1-rc.4
+        run: pnpm run check:host-api dsh-v0.3.0-rc.1
 
       - name: Verify and pack plugin tarball
         id: pack

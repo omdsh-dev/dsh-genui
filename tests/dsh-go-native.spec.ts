@@ -1,8 +1,9 @@
 import { describe,expect,it,vi } from 'vitest'
 import { prepareContext, installSystemPrompt } from './helpers/host.ts'
+import { makeSession as detachedSession } from './helpers/session.ts'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import * as GenUI from '../src/plugin/index.ts'
-import { Session } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session-store'
 import * as SessionApi from '@deepseek-ai/dsh-session'
 import { installDshGoNative,nativeDocument } from '../src/plugin/dsh-go-native.ts'
 import { compileDshGo,dualNativeFence,fitsNativeView } from '../src/plugin/dsh-go-compiler.ts'
@@ -13,9 +14,9 @@ import { processGenuiSpec } from '../src/client/guard.ts'
 import { createValidateDshUiTool } from '../src/plugin/tool.ts'
 
 function append(session: Session,spec: GenuiSpec) {
-  session.append('assistant/message',{turn:1,step:1,message:{id:`message-${session.snapshotEvents().length}` as never,role:'assistant',source:{kind:'model',provider:'test',model:'test'},content:[{type:'text',text:`\`\`\`dsh-ui\n${JSON.stringify(spec)}\n\`\`\``}]},stream:[]},{surfaceOp:'append'})
+  return session.append('assistant/message',{turn:1,step:1,message:{id:`message-${session.snapshotEvents().length}` as never,role:'assistant',source:{kind:'model',provider:'test',model:'test'},content:[{type:'text',text:`\`\`\`dsh-ui\n${JSON.stringify(spec)}\n\`\`\``}]},stream:[]},{surfaceOp:'append'})
 }
-function makeSession(id: string,spec: GenuiSpec) {const s = Session.create(id as never);append(s,spec);return s}
+function makeSession(id: string,spec: GenuiSpec) {const s = detachedSession(id);append(s,spec);return s}
 const nodeIds = (view: NativeView): string[] => [
   ...(typeof view.id === 'string' ? [view.id]:[]),
   ...((view.items ?? []) as {action?:unknown}[]).flatMap(i => typeof i.action === 'string' ? [i.action]:[]),
@@ -144,7 +145,7 @@ describe('existing native surfaces without changing the App',() => {
     expect(h.agents.get(s.id)!.followup).not.toHaveBeenCalled()
     expect(s.snapshotEvents().at(-1)).toMatchObject({type:'plugin:dsh-genui/native-state',ignorable:true})
     const before = h.view(s.id)
-    const restored = Session.create(s.id,s.snapshotEvents())
+    const restored = makeSession(s.id,s.snapshotEvents())
     await h.plugin.dispose()
     const next = await host([restored])
     expect(next.view(s.id)).toEqual(before)
@@ -254,15 +255,15 @@ describe('existing native surfaces without changing the App',() => {
   })
 
   it('ignores model-only replacement copies when finding the latest human card',() => {
-    const s = Session.create('replacement' as never)
+    const s = makeSession('replacement')
     const callId = 'call-old' as never
     s.append('tool/call',{turn:1,step:1,callId,name:'render_ui',arguments:'{}'})
     const result = s.append('tool/result',{turn:1,step:1,message:{id:'old-result' as never,role:'tool',toolCallId:callId,source:{kind:'tool',callId},content:[{type:'text',text:'old'}]},meta:{items:[{type:'text',content:'Old'}]}},{surfaceOp:'append'})
-    append(s,{items:[{type:'text',content:'Current'}]})
+    const card = append(s,{items:[{type:'text',content:'Current'}]})
     s.append('tool/result',{...result.data,message:{...result.data.message,content:[{type:'text',text:'compacted'}]}},{surfaceOp:{op:'replace',startSeq:result.seq,endSeq:result.seq},sourceEventSeqs:[result.seq]})
     const document = nativeDocument(s.snapshotEvents(),s.id)!
     expect(document.spec.items).toEqual([{type:'text',content:'Current'}])
-    expect(document.source).toBe(2)
+    expect(document.source).toBe(card.seq)
   })
 
   nativeIt('keeps untouched optional groups out of grading and preserves the grade through unrelated toggles',async () => {

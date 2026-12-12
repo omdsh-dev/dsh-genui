@@ -5,6 +5,10 @@ export default defineConfig({
   esbuild: { jsx: 'automatic', jsxImportSource: 'react' },
   resolve: {
     alias: [
+      // 产品代码按 0.3 发布的 `./client` 子路径导入（类型来自 lib/types），
+      // 单元测试需要源码（可 mock、可 tree-shake），这里把它指回 src。
+      { find: /^@deepseek-ai\/dsh-client-ui-primitives\/client$/, replacement: resolve(__dirname, 'node_modules/@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts') },
+      { find: /^@deepseek-ai\/dsh-client-ui-slots\/client$/, replacement: resolve(__dirname, 'node_modules/@deepseek-ai/dsh-client-ui-slots/src/client/index.ts') },
       { find: /^react$/, replacement: resolve(__dirname, 'node_modules/react/index.js') },
       { find: /^react\/jsx-runtime$/, replacement: resolve(__dirname, 'node_modules/react/jsx-runtime.js') },
       { find: /^react\/jsx-dev-runtime$/, replacement: resolve(__dirname, 'node_modules/react/jsx-dev-runtime.js') },

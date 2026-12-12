@@ -4,7 +4,7 @@
  * with {@link FenceDiagnostic} mounted above it (issue #158).
  */
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type Key, type ReactNode } from 'react'
-import { CodeBlock } from '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts'
+import { CodeBlock } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { codeBlockLabels } from './primitive-labels.ts'
 import { t, useT } from './i18n/index.ts'
 import { ErrorBoundary } from './ErrorBoundary.tsx'

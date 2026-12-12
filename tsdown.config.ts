@@ -29,6 +29,8 @@ const PROJECT_ROOT = dirname(fileURLToPath(import.meta.url))
  * `ReactCurrentBatchConfig` whenever their majors differ. */
 const EXTERNALS = [
   'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis', '@deepseek-ai/dsh-client-ui-primitives',
+  // DSH 0.3 moved the renderer primitives to the `/client` subpath.
+  '@deepseek-ai/dsh-client-ui-primitives/client', '@deepseek-ai/dsh-client-ui-slots/client',
 ]
 
 const CSS_VIRTUAL_PREFIX = '\0dsh-css:'
