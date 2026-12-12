@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type Key } from 'react'
-import { CodeBlock } from '@deepseek-ai/dsh-client-ui-primitives'
+import { CodeBlock } from '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts'
 import { SvgNode } from './blocks/svg.tsx'
 import { codeBlockLabels } from './primitive-labels.ts'
 import { useT } from './i18n/index.ts'

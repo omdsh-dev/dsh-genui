@@ -1,4 +1,4 @@
-import { MarkdownText as PrimitiveMarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
+import { MarkdownText as PrimitiveMarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts'
 import type { ComponentProps } from 'react'
 
 const MARKDOWN_LABELS = {
