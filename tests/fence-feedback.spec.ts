@@ -3,6 +3,7 @@
 // 不处理 subagent 与已中止的 turn，并在调用 steer 前完成记账。
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { prepareContext, installSystemPrompt } from './helpers/host.ts'
 import { createAssistantMessage, createUserMessage, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import SessionStore from '@deepseek-ai/dsh-session'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -81,7 +82,7 @@ function agentRequest(overrides: Partial<GenerateOptions> = {}): GenerateOptions
 
 /** 使用真实 Cordis Context 注册 session event 与 LLM stream middleware。 */
 function streamHarness(options: { parentSession?: string; enabled?: boolean } = {}): StreamHarness {
-  const ctx = new Context()
+  const ctx = prepareContext()
   const session = {
     id: 'sess-1',
     snapshotEvents: () => [],
@@ -136,7 +137,7 @@ const userEvent = (): unknown => ({ type: 'user/message', seq: 2, time: 1, data:
 
 /** 用真实宿主会话持久化消息，并通过插件卸载、重新安装验证恢复。 */
 async function persistedFeedbackHarness() {
-  const ctx = new Context()
+  const ctx = prepareContext()
   const sessionPlugin = await ctx.plugin(SessionStore)
   const session = ctx.sessions.create('persisted-feedback')
   const applyFeedback = (feedbackCtx: Context) => installFenceFeedback(feedbackCtx, true)

@@ -1,5 +1,5 @@
 import { describe,expect,it,vi } from 'vitest'
-import { Context } from '@deepseek-ai/cordis'
+import { prepareContext, installSystemPrompt } from './helpers/host.ts'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import * as GenUI from '../src/plugin/index.ts'
 import { Session } from '@deepseek-ai/dsh-session'
@@ -25,7 +25,7 @@ const hasNativeRecords = 'appendPluginRecord' in SessionApi && 'pluginRecordOf' 
 const nativeIt = it.runIf(hasNativeRecords)
 
 async function host(sessions: Session[]) {
-  const ctx = new Context(), store = new Map(sessions.map(s => [s.id,s]))
+  const ctx = prepareContext(), store = new Map(sessions.map(s => [s.id,s]))
   let panel: Parameters<NativeBridge['panel']>[1] | undefined
   let invoke: Parameters<NativeBridge['on']>[1] | undefined
   const refresh = vi.fn()
@@ -57,7 +57,7 @@ describe('existing native surfaces without changing the App',() => {
     ] as const) {
       const h = await host([])
       await h.plugin.dispose()
-      await h.ctx.plugin(SystemPrompt)
+      await installSystemPrompt(h.ctx)
       const genui = await h.ctx.plugin(GenUI, { fenceSection })
       const assembly = await h.ctx.systemPrompt.assemble({})
       const native = assembly.sections.find(section => section.name === 'genui:native')

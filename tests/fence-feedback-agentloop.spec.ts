@@ -2,7 +2,7 @@
 // 以及坏围栏修正只返回 reasoning 时，宿主重试仍能补出正文。
 // 断言 provider 实际收到的请求、重试错误和最终会话正文。
 import { describe, expect, it } from 'vitest'
-import { Context } from '@deepseek-ai/cordis'
+import { prepareContext, installSystemPrompt } from './helpers/host.ts'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionStore from '@deepseek-ai/dsh-session'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
@@ -74,7 +74,7 @@ describe('真实 AgentLoop：reasoning-only 后的提醒与重试恢复', () => 
     { name: 'retries when a render correction returns reasoning only', repairBrokenFence: true, blankBody: false },
     { name: 'retries when a render correction returns reasoning and only whitespace', repairBrokenFence: true, blankBody: true },
   ])('$name', async ({ repairBrokenFence, blankBody }) => {
-    const ctx = new Context()
+    const ctx = prepareContext()
     for (const plugin of [SessionProjectionRegistry, SessionStore, AgentRegistry, SystemPrompt, ToolRuntime, LlmRuntime]) {
       await ctx.plugin(plugin)
     }

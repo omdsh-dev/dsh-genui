@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { prepareContext, installSystemPrompt } from './helpers/host.ts'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import * as GenUI from '../src/plugin/index.ts'
@@ -11,9 +12,9 @@ import { COMPONENT_SCHEMAS } from '../src/client/genui-runtime/schema.ts'
 /** Assemble the prompt with a visible Skill tool when requested. */
 async function assemble(config?: GenUI.GenuiPluginConfig, skillTool: boolean | 'scoped' | 'incompatible' = true, userSkill?: string,
   toolListing: 'getAll' | 'schemas' = 'getAll') {
-  const ctx = new Context()
+  const ctx = prepareContext()
   const scope = skillTool === 'scoped' || skillTool === 'incompatible' ? {} : undefined
-  await ctx.plugin(SystemPrompt)
+  await installSystemPrompt(ctx)
   if (skillTool) {
     await ctx.plugin(SkillRegistry)
     if (userSkill !== undefined) {
@@ -133,8 +134,8 @@ describe('genui:fence section', () => {
   })
 
   it('omits render_ui guidance from the system prompt when the tool is disabled', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     const genui = await ctx.plugin(GenUI, { renderUiTool: false })
     const assembly = await ctx.systemPrompt.assemble({})
     const section = assembly.sections.find(item => item.name === 'genui:fence')
@@ -232,8 +233,8 @@ describe('genui:fence section', () => {
   })
 
   it('uses the named host order and deterministic tie-break for structured output', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     const order = ctx.systemPrompt.getSectionOrder('STRUCTURED_OUTPUT')
     const getSectionOrder = vi.spyOn(ctx.systemPrompt, 'getSectionOrder')
     ctx.systemPrompt.section({ name: 'aaa:structured-output', order, text: 'before' })
@@ -251,8 +252,8 @@ describe('genui:fence section', () => {
     { name: 'renderUiTool disabled', config: { renderUiTool: false }, expected: ['validate_dsh_ui'] },
     { name: 'renderUiTool and fenceFeedback disabled', config: { renderUiTool: false, fenceFeedback: false }, expected: ['validate_dsh_ui'] },
   ])('registers the configured model tools with $name', async ({ config, expected }) => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     const registered = new Map<string, unknown>()
     ctx.provide('tools', {
       register: (tool: unknown) => {
@@ -271,8 +272,8 @@ describe('genui:fence section', () => {
   })
 
   it('owns model tools across plugin unload and reload when tools already exists', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     const registered = new Map<string, unknown>()
     ctx.provide('tools', {
       register: (tool: unknown) => {
@@ -296,8 +297,8 @@ describe('genui:fence section', () => {
   })
 
   it('moves model tools when the optional tools service is replaced', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     const genui = await ctx.plugin(GenUI)
     const firstRegistry = new Map<string, unknown>()
     const disposeFirstRegistry = ctx.provide('tools', {
@@ -331,8 +332,8 @@ describe('genui:fence section', () => {
   })
 
   it('registers only validate_dsh_ui when tools becomes available later', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     const genui = await ctx.plugin(GenUI, { renderUiTool: false })
     const registered = new Map<string, unknown>()
     ctx.provide('tools', {
@@ -353,8 +354,8 @@ describe('genui:fence section', () => {
   })
 
   it('keeps only validate_dsh_ui when the tools service is replaced', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     const genui = await ctx.plugin(GenUI, { renderUiTool: false })
     const firstRegistry = new Map<string, unknown>()
     const disposeFirstRegistry = ctx.provide('tools', {
@@ -388,8 +389,8 @@ describe('genui:fence section', () => {
   })
 
   it('applies the current tool config across plugin unload and reloads', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     const registered = new Map<string, unknown>()
     ctx.provide('tools', {
       register: (tool: unknown) => {
@@ -417,8 +418,8 @@ describe('genui:fence section', () => {
   })
 
   it('registers genui through the real skill registry', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     await ctx.plugin(SkillRegistry)
 
     const genui = await ctx.plugin(GenUI)
@@ -467,8 +468,8 @@ describe('genui:fence section', () => {
   })
 
   it('registers genui when the real skill service binds after the plugin', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     await ctx.plugin(GenUI)
     await ctx.plugin(SkillRegistry)
 
@@ -481,16 +482,16 @@ describe('genui:fence section', () => {
   })
 
   it('keeps the fence channel without a tools service', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     await ctx.plugin(GenUI)
     const assembly = await ctx.systemPrompt.assemble({})
     expect(assembly.sections.map(s => s.name)).toContain('genui:fence')
   })
 
   it('enables final fence feedback by default', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     const genui = await ctx.plugin(GenUI)
     const session = { id: 'default-feedback', header: { id: 'default-feedback' }, snapshotEvents: () => [] }
     let steerCalls = 0
@@ -502,8 +503,8 @@ describe('genui:fence section', () => {
   })
 
   it('keeps final fence feedback enabled when render_ui registration is disabled', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     const registered = new Map<string, unknown>()
     ctx.provide('tools', {
       register: (tool: unknown) => {
@@ -526,8 +527,8 @@ describe('genui:fence section', () => {
   })
 
   it('steers a fence-only delivery correction when render_ui is disabled', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     const genui = await ctx.plugin(GenUI, { renderUiTool: false })
     const session = { id: 'render-ui-disabled-delivery', header: { id: 'render-ui-disabled-delivery', version: 4 }, snapshotEvents: () => [] }
     const steered: Array<{ content: Array<{ text: string }> }> = []
@@ -543,8 +544,8 @@ describe('genui:fence section', () => {
   })
 
   it('allows final fence feedback to be disabled explicitly', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     const genui = await ctx.plugin(GenUI, { fenceFeedback: false })
     const session = { id: 'disabled-feedback', header: { id: 'disabled-feedback' }, snapshotEvents: () => [] }
     let steerCalls = 0
@@ -556,8 +557,8 @@ describe('genui:fence section', () => {
   })
 
   it('removes the asset route before a plugin reload', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     const routes = new Map<string, unknown>()
     ctx.provide('webServer', {
       register: (route: unknown) => {
@@ -581,8 +582,8 @@ describe('genui:fence section', () => {
   })
 
   it('moves the asset route when the optional webServer is replaced', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    const ctx = prepareContext()
+    await installSystemPrompt(ctx)
     const genui = await ctx.plugin(GenUI)
     const firstRoutes = new Map<string, unknown>()
     const disposeFirstServer = ctx.provide('webServer', {
