@@ -81,7 +81,7 @@ https://github.com/user-attachments/assets/f5db33ec-7471-4d4a-a85b-79c9962ab4ef
 ### 1. Prerequisites
 
 Ensure your environment meets the following requirements:
-- **DSH compatibility**: The packed plugin is tested in real Web replay conversations against 23 exact npm host versions from `0.2.0-rc.1` through `0.3.0-rc.1`. **Exception: stock `0.2.3-alpha.1` is unsupported**: it [fails to start before loading plugins](https://github.com/deepseek-ai/deepseek-harness/discussions/14062). Upgrade to `0.2.3-alpha.2` or later. The Web matrix uses Node.js 24.22.3 and does not certify native Desktop builds.
+- **DSH compatibility**: The packed plugin is tested in real Web replay conversations against 25 exact npm host versions from `0.2.0-rc.1` through `0.3.0-rc.2`. **Exception: stock `0.2.3-alpha.1` is unsupported**: it [fails to start before loading plugins](https://github.com/deepseek-ai/deepseek-harness/discussions/14062). Upgrade to `0.2.3-alpha.2` or later. The Web matrix uses Node.js 24.22.3 and does not certify native Desktop builds.
 - **pnpm on PATH**: The `dsh plugin` CLI requires pnpm. If missing: run `corepack enable` or `npm i -g pnpm`, then **open a new terminal** and confirm `pnpm -v` prints a version number.
 
 ### 2. Install & Activate
@@ -302,7 +302,7 @@ node scripts/verify-pack.mjs --keep  # Verify and inspect npm tarball
 
 CI and the release workflow use `scripts/prepare-published-host.mjs` to install exact npm hosts `0.2.2-rc.5` and `0.2.2-alpha.2` for browser checks in fresh web profiles. Set `DSH_HOST_LAYOUT=registry` and `DSH_HOST_VERSION` to the exact version, and use the returned `DSH_ROOT` and `DSH_BIN`. The setup pins Cordis dependencies to each host's published manifest. Gallery, computed fields and Linux Map use official local replay. Source-host jobs stay pinned to official tags, with third-party sidebar integration checked on `0.2.1-rc.3`.
 
-CI checks prompt assembly and a real Web conversation with the packed plugin on `0.2.3-alpha.3` and `0.2.3-alpha.4`, using Node.js `24.22.3`. The [exact-version matrix](scripts/compat-host-versions.json) installs one identical tarball on the 23 supported npm-released hosts from 0.2.0-rc.1 through 0.3.0-rc.1, opens a real deterministic Web conversation, verifies a table and a schedule, and checks a single round-trip action. The release job publishes that same tarball only after the matrix and existing deeper release checks pass. Web checks are not native Desktop or physical-device acceptance.
+CI checks prompt assembly and a real Web conversation with the packed plugin on `0.2.3-alpha.3` and `0.2.3-alpha.4`, using Node.js `24.22.3`. The [exact-version matrix](scripts/compat-host-versions.json) installs one identical tarball on the 25 supported npm-released hosts from 0.2.0-rc.1 through 0.3.0-rc.2, opens a real deterministic Web conversation, verifies a table and a schedule, and checks a single round-trip action. The release job publishes that same tarball only after the matrix and existing deeper release checks pass. Web checks are not native Desktop or physical-device acceptance.
 
 - **Visual E2E Smoke (No Model API Key Required)**:
   ```sh

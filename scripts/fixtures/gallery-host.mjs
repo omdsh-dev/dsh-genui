@@ -13,6 +13,37 @@ export async function apply(ctx, config) {
   let streams = 0
   const { installLlmReplay } = await import(pathToFileURL(replayModule).href)
 
+  // Only the dsh-go bridge is synthetic. Session ownership, the plugin's
+  // dynamic imports and the event log all belong to the installed DSH.
+  let panel, invoke
+  if (config.checkNative) {
+    ctx.provide('dshGo', {
+      panel(id, definition) {
+        assert.equal(id, 'genui')
+        panel = definition
+        return () => { panel = undefined }
+      },
+      on(id, handler) {
+        assert.equal(id, 'genui')
+        invoke = handler
+        return () => { invoke = undefined }
+      },
+      refresh() {},
+    })
+  }
+  const checkNative = async session => {
+    const scope = { sessionId }
+    const view = () => panel.view(scope, { locale: 'en', components: [] })
+    const control = () => view().children?.find(node => node.type === 'options')
+    assert.ok(control()?.id, JSON.stringify(view()))
+    assert.deepEqual(control().selected, [])
+    await invoke(scope, { action: control().id, value: { value: 'Week' }, locale: 'en' })
+    const record = session.snapshotEvents().at(-1)
+    assert.equal(record.type, 'plugin:dsh-genui/native-state')
+    assert.equal(record.ignorable, true)
+    save({ type: 'native-panel', selected: control().selected })
+  }
+
   // This seam runs before prepareCall. Inspect the FINAL selection after inner
   // model middleware, rejecting any route that might prepare a live provider.
   ctx.on('agent/request', async ({ agent, turn, step }, next) => {
@@ -47,6 +78,10 @@ export async function apply(ctx, config) {
     }
     if (event.type === 'turn/end') {
       save({ type: 'turn-end', sessionId, turn: event.data.turn, reason: event.data.reason })
+      if (config.checkNative && event.data.turn === 1) {
+        // The store forbids appending a record while it is publishing an event.
+        setImmediate(() => checkNative(session).catch(error => save({ type: 'agent-error', error: String(error) })))
+      }
       if (event.data.turn === 3) {
         replay.assertConsumed()
         assert.equal(streams, 3)

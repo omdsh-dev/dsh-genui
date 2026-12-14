@@ -56,6 +56,11 @@ export async function prepareGalleryConversation({ dshRoot, dshHome, spec, publi
   const replayFile = join(root, 'replay.json')
   const config = { sessionId, provider: 'gallery-e2e-replay', model: 'gallery-e2e', replayModule, replayFile, auditFile }
   await writeFile(auditFile, '')
+  // Exercise the split session-store API through the installed plugin in the real host.
+  if (compatibility && (host.version === '0.2.3-alpha.4' || host.version.startsWith('0.3.'))) {
+    config.checkNative = true
+    spec = { ...spec, items: [...spec.items, { type: 'select', id: 'period', options: ['Day', 'Week'] }] }
+  }
   const initialText = (compatibility ? [spec] : [spec, computedSpec, panelBase]).map(fence).join('\n\n')
   const choiceText = `${ACK}\n\n${fence(panelAppend)}`
   await writeFile(replayFile, JSON.stringify([replayChunks(initialText), replayChunks(choiceText), replayChunks(COMPUTED_ACK)]))
@@ -160,6 +165,10 @@ export async function prepareGalleryConversation({ dshRoot, dshHome, spec, publi
       const assistant = rows.filter(row => row.type === 'assistant-message')
       assert.equal(assistant.length, 1)
       assert.equal(textOf(assistant[0]), initialText)
+      if (config.checkNative) {
+        const auditRows = await waitFor(rows => rows.some(row => row.type === 'native-panel'), 'Native panel state')
+        assert.deepEqual(auditRows.filter(row => row.type === 'native-panel'), [{ type: 'native-panel', selected: ['Week'] }])
+      }
       return openExistingConversation({ page, dismissCredentialsOverlay })
     },
     assertNoActions,
