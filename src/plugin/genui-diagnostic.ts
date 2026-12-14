@@ -5,6 +5,19 @@
 
 import type { GenuiProcessResult } from '../client/guard.ts'
 import { COMPONENT_SCHEMAS } from '../client/genui-runtime/schema.ts'
+import { isComponentTail } from '../shared/fence-repair.ts'
+
+/** Keep tool validation and same-turn correction instructions consistent (#488). */
+export function trailingContentGuidance(tail: string): string[] {
+  return [
+    ...(isComponentTail(tail) ? [
+      'required=put_all_components_in_one_root_items_array',
+      'example={"items":[{"type":"text","content":"A"},{"type":"callout","content":"B"}]}',
+      'do_not_echo_diagnostics=true',
+    ] : ['required=close_fence_before_following_content']),
+    'preserve_unconsumed_content=true',
+  ]
+}
 
 /** 获取指定组件类型已知字段，保持提示顺序稳定。 */
 function knownFieldsOf(type: string): string[] {

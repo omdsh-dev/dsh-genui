@@ -31,7 +31,7 @@ import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent, SessionStore, UserMessage } from '@deepseek-ai/dsh-session'
 import { createHash, randomUUID } from 'node:crypto'
 import { fromMarkdown } from 'mdast-util-from-markdown'
-import { droppedNodeFailure } from './genui-diagnostic.ts'
+import { droppedNodeFailure, trailingContentGuidance } from './genui-diagnostic.ts'
 import { resolveFence } from '../shared/fence-resolve.ts'
 import { isGenuiFenceLanguage } from '../shared/fence-language.ts'
 
@@ -149,7 +149,7 @@ function misplacedFenceFailures(text: string): FenceFailure[] {
 function fenceFailureDetail(fence: ExtractedFence): string | null {
   const resolution = resolveFence(fence.raw, { settled: true })
   if (resolution.unconsumedText !== undefined) {
-    return 'error=unconsumed_content\nrequired=close_fence_before_following_content\npreserve_unconsumed_content=true'
+    return ['error=unconsumed_content', ...trailingContentGuidance(resolution.unconsumedText)].join('\n')
   }
   if (resolution.spec !== null) return null
   // 缺少 Markdown 收尾不等于渲染失败；先复用 renderer 判断，避免把已显示的卡片重发（#288）。
@@ -173,7 +173,9 @@ export function fenceCorrectionText(failures: readonly FenceFailure[]): string {
     .map(failure => `fence=${failure.index}\nfingerprint=${failure.fingerprint}\n${failure.detail}`)
     .join('\n\n')
   const marker = failures.map(failure => `${MARKER_PREFIX}${failure.fingerprint}]`).join(' ')
-  const next = failures.some(failure => failure.detail.startsWith('error=unconsumed_content'))
+  // Extra components belong inside the corrected fence. Only prose or an
+  // unknown tail needs a second, separate part of the answer (#418, #488).
+  const next = failures.some(failure => failure.detail.includes('required=close_fence_before_following_content'))
     ? 'resend_corrected_fence_and_preserved_text' : 'resend_corrected_fence_only'
   return `${marker}\n\n[genui-fence-repair]\nstatus=render_failed\nfences=${failures.length}\nnext=${next}\nrepeat_rendered_content=false\nreply_language=conversation\n\n${body}\n`
 }

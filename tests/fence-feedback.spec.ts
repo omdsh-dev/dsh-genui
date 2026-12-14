@@ -420,6 +420,22 @@ describe('the steered correction message', () => {
 })
 
 describe('installFenceFeedback wiring', () => {
+  it('does not steer the same joined components again after a byte-identical replay (#488)', () => {
+    const h = harness()
+    h.emitSession(userEvent())
+    const text = reply(STAT_GROUP + ',{"type":"callout","content":"keep me"}')
+    const agent = { session: { id: 'sess-1', header: { id: 'sess-1', version: 4 } }, steer: h.steer }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      h.emitSession(assistantEvent(text))
+      h.boundary({ agent, turn: 4, signal: new AbortController().signal })
+    }
+    expect(h.steer).toHaveBeenCalledTimes(1)
+    const correction = JSON.stringify(h.steer.mock.calls)
+    expect(correction).toContain('next=resend_corrected_fence_only')
+    expect(correction).toContain('required=put_all_components_in_one_root_items_array')
+    expect(correction).not.toContain('keep me')
+  })
+
   it('requests one boundary correction for unconsumed content, without retry loops (#418)', () => {
     const h = harness()
     h.emitSession(userEvent())

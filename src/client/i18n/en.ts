@@ -440,6 +440,7 @@ export const EN = {
   'err.unknownType': 'Unsupported component: {type}. Correct the component type and resend.',
   'err.chartValidation': 'chart field validation failed: {errors}',
   'err.fenceTrailingContent': '⚠️ Text follows the UI JSON inside this fence. The original is kept visible; close the fence before the explanation and resend without omitting any content.',
+  'err.fenceExtraComponents': '⚠️ GenUI found components after the root object. Put all components in the items array of a single root object.\nThe complete original is shown below.',
   'err.fenceKeptAsCode': '⚠️ dsh-ui {diagnostic} — the fence stays a code block; fix it and resend.',
   'err.fenceParse': '⚠️ dsh-ui fence JSON failed to parse {diagnostic} — the fence stays a code block; ask the model to fix the JSON and resend.',
   'echart.failed': 'ECharts failed to render',

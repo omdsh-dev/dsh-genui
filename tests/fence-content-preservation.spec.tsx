@@ -7,7 +7,7 @@ import { extractDshUiFences, fenceFailures, planFenceFeedback } from '../src/plu
 import { resolveFence } from '../src/shared/fence-resolve.ts'
 import { completeFenceJson } from '../src/shared/fence-repair.ts'
 import { createValidateDshUiTool } from '../src/plugin/tool.ts'
-import { renderResolvedFenceNode } from '../src/client/fence-render.tsx'
+import { describeFenceFailure, renderResolvedFenceNode } from '../src/client/fence-render.tsx'
 
 const spec = '{"items":[{"type":"callout","content":"闭包保留外部变量的访问能力"}]}'
 const explanation = '这里还需要解释：函数返回后，内部函数依然通过词法环境访问 count。';
@@ -83,6 +83,35 @@ it('does not publish or export a panel whose tail would be hidden', () => {
   expect(renderResolvedFenceNode(raw, 'panel', {
     sessionId: 's', source: { id: 'sample', order: [1, 0, 0] },
   })).toBeNull()
+})
+
+it.each([
+  ',{"type":"callout","content":"second"}',
+  '\n{"items":[{"type":"text","content":"second"}]}',
+  ', {"type":"text","content":"second"}, {"type":"text","content":"third"}',
+])('explains how to join extra components without consuming or echoing them (#488): %s', async tail => {
+  const raw = '{"items":[{"type":"table","columns":["A"],"rows":[["value"]]}]}' + tail
+  const diagnostic = describeFenceFailure(raw)
+  expect(diagnostic).toContain('items')
+  expect(diagnostic).not.toContain('second')
+  expect(resolveFence(raw, { settled: true }).spec).toBeNull()
+  const detail = fenceFailures('```dsh-ui\n' + raw + '\n```')[0]?.detail
+  const validator = String(await createValidateDshUiTool().execute({ spec: raw }))
+  for (const message of [detail, validator]) {
+    expect(message).toContain('required=put_all_components_in_one_root_items_array')
+    expect(message).toContain('example={"items":[')
+    expect(message).toContain('do_not_echo_diagnostics=true')
+    expect(message).not.toContain('second')
+    expect(message).not.toContain('close_fence_before_following_content')
+  }
+})
+
+it.each([explanation, ',{"type":"callout"} plus prose', ',{"name":"tool"}'])('keeps the prose boundary instruction for a non-component suffix: %s', async tail => {
+  const raw = spec + tail
+  expect(describeFenceFailure(raw)).not.toContain('items')
+  const verdict = String(await createValidateDshUiTool().execute({ spec: raw }))
+  expect(verdict).toContain('required=close_fence_before_following_content')
+  expect(verdict).toContain('preserve_unconsumed_content=true')
 })
 
 it('keeps normal unclosed JSON, whitespace, and full-body syntax repair renderable', () => {

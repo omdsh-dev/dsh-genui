@@ -31,6 +31,19 @@ export interface FenceJsonRepair {
   unconsumedText?: string
 }
 
+/** Diagnose a component pasted after the root without ever dropping or executing that suffix. */
+export function isComponentTail(tail: string): boolean {
+  const json = tail.trimStart().replace(/^,\s*/, '')
+  if (!json.startsWith('{')) return false
+  try {
+    const nodes: unknown[] = JSON.parse(`[${json}]`)
+    return nodes.every(node => node !== null && typeof node === 'object'
+      && (('type' in node && typeof node.type === 'string') || ('items' in node && Array.isArray(node.items))))
+  } catch {
+    return false
+  }
+}
+
 /** A fence body counts as complete when it parses as a whole JSON value. */
 export function isCompleteJson(raw: string): boolean {
   try {
