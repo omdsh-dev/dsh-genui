@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 const pkg = JSON.parse(await readFile('package.json', 'utf8')) as {
   peerDependencies: Record<string, string>
+  peerDependenciesMeta: Record<string, { optional: boolean }>
   engines: { dsh: string }
 }
 const dshPeers = Object.entries(pkg.peerDependencies).filter(([name]) => name.startsWith('@deepseek-ai/dsh-'))
@@ -35,6 +36,7 @@ const versionCases = [
   ['0.2.3-alpha.4', true],
   ['0.3.0-alpha.1', true],
   ['0.3.0-rc.1', true],
+  ['0.3.0-rc.2', true],
   ['0.3.0', true],
   ['0.4.0-0', false],
   ['0.4.0-alpha.1', false],
@@ -42,8 +44,10 @@ const versionCases = [
 ] as const
 
 describe('DSH peer version ranges', () => {
-  it('covers all 17 DSH packages', () => {
-    expect(dshPeers).toHaveLength(17)
+  it('declares the split session store without requiring it on older hosts', () => {
+    expect(dshPeers).toHaveLength(18)
+    expect(pkg.peerDependencies['@deepseek-ai/dsh-session-store']).toBe(supportedRange)
+    expect(pkg.peerDependenciesMeta['@deepseek-ai/dsh-session-store']?.optional).toBe(true)
   })
 
   it.each(versionCases)('%s support matches every DSH peer range', (version, expected) => {
@@ -55,7 +59,8 @@ describe('DSH peer version ranges', () => {
   })
 
   it('accepts every exact npm host in the release matrix in both SemVer modes', () => {
-    expect(compatibilityVersions).toHaveLength(23)
+    expect(compatibilityVersions).toHaveLength(25)
+    expect(compatibilityVersions).toEqual(expect.arrayContaining(['0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2']))
     expect(new Set(compatibilityVersions).size).toBe(compatibilityVersions.length)
     for (const version of compatibilityVersions) {
       expect(satisfies(version, pkg.engines.dsh), version).toBe(true)
@@ -67,6 +72,12 @@ describe('DSH peer version ranges', () => {
     const blockedHost = '0.2.3-alpha.1'
     expect(compatibilityVersions).not.toContain(blockedHost)
     expect(satisfies(blockedHost, pkg.engines.dsh, { includePrerelease: true })).toBe(false)
+  })
+
+  it('also rejects the next minor series in the host’s prerelease mode', () => {
+    for (const version of ['0.4.0-0', '0.4.0-alpha.1', '0.4.0']) {
+      expect(satisfies(version, pkg.engines.dsh, { includePrerelease: true }), version).toBe(false)
+    }
   })
 
   it('uses the same range for every peer and engines.dsh', () => {

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.18.1]
+
+### 兼容性与修复
+
+- 支持 DSH 0.3.0，修复升级后安装被拒、已安装插件被停用的问题。保留原有 0.2 系列兼容范围。Web 回放矩阵新增 `0.3.0-alpha.1`、`0.3.0-rc.1` 和 `0.3.0-rc.2`（#500、#502、#503、#505）。
+- 修复 DSH 拆分会话存储后 dsh-go 原生面板误报版本过低的问题。新宿主通过 `dsh-session-store` 保存和恢复选择，旧宿主沿用 `dsh-session`。
+- 修复 `steps` 省略 `current` 时整列步骤被标为已完成的问题（#493）。
+
+感谢 [@Altairpaca](https://github.com/Altairpaca) 的跨版本适配 [#501](https://github.com/omdsh-dev/dsh-genui/pull/501)、[@HelloQingTao](https://github.com/HelloQingTao) 的版本声明与补丁提案 [#504](https://github.com/omdsh-dev/dsh-genui/pull/504)、[@abworks-dev](https://github.com/abworks-dev) 的会话和客户端迁移验证 [#498](https://github.com/omdsh-dev/dsh-genui/pull/498)、[@xguyue](https://github.com/xguyue) 的兼容性分析 [#506](https://github.com/omdsh-dev/dsh-genui/pull/506)，以及 @ana0643 对会话记录接口迁移的定位和 @Turroise 的独立复测。
+
 ## [0.18.0]
 
 ### 新增

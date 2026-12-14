@@ -17,6 +17,29 @@ import type { NativeEffect, NativeEvent, NativeScope, NativeState, NativeView } 
 const PANEL = 'genui'
 const RECORD = 'plugin:dsh-genui/native-state' as const
 interface StateRecord { document: string; state: NativeState }
+interface SessionRecords {
+  appendPluginRecord(session: Session, type: typeof RECORD, data: StateRecord): unknown
+  pluginRecordOf(event: SessionEvent): { type: string; data: unknown } | undefined
+}
+
+function hasSessionRecords(api: object): api is SessionRecords {
+  return 'appendPluginRecord' in api && typeof api.appendPluginRecord === 'function'
+    && 'pluginRecordOf' in api && typeof api.pluginRecordOf === 'function'
+}
+
+// Use a single host-owned implementation for both operations. The optional
+// store package is absent from the 0.2.x SDK used to build this plugin.
+async function loadSessionRecords(): Promise<SessionRecords | undefined> {
+  const session = await import('@deepseek-ai/dsh-session')
+  if (hasSessionRecords(session)) return session
+  // A legacy Session class without record helpers predates native state.
+  // Never write its private fields using an unrelated installed store.
+  if ('Session' in session) return undefined
+  const storePackage = '@deepseek-ai/dsh-session-store'
+  const store: object = await import(/* @vite-ignore */ storePackage)
+  return hasSessionRecords(store) ? store : undefined
+}
+
 declare module '@deepseek-ai/dsh-session' {
   interface PluginRecordMap { 'plugin:dsh-genui/native-state': StateRecord }
 }
@@ -95,16 +118,13 @@ export function installDshGoNative(ctx: Context, fenceEnabled = true): void {
       const bridge = native.dshGo
       const unavailable = () => bridge.panel(PANEL,{view:(_scope,caps) => ({type:'callout',tone:'info',text:caps.locale.startsWith('en') ? 'Native panel state could not load. Check the plugin installation; web views and native cards still work.':'原生面板未能载入状态服务，请检查插件安装。网页版和原生卡片仍可使用。'})})
       // Loaded only on a native host. Ordinary web hosts keep no runtime session dependency.
-      let api: {
-        appendPluginRecord(session: Session,type: typeof RECORD,data: StateRecord): unknown
-        pluginRecordOf(event: SessionEvent): {type:string;data:unknown} | undefined
-      }
-      try {api = await import('@deepseek-ai/dsh-session') as unknown as typeof api}
+      let api: SessionRecords | undefined
+      try {api = await loadSessionRecords()}
       catch {return unavailable()}
-      const {appendPluginRecord,pluginRecordOf} = api
-      if (typeof appendPluginRecord !== 'function' || typeof pluginRecordOf !== 'function') {
+      if (!api) {
         return bridge.panel(PANEL,{view:(_scope,caps) => ({type:'callout',tone:'info',text:caps.locale.startsWith('en') ? 'Native panels require DSH 0.2.1-rc.2 or later. Web views and native cards still work.':'原生面板需要 DSH 0.2.1-rc.2 或更新版本。网页版和原生卡片仍可使用。'})})
       }
+      const {appendPluginRecord,pluginRecordOf} = api
       const subscribers = new Map<string,Set<(data: Record<string,unknown>) => void>>()
       const sessions = native.reflect.get('sessions') as Pick<SessionStore,'get'>
       const read = (scope: NativeScope) => scope.sessionId === undefined ? undefined:sessions.get(scope.sessionId as Session['id'])

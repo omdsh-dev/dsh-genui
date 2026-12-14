@@ -80,6 +80,16 @@ describe('existing native surfaces without changing the App',() => {
     await h.plugin.dispose()
   })
 
+  it('does not borrow a different session store for pre-record Session instances',async () => {
+    vi.doMock('@deepseek-ai/dsh-session', () => ({ Session }))
+    let h: Awaited<ReturnType<typeof host>> | undefined
+    try {
+      h = await host([])
+      expect(JSON.stringify(h.view('legacy'))).toContain('DSH 0.2.1-rc.2')
+      expect(h.bridge.on).not.toHaveBeenCalled()
+    } finally {await h?.plugin.dispose();vi.doUnmock('@deepseek-ai/dsh-session')}
+  })
+
   it('contains a native-only dependency failure and reports it explicitly',async () => {
     vi.doMock('@deepseek-ai/dsh-session',() => {throw new Error('simulated missing optional session module')})
     let h: Awaited<ReturnType<typeof host>> | undefined

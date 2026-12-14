@@ -29,6 +29,8 @@ const dshPackages = [...new Set([
   ...Object.keys(pkg.peerDependencies),
   ...Object.keys(pkg.devDependencies),
 ])].filter(name => name.startsWith('@deepseek-ai/dsh-'))
+  // Older hosts provide plugin records directly from dsh-session.
+  .filter(name => name !== '@deepseek-ai/dsh-session-store' || name in host.dependencies)
 if (toolExports['./pipeline'] !== undefined) dshPackages.push('@deepseek-ai/dsh-tool-executor-native')
 const checkRoot = await mkdtemp(join(tmpdir(), 'dsh-genui-host-api-'))
 
