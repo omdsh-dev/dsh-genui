@@ -358,7 +358,7 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
     return (
       <td
         key={j}
-        className={[numeric[j] || type === 'num' ? css.tdNum : undefined, wrap]
+        className={[numeric[j] || type === 'num' ? (node.wrap === true ? css.tdNumNowrap : css.tdNum) : undefined, wrap]
           .filter(part => part !== undefined)
           .join(' ') || undefined}
       >
@@ -391,7 +391,7 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
             {columns.map((c, i) => (
               <th
                 key={i}
-                className={[numeric[i] ? css.thNum : undefined, cellWrapClass(c)]
+                className={[numeric[i] && node.wrap === true ? css.thNumNowrap : numeric[i] ? css.thNum : undefined, cellWrapClass(c)]
                   .filter(part => part !== undefined)
                   .join(' ') || undefined}
                 aria-sort={sort !== null && sort.col === i ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}

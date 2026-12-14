@@ -92,6 +92,26 @@ describe('table.wrap opt-in prose layout', () => {
     expect(td.className).toContain('tdMultiline')
   })
 
+  it('keeps numeric columns on one line in prose mode', () => {
+    const { container } = render(<GenuiBlock spec={{
+      items: [{ type: 'table', columns: ['日期', '金额'], rows: [['2026-12-08', '1,234,567.89']], wrap: true }],
+    }} />)
+    // Both columns are auto-detected as numeric, so both cells carry the
+    // nowrap mark; a plain data table never gets it.
+    const cells = container.querySelectorAll('td')
+    expect(cells[1]!.className).toContain('tdNumNowrap')
+    const plain = render(<GenuiBlock spec={{
+      items: [{ type: 'table', columns: ['金额'], rows: [['1,234,567.89']] }],
+    }} />).container
+    expect(plain.querySelectorAll('td')[0]!.className).not.toContain('tdNumNowrap')
+  })
+
+  it('pins the numeric nowrap rule next to the prose box', () => {
+    const css = readFileSync(join(process.cwd(), 'src/client/GenuiBlock.module.css'), 'utf8')
+    // Numeric columns keep single-line values under the prose rule.
+    expect(css).toMatch(/\.tableWrapProse > \.table td\.tdNumNowrap\s*\{[^}]*white-space:\s*nowrap[^}]*overflow-wrap:\s*normal/)
+  })
+
   it('pins the prose stylesheet contract and the #326 guards', () => {
     // jsdom does not compute CSS-module styles, so the contract is asserted on
     // the stylesheet source — same approach as the #249/#326 regression specs.

@@ -883,6 +883,12 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   min-width: 6em;
   vertical-align: top;
 }
+/* Numeric columns stay on one line even in prose mode: `overflow-wrap:
+   anywhere` above would otherwise break `2026-12-08` or `1,234,567.89` across
+   two lines, which reads as two values. They keep their right alignment and
+   the readable floor; only the break opportunity is removed. */
+.tableWrapProse > .table th.thNumNowrap,
+.tableWrapProse > .table td.tdNumNowrap { white-space: nowrap; overflow-wrap: normal; }
 /* The first column is the row's name: give it the weight of a label so a
    table reads as "these rows, these values" instead of a uniform grid. */
 .table td:first-child { font-weight: 600; }

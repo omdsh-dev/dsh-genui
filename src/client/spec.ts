@@ -756,8 +756,9 @@ export interface GenuiTable {
   /** Lay a long-text table out like prose instead of a data grid: the table
    *  tracks the container width and every cell wraps, so a column of full
    *  sentences can wrap. Columns retain a readable minimum width, so narrow
-   *  containers may still scroll. Omit (or `false`) for the data-table voice:
-   *  nowrap cells and horizontal scroll on overflow (see #326). */
+   *  containers may still scroll. Off (the default) is the data-table voice:
+   *  nowrap cells and horizontal scroll on overflow (see #326); short-value
+   *  grids that fit their column need no opt-in either way. */
   wrap?: boolean
 }
 
