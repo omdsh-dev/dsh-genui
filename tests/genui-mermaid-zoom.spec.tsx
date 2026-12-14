@@ -117,13 +117,64 @@ describe('Mermaid click-to-zoom', () => {
 
     expect(layer.style.transform).toContain('scale(1)')
     const wheel = new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true })
+    Object.defineProperty(wheel, 'timeStamp', { value: 100 })
     fireEvent(stage, wheel)
     expect(wheel.defaultPrevented).toBe(true)
-    expect(layer.style.transform).not.toContain('scale(1)')
+    expect(layer.style.transform).toContain('scale(1.25)')
 
     const wheelOut = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true })
+    Object.defineProperty(wheelOut, 'timeStamp', { value: 180 })
     fireEvent(stage, wheelOut)
     expect(layer.style.transform).toContain('scale(1)')
+  })
+
+  it('微小滚动仍然缩放，但连续微小输入的幅度更低', async () => {
+    const view = await ready()
+    fireEvent.click(opener(view))
+    const stage = dialog(view).querySelector<HTMLElement>('[data-genui-mermaid-stage]')!
+    const layer = surface(view)
+    const scale = () => Number(layer.style.transform.match(/scale\(([^)]+)\)/)?.[1])
+
+    fireEvent.wheel(stage, { deltaY: -1 })
+    expect(scale()).toBeGreaterThan(1)
+    expect(scale()).toBeLessThan(1.0016)
+    for (let i = 1; i < 12; i++) fireEvent.wheel(stage, { deltaY: -1 })
+    expect(scale()).toBeGreaterThan(1.015)
+    expect(scale()).toBeLessThan(1.02)
+
+    for (let i = 0; i < 12; i++) fireEvent.wheel(stage, { deltaY: 1 })
+    expect(scale()).toBeCloseTo(1, 10)
+  })
+
+  it('限制桌面连续高频滚动的缩放速度', async () => {
+    const view = await ready()
+    fireEvent.click(opener(view))
+    const stage = dialog(view).querySelector<HTMLElement>('[data-genui-mermaid-stage]')!
+    // A recorded macOS burst begins with small deltas and then produces
+    // 7–31 pixel events roughly every 8 ms, including the decaying tail.
+    const deltas = [1, 16, 2, 26, 3, 29, 2, 31, 8, 7, 12, 4, 7, 6, 11, 14,
+      30, 15, 16, 18, 19, 17, 17, 15, 15, 15, 13, 13, 13, 12, 11, 11, 11,
+      10, 10, 9, 8, 8, 8, 8, 7, 7, 7]
+    const scale = () => Number(surface(view).style.transform.match(/scale\(([^)]+)\)/)?.[1])
+    const scroll = (direction: number, start: number) => deltas.map((deltaY, index) => {
+      const event = new WheelEvent('wheel', { deltaY: direction * deltaY, bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'timeStamp', { value: start + index * 8 })
+      fireEvent(stage, event)
+      return scale()
+    })
+
+    const trace = scroll(1, 100)
+    // More response in the first 90 ms, a slightly higher peak, and less
+    // movement in the last nine events where the input tapers off.
+    expect(trace[11]).toBeLessThan(0.88)
+    const peakStep = Math.min(...trace.slice(1).map((value, i) => value / trace[i]!))
+    expect(peakStep).toBeGreaterThan(0.976)
+    expect(peakStep).toBeLessThan(0.983)
+    expect(trace[42]! / trace[34]!).toBeGreaterThan(0.91)
+    expect(scale()).toBeGreaterThan(0.5)
+    expect(scale()).toBeLessThan(0.65)
+    scroll(-1, 600)
+    expect(scale()).toBeCloseTo(1, 10)
   })
 
   it('工具栏放大、缩小、重置回到 1 倍零位移', async () => {
