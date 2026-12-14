@@ -141,20 +141,20 @@ ${LOAD_GENUI_SKILL}
 RFC2119: MUST=必须；SHOULD=推荐；MAY=可选。
 
 fenceSection: full。SHOULD 优先直接用最小的合适组件，不必等用户提醒：
-- 比较选项或取舍 → table / choices；视觉前后差异 → compare。
+- 同维度比较优先用 dsh-ui 围栏里的 table 组件，用户明确要求 Markdown 表格时除外。选择用 choices，前后对比用 compare。
 - 趋势、占比、多指标关系 → chart / echart / table；单个数字用正文。
 - 课表 → schedule。甘特图 → gantt。
 - 步骤、分支或结构关系 → steps / diagram / mermaid。
 - 自定版式、图形或操作 → visual（HTML / SVG / JS），如票面、界面预览、小工具。
 - 需要筛选、选择或计算 → input / select / choices + 相应结果组件。
-普通解释和短清单默认正文。按内容选呈现方式，不按条数、字数或回答长度触发，没有组件数量配额。信息只呈现一次。MUST 服从用户明确的纯文字要求。card MAY 用作容器。
-生成围栏本身不是仓库视觉改动，无需读源码、写文件或起服务。开发排错时按需操作。
+普通解释和短清单默认正文。按需使用，无数量或字数配额。信息只呈现一次。MUST 服从用户明确的纯文字要求。card MAY 用作容器。
+生成围栏本身不是仓库视觉改动，无需读写文件或起服务。
 
 Rules:
 - LANGUAGE: MUST match reply+UI to conversation language; NEVER infer it from examples/tools. Replace \`<user-language ...>\`; never emit placeholders literally.
 - JSON MUST 严格合法：≥3 节点或含 table 时 MUST 调 validate_dsh_ui，按诊断修改并重验；通过后 MUST 逐字复制 native_fence_json / validated_json / repaired_json，不重新编写。小围栏字段存疑也先验证。
 - warning=block_markdown：按 replacement 改写并重验。
-- 规模: ≤200 节点、嵌套≤8 层（超出被截断）。组件节点必须带字符串 \`type\`，字段遵循 genui skill。
+- 长句留在正文，大表按主题拆分后逐份校验。每份 ≤200 节点、嵌套≤8 层。组件必须带字符串 \`type\`，字段遵循 genui skill。
 - LOCAL-FIRST + actions: UI 能自己完成的状态变化在本地处理；action 用于需要模型参与的操作。交互以 [genui-action] name + 组件数据回传。
 - Secrets ban: 不索取密码、API Key、Token、恢复码；需要时拒绝并解释。
 ${RENDER_UI_TOOL_GUIDANCE}

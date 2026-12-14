@@ -13,7 +13,7 @@ export async function runFenceContentBrowserChecks({ page, artifactsDir }) {
     row.dataset.chatNodeKey = 'fence-content-smoke'
     row.dataset.chatAnchorKey = 'fence-content-smoke'
     row.dataset.streaming = ''
-    row.style.cssText = 'padding:20px;max-width:720px;background:white;color:black'
+    row.style.cssText = 'padding:20px;max-width:720px;background:white;color:black;--dsw-alias-label-primary:#17181a'
     const block = document.createElement('div')
     block.className = 'md-code-block'
     const banner = document.createElement('div')
@@ -40,6 +40,26 @@ export async function runFenceContentBrowserChecks({ page, artifactsDir }) {
     assert.equal(await fixture.locator('[data-genui-export]').count(), 0)
     assert.equal(await page.evaluate(() => window.genuiTailExecuted), undefined)
     await fixture.screenshot({ path: join(artifactsDir, 'fence-content-preserved.png') })
+    // Component tails get their own actionable alert, outside the host's
+    // copyable code. No partial card or second component is executed (#488).
+    const joined = spec + ',{"type":"callout","content":"Second component"}'
+    await raw.evaluate((pre, value) => { pre.textContent = value }, joined)
+    const alert = fixture.locator('[role=alert]').filter({ hasText: 'items' })
+    await alert.waitFor({ state: 'visible' })
+    assert.equal(await raw.textContent(), joined)
+    assert.ok(await alert.evaluate(node => node.closest('.md-code-block') === null))
+    assert.equal(await alert.evaluate(node => getComputedStyle(node).color), 'rgb(23, 24, 26)')
+    assert.equal(await fixture.locator('[data-genui]').count(), 0)
+    await fixture.screenshot({ path: join(artifactsDir, 'fence-extra-components.png') })
+    const lightStyle = await fixture.evaluate(row => row.style.cssText)
+    await fixture.evaluate(row => {
+      row.style.background = '#151619'
+      row.style.color = '#f4f5f6'
+      row.style.setProperty('--dsw-alias-label-primary', '#f4f5f6')
+    })
+    assert.equal(await alert.evaluate(node => getComputedStyle(node).color), 'rgb(244, 245, 246)')
+    await fixture.screenshot({ path: join(artifactsDir, 'fence-extra-components-dark.png') })
+    await fixture.evaluate((row, css) => { row.style.cssText = css }, lightStyle)
     // A corrected reply has a proper fence and a separate paragraph.
     await fixture.evaluate((row, { spec, suffix }) => {
       row.querySelector('pre').textContent = spec

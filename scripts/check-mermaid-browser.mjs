@@ -192,8 +192,10 @@ window.run = async (mode) => {
   window.initialReady = true
   await new Promise((r) => (window.continueMeasurement = r))
   for (const section of mount.children) {
-    section.scrollIntoView()
-    await new Promise((r) => setTimeout(r, 300))
+    // On a throttled CPU, a fixed delay can scroll a diagram back out of
+    // view before the viewport gate lets it start. Visit every real node.
+    section.scrollIntoView({ block: 'start', behavior: 'instant' })
+    await wait(() => section.querySelector('[data-genui-mermaid] svg') !== null)
   }
   await wait(() => mount.querySelectorAll('[data-genui-mermaid]').length === 9)
   const svgs = [...mount.querySelectorAll('[data-genui-mermaid] svg')]
@@ -326,6 +328,7 @@ window.run = async (mode) => {
     'erDiagram\\nPERSON ||--o{ PET : owns',
     'journey\\n title Day\\n section Work\\n Task: 5: Me',
     'gitGraph\\n commit',
+    ...(mode === 'current' ? ['mindmap\\n root((supported))'] : []),
   ]
   for (const code of kinds) {
     const svg = await render(code)
@@ -334,9 +337,9 @@ window.run = async (mode) => {
   }
   let rejected = false
   try {
-    await render('mindmap\\n root((unsupported))')
-  } catch {
-    rejected = true
+    await render('zenuml\\n A->B: Hello')
+  } catch (error) {
+    rejected = error.message.includes('not allowed')
   }
   check('kind allowlist', rejected)
   rejected = false
@@ -404,6 +407,7 @@ try {
       fs: { allow: [root, resolve(root, 'node_modules')] },
     },
     optimizeDeps: {
+      entries: ['src/client/blocks/advanced.tsx'],
       include: [
         'mermaid',
         'react',
@@ -591,6 +595,8 @@ try {
       },
       sessionId,
     )
+    if (response.exceptionDetails)
+      throw new Error(JSON.stringify(response.exceptionDetails))
     if (response.result?.value) {
       response.result.value.initial.cpu = {}
       for (const name of [
@@ -605,8 +611,6 @@ try {
           (value(after) - value(before)) * 1000
       }
     }
-    if (response.exceptionDetails)
-      throw new Error(JSON.stringify(response.exceptionDetails))
     results.push(response.result.value)
     const shot = await send(
       'Page.captureScreenshot',

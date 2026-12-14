@@ -12,7 +12,7 @@ import { ExportableGenuiBlock } from './artifact/ExportableGenuiBlock.tsx'
 import { fenceStateKey } from './interaction-store.ts'
 import { applyPanelOperation, diagnosePanelBudget, getPanelOperationError, subscribePanel, type PanelOperationStatus } from './panel-store.ts'
 import type { GenuiSpec } from './spec.ts'
-import { describeJsonFailure, isCompleteJson } from '../shared/fence-repair.ts'
+import { describeJsonFailure, isCompleteJson, isComponentTail } from '../shared/fence-repair.ts'
 import { resolveFence, resolveFenceSpec, type FenceResolution } from '../shared/fence-resolve.ts'
 
 /** Settled fence source identity (data shape, host-independent). */
@@ -32,12 +32,13 @@ export interface GenuiFenceContext {
 }
 
 const FENCE_ERROR_STYLE: CSSProperties = {
-  margin: '0 0 6px',
+  margin: '0 0 10px',
   padding: '6px 10px',
   borderRadius: 6,
   background: 'rgba(239, 68, 68, 0.14)',
   border: '1px solid rgba(239, 68, 68, 0.4)',
-  color: '#f87171',
+  borderInlineStart: '3px solid var(--dsw-alias-state-error-primary, #d94848)',
+  color: 'var(--dsw-alias-label-primary, inherit)',
   fontSize: 12,
   lineHeight: 1.55,
   whiteSpace: 'pre-wrap',
@@ -86,7 +87,9 @@ function processSemanticFailure(resolution: FenceResolution): string | null {
  */
 export function describeFenceFailure(raw: string, options: { settled?: boolean } = {}): string | null {
   const resolution = resolveFence(raw, { settled: options.settled ?? true })
-  if (resolution.unconsumedText !== undefined) return t('err.fenceTrailingContent')
+  if (resolution.unconsumedText !== undefined) {
+    return isComponentTail(resolution.unconsumedText) ? t('err.fenceExtraComponents') : t('err.fenceTrailingContent')
+  }
   if (resolution.spec !== null) return null
   const processDiagnostic = processSemanticFailure(resolution)
   if (processDiagnostic !== null) {

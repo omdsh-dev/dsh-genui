@@ -238,6 +238,14 @@ describe('render_ui projections', () => {
 describe('validate_dsh_ui tool', () => {
   const vtool = createValidateDshUiTool()
 
+  it('explains how to keep independent tool arguments small without breaking linked controls (#482)', () => {
+    for (const tool of [createRenderUiTool(), vtool, createValidateDshUiTool(false)]) {
+      expect(tool.description).toContain('Keep table cells short')
+      expect(tool.description).toContain('separate calls')
+      expect(tool.description).toContain('Keep linked controls together')
+    }
+  })
+
   it('registers under the validate_dsh_ui name with a spec argument', () => {
     expect(vtool.name).toBe('validate_dsh_ui')
     expect(vtool.description).toContain('dsh-ui fence')

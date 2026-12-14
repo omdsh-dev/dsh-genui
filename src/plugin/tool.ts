@@ -26,7 +26,7 @@ import {
 } from '../client/guard.ts'
 import type { GenuiProcessResult } from '../client/guard.ts'
 import { completeFenceJson } from '../shared/fence-repair.ts'
-import { droppedNodeFailure } from './genui-diagnostic.ts'
+import { droppedNodeFailure, trailingContentGuidance } from './genui-diagnostic.ts'
 import { collectInlineContentWarnings } from './inline-content-diagnostic.ts'
 import type { GenuiSpec } from '../client/spec.ts'
 import { toDshGoView } from './dsh-go-view.ts'
@@ -198,6 +198,10 @@ function cardTitle(args: unknown): string | undefined {
   return `渲染 UI：${processed.spec.title ?? '未命名'}`
 }
 
+// A malformed outer arguments object fails in the provider, before either
+// tool runs. Keep the guidance visible without the fence prompt (#482).
+const SPEC_SIZE_GUIDANCE = ' Keep table cells short. Put long explanations in prose and split large independent sections into separate calls. Keep linked controls together.'
+
 /**
  * Build the render_ui tool definition. Registered by the plugin node half;
  * `ctx.tools.register` consumes it exactly like a `defineTool` result.
@@ -208,7 +212,8 @@ export function createRenderUiTool(): ToolDefinition {
     description:
       'Render an interactive UI card in the conversation tool row by passing a GenUI spec (a white-listed component tree; see the genui skill or the system prompt reference). '
       + 'Use it for a standalone UI in the tool result; use a dsh-ui fence for inline reply content, or panel:true for the session panel. Both channels preserve interaction state; choose by placement. Follow the current usage preference and user request. '
-      + 'The card is interactive client-side (tabs, buttons, inputs, switches); components carrying an "action" field send [genui-action] back to you when the user interacts, and you should re-render the updated UI.',
+      + 'The card is interactive client-side (tabs, buttons, inputs, switches); components carrying an "action" field send [genui-action] back to you when the user interacts, and you should re-render the updated UI.'
+      + SPEC_SIZE_GUIDANCE,
     parameters: RENDER_UI_PARAMETERS,
     output: {
       schema: RENDER_UI_OUTPUT_SCHEMA,
@@ -369,7 +374,7 @@ const COMMON_CAUSES = 'likely_causes=unbalanced_delimiters,unescaped_quote,trail
 export function createValidateDshUiTool(fenceEnabled = true): ToolDefinition {
   return {
     name: 'validate_dsh_ui',
-    description: fenceEnabled ? VALIDATE_DESCRIPTION : 'Validate a GenUI spec and return diagnostics and repair suggestions. Fix unknown fields and block_markdown warnings, then validate again.',
+    description: (fenceEnabled ? VALIDATE_DESCRIPTION : 'Validate a GenUI spec and return diagnostics and repair suggestions. Fix unknown fields and block_markdown warnings, then validate again.') + SPEC_SIZE_GUIDANCE,
     parameters: fenceEnabled ? VALIDATE_PARAMETERS : VALIDATE_SPEC_PARAMETERS,
     output: {
       schema: { type: 'string', description: 'Validation verdict for the model.' },
@@ -395,8 +400,7 @@ export function createValidateDshUiTool(fenceEnabled = true): ToolDefinition {
         if (repaired?.unconsumedText !== undefined) {
           return validationProtocol([
             'status=invalid', 'error=unconsumed_content', ...bracketDiagnostic(raw),
-            'required=close_fence_before_following_content',
-            'preserve_unconsumed_content=true', 'next=fix_and_revalidate',
+            ...trailingContentGuidance(repaired.unconsumedText), 'next=fix_and_revalidate',
           ])
         }
         if (repaired !== null) {
