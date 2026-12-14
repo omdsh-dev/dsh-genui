@@ -86,6 +86,26 @@ describe('native choices',() => {
     expect(find(compileDshGo(sending,'panel').view,'actions')).toMatchObject({items:[{label:'提交'}]})
   })
 
+  it('leaves grouped answers to the shared submission control', () => {
+    const spec: GenuiSpec = {items:[{type:'choices',group:'q',submit:'Send',action:'pick',items:[{label:'A'}]}]}
+    const compiled = compileDshGo(spec,'panel')
+    expect(find(compiled.view, 'actions')).toBeUndefined()
+    expect([...compiled.actions.values()].map(a => a.kind)).toEqual([undefined])
+  })
+
+  it('keeps row numbers and totals in a reply without consuming a node per row', () => {
+    const spec: GenuiSpec = {items:[
+      {type:'table',columns:['#','Count'],types:['index','num'],total:true,rows:Array.from({length:20},() => ['',2])},
+      {type:'choices',items:[{label:'A'},{label:'B'}]},
+    ]}
+    const reply = dualNativeFence(spec)
+    expect(reply).not.toBeNull()
+    expect(JSON.stringify(reply)).toContain('20 · 2')
+    expect(JSON.stringify(reply)).toContain('合计 · 40')
+    expect(JSON.stringify(reply)).toContain('作为回复')
+    expect(find(reply?.children,'options')).toBeDefined()
+  })
+
   it('states the multi cap instead of silently dropping an extra pick',() => {
     const capped: GenuiSpec = {items:[{type:'choices',mode:'multi',max:2,items:[{label:'A'},{label:'B'},{label:'C'}]}]}
     expect(JSON.stringify(compileDshGo(capped,'panel').view)).toContain('最多选 2 项。')

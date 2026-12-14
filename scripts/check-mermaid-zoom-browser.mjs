@@ -31,9 +31,12 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { MermaidNode } from '/src/client/blocks/advanced.tsx'
 import { GenuiBlock } from '/src/client/GenuiBlock.tsx'
+import { setLocale } from '/src/client/i18n/runtime.ts'
 import { renderMermaid } from '/src/client/mermaid-core.ts'
 import { assertSafeSvg } from '/src/client/mermaid-safe.ts'
 
+// The checks below use Chinese accessible names, independent of the runner locale.
+setLocale('zh')
 window.renderCount = 0
 window.__GenuiAssets__ = {
   mermaid: {

@@ -131,15 +131,13 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
         const sort = item.sortField ? item.columns.indexOf(state.fields[item.sortField] ?? ''):-1
         if (sort >= 0) rows = [...rows].sort((a,b) => typeof scalar(a[sort]!) === 'number' && typeof scalar(b[sort]!) === 'number' ? Number(scalar(a[sort]!))-Number(scalar(b[sort]!)):tableCellText(a[sort]).localeCompare(tableCellText(b[sort])))
         if (rows.some(r => r.some(v => typeof display(v) !== 'string' && typeof display(v) !== 'number'))) return unsupported(key,'table cell value')
-        // A model card has no table component: keep the data readable as lines
-        // instead of dropping the whole projection (which would also hide an
-        // interactive sibling such as `choices`).
-        if (surface === 'fence') return stack([
-          text(item.columns.join(' · ')),
-          ...rows.map(r => text(r.map((v,j) => item.types?.[j] === 'index' ? '' : String(display(v))).join(' · '))),
-        ])
         const values = rows.map((r,i) => r.map((v,j) => item.types?.[j] === 'index' ? i+1:display(v)))
         if (item.total) values.push(item.columns.map((_,j) => j === 0 ? en ? 'Total':'合计':rows.every(r => typeof scalar(r[j]!) === 'number') ? rows.reduce((sum,r) => sum+Number(scalar(r[j]!)),0):''))
+        // Model cards have no table. Keep the same indices and totals as the panel.
+        if (surface === 'fence') {
+          const lines = [item.columns, ...values].map(row => row.join(' · ')).join('\n')
+          return lines.length <= 2000 ? text(lines) : panelOnly(key)
+        }
         const table: NativeView = {type:'table',columns:item.columns,rows:values}
         if (!item.export) return table
         const exports = [
@@ -211,13 +209,13 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
             text(item.title ?? (en ? 'Pick one':'选一个')),
             ...(item.prompt !== undefined && item.prompt !== item.title ? [text(item.prompt)]:[]),
             ...rows,
+            note('点选后会将选项作为回复发到对话中。','Tap an option to send it as a reply in this conversation.'),
             options(item,key,enabled.map(row => row.label)),
-            {type:'text',tone:'muted',text:hint},
           ])
         }
         // `submit` is the explicit round trip; without it the selection stays
         // local exactly as the web card does, so no action is registered.
-        const submit = item.submit !== undefined && item.submit !== '' && item.action !== undefined && item.action.trim() !== ''
+        const submit = item.group === undefined && item.submit !== undefined && item.submit !== '' && item.action !== undefined && item.action.trim() !== ''
           ? [{type:'actions',items:[{label:item.submit,action:action(item,key,'choices-submit')}]}]
           : []
         return stack([
@@ -251,10 +249,9 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
       case 'copy': return surface === 'fence' ? text(item.text.length > 400 ? `${item.text.slice(0,400)}…`:item.text) : surface !== 'panel' ? panelOnly(key):!item.text.length ? unsupported(key,en ? 'no content to copy':'没有可复制的内容'):item.text.length > 8000 ? unsupported(key,'clipboard limit'):{type:'actions',items:[{label:item.label ?? (en ? 'Copy':'复制'),action:action(item,key)}]}
       case 'link': {
         if (!item.href) return text(item.label)
-        // No link component in a model card: keep the label and target readable.
-        if (surface === 'fence') return text(`${item.label} · ${item.href}`)
-        if (surface !== 'panel') return panelOnly(key)
+        if (surface === 'tool') return panelOnly(key)
         try {const url = new URL(item.href);if (url.protocol !== 'https:' || url.username || url.password || item.href.length > 2048) return unsupported(key,'link scheme/credentials')} catch {return unsupported(key,'link URL')}
+        if (surface === 'fence') return text(item.label)
         return {type:'actions',items:[{label:item.label,action:action(item,key)}]}
       }
       case 'image':

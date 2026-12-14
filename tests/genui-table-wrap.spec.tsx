@@ -96,9 +96,9 @@ describe('table.wrap opt-in prose layout', () => {
     const { container } = render(<GenuiBlock spec={{
       items: [{ type: 'table', columns: ['日期', '金额'], rows: [['2026-12-08', '1,234,567.89']], wrap: true }],
     }} />)
-    // Both columns are auto-detected as numeric, so both cells carry the
-    // nowrap mark; a plain data table never gets it.
+    // ISO dates stay together without changing numeric sort or sum semantics.
     const cells = container.querySelectorAll('td')
+    expect(cells[0]!.className).toContain('tdNumNowrap')
     expect(cells[1]!.className).toContain('tdNumNowrap')
     const plain = render(<GenuiBlock spec={{
       items: [{ type: 'table', columns: ['金额'], rows: [['1,234,567.89']] }],

@@ -195,9 +195,11 @@ export function installDshGoNative(ctx: Context, fenceEnabled = true): void {
             const multi = node.mode === 'multi' && (node.group === undefined || isGroupedMultiChoice(node))
             const group = node.group
             const slot = group ?? key
+            const limit = multi ? Math.max(1, Math.min(node.max ?? enabled.length, enabled.length)) : 1
             if (kind === 'choices-submit') {
               const chosen = multi ? (state.choices[slot] ?? []):state.fields[slot] === undefined ? []:[state.fields[slot]!]
               if (!chosen.length) return toast(en ? 'Pick an option first.':'请先选择一项。')
+              if (chosen.length > limit || chosen.some(label => !enabled.includes(label))) return toast(en ? 'Invalid choice.':'选项无效。')
               modelAction = node.action
               payload = {question:node.prompt ?? node.title ?? '',selected:chosen,mode:multi ? 'multi':'single'}
               break
@@ -207,7 +209,6 @@ export function installDshGoNative(ctx: Context, fenceEnabled = true): void {
               const chosen = [...new Set(value.values as string[])]
               // Web ignores the extra click; truncating here would drop a
               // selection the reader can see, so say what happened instead.
-              const limit = Math.max(1,Math.min(node.max ?? enabled.length,enabled.length))
               if (chosen.length > limit) return toast(en ? `Pick up to ${limit}.`:`最多选 ${limit} 项。`)
               state.choices[slot] = chosen
             } else {

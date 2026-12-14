@@ -406,7 +406,7 @@ describe('existing native surfaces without changing the App',() => {
   })
 
   nativeIt('restores an ungrouped decision list selection from the session record',async () => {
-    const s = makeSession('choices-restore',{items:[{type:'choices',group:'q',mode:'multi',title:'Q',items:[{label:'A'},{label:'B'}]}]}),h = await host([s])
+    const s = makeSession('choices-restore',{items:[{type:'choices',mode:'multi',title:'Q',items:[{label:'A'},{label:'B'}]}]}),h = await host([s])
     await h.tap(s.id,nodeIds(h.view(s.id))[0]!,{values:['B']})
     const before = h.view(s.id)
     const restored = Session.create(s.id,s.snapshotEvents())
