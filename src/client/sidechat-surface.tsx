@@ -86,7 +86,7 @@ export function mountSidechatSurface(surface: SidechatSurface): () => void {
   sidechatSurfaceOwners.set(surface.root, owner)
   surface.root.setAttribute(SIDECHAT_ROOT, '')
   let active = true
-  let queued = false
+  let frame: number | null = null
   const mounts = new Map<HTMLElement, { container: HTMLElement; root: Root; display: string; index: number; state: ReturnType<typeof surfaceState>; content: HTMLElement | null; committed: boolean; wiped: boolean }>()
 
   const drop = (block: HTMLElement): void => {
@@ -110,14 +110,20 @@ export function mountSidechatSurface(surface: SidechatSurface): () => void {
   }
 
   const scan = (): void => {
-    queued = false
+    frame = null
     if (!active) return
     if (!validSurface(surface)) {
       for (const block of mounts.keys()) drop(block)
       return
     }
     const all = codeBlockSurfaces(surface.root).filter(block => block.closest(`[${MOUNT}]`) === null)
-    const blocks = all.filter(block => !all.some(other => other !== block && other.contains(block)))
+    const surfaces = new Set(all)
+    const blocks = all.filter(block => {
+      for (let parent = block.parentElement; parent !== null && parent !== surface.root; parent = parent.parentElement) {
+        if (surfaces.has(parent)) return false
+      }
+      return true
+    })
     if (blocks.length !== fences.length) {
       for (const block of mounts.keys()) drop(block)
       return
@@ -187,9 +193,8 @@ export function mountSidechatSurface(surface: SidechatSurface): () => void {
     }
   }
   const schedule = (): void => {
-    if (!active || queued) return
-    queued = true
-    queueMicrotask(scan)
+    if (!active || frame !== null) return
+    frame = requestAnimationFrame(scan)
   }
   const observer = new MutationObserver(records => {
     // React still owns its boundary when the host replaces our container's
@@ -223,6 +228,10 @@ export function mountSidechatSurface(surface: SidechatSurface): () => void {
   return () => {
     active = false
     observer.disconnect()
+    if (frame !== null) {
+      cancelAnimationFrame(frame)
+      frame = null
+    }
     for (const block of mounts.keys()) drop(block)
     if (sidechatSurfaceOwners.get(surface.root) === owner) {
       if (surface.root.hasAttribute('data-genui-surface') || !surface.root.isConnected) {

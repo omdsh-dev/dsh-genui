@@ -72,6 +72,26 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); document.body.innerHTML = ''; slowSweep = undefined; vi.restoreAllMocks() })
 
+it('recognizes a highlighted fence without enumerating its code body for the banner', async () => {
+  const f = fixture(1)
+  const raw = f.code.textContent!
+  f.code.replaceChildren(...Array.from(raw, character => {
+    const token = document.createElement('span')
+    token.textContent = character
+    return token
+  }))
+  document.body.append(f.row)
+  const queries = vi.spyOn(f.block, 'querySelectorAll')
+  const dispose = installDomFenceRenderer(context(), () => {})
+  try {
+    await until(() => replacement(f)?.textContent?.includes('synthetic-1') === true)
+    expect(queries.mock.calls.some(([selector]) => selector === '*')).toBe(false)
+    f.code.replaceChildren(document.createTextNode(spec('updated')))
+    await until(() => replacement(f)?.textContent?.includes('updated') === true)
+    expect(queries.mock.calls.some(([selector]) => selector === '*')).toBe(false)
+  } finally { dispose() }
+})
+
 it.each([5, 25])('does not read unrelated mounted fences for one labelled body update (M=%s)', async count => {
   const fixtures = Array.from({ length: count }, (_, index) => fixture(index, index === 1 ? form : undefined))
   document.body.append(...fixtures.map(f => f.row))
@@ -245,7 +265,7 @@ it('retains a low-frequency full maintenance safety sweep', async () => {
   try {
     await until(() => replacement(f)?.childElementCount ? true : false)
     await tick(80)
-    const reads = vi.spyOn(f.block, 'querySelectorAll')
+    const reads = vi.spyOn(f.block, 'querySelector')
     expect(slowSweep).toBeDefined()
     slowSweep?.()
     expect(reads).toHaveBeenCalled()

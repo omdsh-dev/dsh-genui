@@ -330,22 +330,32 @@ function tagTextBodyOf(block: Element): string | null {
  * must not self-identify through a nested block's label either (issue #13:
  * the shared markdown root was mistaken for a dsh-ui fence and hid the whole
  * message, losing every other code block). */
-function infostringOf(block: Element): 'dsh-ui' | 'svg' | null {
+function infostringOf(block: Element, cache?: WeakMap<Element, 'dsh-ui' | 'svg' | null>): 'dsh-ui' | 'svg' | null {
+  if (cache?.has(block)) return cache.get(block) ?? null
   const pre = block.querySelector('pre')
-  for (const el of block.querySelectorAll('*')) {
+  for (const el of bannerElements(block, pre)) {
     if (el.childElementCount !== 0) continue
     const lang = normalizeFenceLanguage(el.textContent?.trim() ?? '')
     if (lang !== 'dsh-ui' && lang !== 'svg') continue
-    if (pre !== null && pre.contains(el)) continue
     // A leaf label that belongs to a NESTED known code surface is that
     // surface's banner, not `block`'s own banner. Only accept labels whose
     // nearest known surface is `block` itself (or none — unknown surfaces
     // stay supported by the structural backstop).
     const owner = closestCodeBlockSurface(el)
     if (owner !== null && owner !== block) continue
+    cache?.set(block, lang)
     return lang
   }
+  cache?.set(block, null)
   return null
+}
+
+/** Visit banner elements in document order without traversing the code body. */
+function* bannerElements(block: Element, pre: Element | null): Generator<Element> {
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_ELEMENT, {
+    acceptNode: node => node === pre ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  })
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) yield node as Element
 }
 
 /**
@@ -414,9 +424,8 @@ function resolveFenceLanguage(
  * span-label host reads identically to the div-label host. */
 function labelTextOf(block: Element): string {
   const pre = block.querySelector('pre')
-  for (const el of block.querySelectorAll('*')) {
+  for (const el of bannerElements(block, pre)) {
     if (el.childElementCount !== 0) continue
-    if (pre !== null && pre.contains(el)) continue
     return el.textContent?.trim() ?? ''
   }
   return ''
@@ -489,10 +498,10 @@ function isSettled(block: Element): boolean {
  * `SURFACE_HOPS` (or the scope boundary) labels itself `dsh-ui`, or when the
  * labeled ancestor is a message-level container rather than a code surface
  * (see {@link isPlausibleFenceSurface}). */
-function surfaceOf(pre: HTMLElement, scope: ParentNode = document): HTMLElement | null {
+function surfaceOf(pre: HTMLElement, scope: ParentNode = document, labels?: WeakMap<Element, 'dsh-ui' | 'svg' | null>): HTMLElement | null {
   let el: HTMLElement | null = pre.parentElement
   for (let hops = 0; el !== null && el !== scope && hops < SURFACE_HOPS; hops += 1, el = el.parentElement) {
-    if (infostringOf(el) === null) continue
+    if (infostringOf(el, labels) === null) continue
     if (!isPlausibleFenceSurface(el)) return null
     return el
   }
@@ -501,10 +510,10 @@ function surfaceOf(pre: HTMLElement, scope: ParentNode = document): HTMLElement 
 
 /** The labeled-but-implausible ancestor `surfaceOf` just rejected, if any:
  * diagnostics for the issue #19 guard so a skipped fence is never silent. */
-function implausibleLabeledAncestorOf(pre: HTMLElement, scope: ParentNode = document): HTMLElement | null {
+function implausibleLabeledAncestorOf(pre: HTMLElement, scope: ParentNode = document, labels?: WeakMap<Element, 'dsh-ui' | 'svg' | null>): HTMLElement | null {
   let el: HTMLElement | null = pre.parentElement
   for (let hops = 0; el !== null && el !== scope && hops < SURFACE_HOPS; hops += 1, el = el.parentElement) {
-    if (infostringOf(el) === 'dsh-ui' && !isPlausibleFenceSurface(el)) return el
+    if (infostringOf(el, labels) === 'dsh-ui' && !isPlausibleFenceSurface(el)) return el
   }
   return null
 }
@@ -561,6 +570,7 @@ function outermostSurfaceOf(node: Element | null): HTMLElement | null {
 function findFenceCandidates(scope: ParentNode = document, options: { includeScope?: boolean } = {}): HTMLElement[] {
   const self = options.includeScope === true && scope instanceof Element ? scope : null
   const surfaceOwners = new WeakMap<Element, Element | null>()
+  const labels = new WeakMap<Element, 'dsh-ui' | 'svg' | null>()
   const seen = new Set<HTMLElement>()
   const out: HTMLElement[] = []
   const surfaces = codeBlockSurfaces(scope)
@@ -572,7 +582,7 @@ function findFenceCandidates(scope: ParentNode = document, options: { includeSco
     if (seen.has(el)) continue
     const rejection = surfaceRejection(el, surfaceOwners)
     if (rejection !== null) {
-      if (rejection === 'implausible' && infostringOf(el) === 'dsh-ui') warnImplausibleSurface(el)
+      if (rejection === 'implausible' && infostringOf(el, labels) === 'dsh-ui') warnImplausibleSurface(el)
       continue
     }
     out.push(el)
@@ -594,11 +604,11 @@ function findFenceCandidates(scope: ParentNode = document, options: { includeSco
     // every other code block with it (issue #13).
     if (closestCodeBlockSurface(pre, surfaceOwners) !== null
       || pre.closest(SURFACE_EXCLUDES) !== null) continue
-    const surface = surfaceOf(pre, surfaceScope)
+    const surface = surfaceOf(pre, surfaceScope, labels)
     if (surface === null) {
       // Diagnose the issue #19 guard: a labeled ancestor that is NOT a code
       // surface (prose/multiple code bodies) was skipped on purpose.
-      const rejected = implausibleLabeledAncestorOf(pre, surfaceScope)
+      const rejected = implausibleLabeledAncestorOf(pre, surfaceScope, labels)
       if (rejected !== null) warnImplausibleSurface(rejected)
       continue
     }
