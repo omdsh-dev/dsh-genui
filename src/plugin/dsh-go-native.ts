@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { isRenderableProcess, processGenuiSpec } from '../client/guard.ts'
 import { GENUI_CHECKBOX_VALUE } from '../client/spec.ts'
 import { walkGenuiNodes } from '../client/walk-spec.ts'
-import { compileSubmissionRegistry } from '../client/submission-registry.ts'
+import { compileSubmissionRegistry, isGroupedMultiChoice } from '../client/submission-registry.ts'
 import { mergePanelSpecs } from '../shared/panel-merge.ts'
 import type { GenuiSpec } from '../client/spec.ts'
 import { extractDshUiFences } from './fence-feedback.ts'
@@ -186,6 +186,36 @@ export function installDshGoNative(ctx: Context, fenceEnabled = true): void {
             if (group) state.feedback = Object.create(null)
             modelAction = node.type === 'radio' && node.group ? undefined:node.action
             payload = {type:node.type,value:value.value,...(node.type === 'select' && node.id ? {id:node.id}:{})}
+            break
+          }
+          case 'choices': {
+            // Selection is local state exactly as the web card keeps it; only
+            // the explicit submit step reaches the model.
+            const enabled = node.items.slice(0,8).filter(row => row.disabled !== true).map(row => row.label)
+            const multi = node.mode === 'multi' && (node.group === undefined || isGroupedMultiChoice(node))
+            const group = node.group
+            const slot = group ?? key
+            const limit = multi ? Math.max(1, Math.min(node.max ?? enabled.length, enabled.length)) : 1
+            if (kind === 'choices-submit') {
+              const chosen = multi ? (state.choices[slot] ?? []):state.fields[slot] === undefined ? []:[state.fields[slot]!]
+              if (!chosen.length) return toast(en ? 'Pick an option first.':'请先选择一项。')
+              if (chosen.length > limit || chosen.some(label => !enabled.includes(label))) return toast(en ? 'Invalid choice.':'选项无效。')
+              modelAction = node.action
+              payload = {question:node.prompt ?? node.title ?? '',selected:chosen,mode:multi ? 'multi':'single'}
+              break
+            }
+            if (multi) {
+              if (!Array.isArray(value.values) || value.values.some(v => typeof v !== 'string' || !enabled.includes(v))) return toast(en ? 'Invalid choice.':'选项无效。')
+              const chosen = [...new Set(value.values as string[])]
+              // Web ignores the extra click; truncating here would drop a
+              // selection the reader can see, so say what happened instead.
+              if (chosen.length > limit) return toast(en ? `Pick up to ${limit}.`:`最多选 ${limit} 项。`)
+              state.choices[slot] = chosen
+            } else {
+              if (typeof value.value !== 'string' || !enabled.includes(value.value)) return toast(en ? 'Invalid choice.':'选项无效。')
+              state.fields[slot] = value.value
+            }
+            if (group) state.feedback = Object.create(null)
             break
           }
           case 'checkbox': case 'switch': {

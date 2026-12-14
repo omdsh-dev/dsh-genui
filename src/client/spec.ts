@@ -754,10 +754,11 @@ export interface GenuiTable {
   /** Field id of a select whose value is a column header: sorts by it locally. */
   sortField?: string
   /** Lay a long-text table out like prose instead of a data grid: the table
-   *  tracks the container width and every cell wraps, so a column of full
-   *  sentences can wrap. Columns retain a readable minimum width, so narrow
-   *  containers may still scroll. Omit (or `false`) for the data-table voice:
-   *  nowrap cells and horizontal scroll on overflow (see #326). */
+   *  tracks the container width and wraps prose. Numeric values and ISO dates
+   *  stay together. Columns retain a readable minimum width, so narrow
+   *  containers may still scroll. Off (the default) is the data-table voice:
+   *  nowrap cells and horizontal scroll on overflow (see #326); short-value
+   *  grids that fit their column need no opt-in either way. */
   wrap?: boolean
 }
 

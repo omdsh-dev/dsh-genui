@@ -180,15 +180,32 @@ describe('explicit sidechat surfaces', () => {
     const value = surface({ text: markdown() + '\n\n' + markdown() })
     await mount(value)
     expect(value.root.querySelector('[data-genui]')).toBeNull()
-    await act(async () => { value.root.append(hostBlock()) })
+    await act(async () => { value.root.append(hostBlock()); await new Promise(resolve => setTimeout(resolve, 35)) })
     expect(value.root.querySelectorAll('[data-genui]')).toHaveLength(2)
+  })
+
+  it('coalesces mutations across microtasks into one frame and cancels it on disposal', async () => {
+    const value = surface()
+    const dispose = await mount(value)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 35)) })
+    const request = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(123)
+    const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    await act(async () => {
+      value.root.append(document.createElement('i'))
+      await Promise.resolve()
+      value.root.append(document.createElement('i'))
+      await Promise.resolve()
+    })
+    expect(request).toHaveBeenCalledTimes(1)
+    dispose()
+    expect(cancel).toHaveBeenCalledWith(123)
   })
 
   it('replaces a host DOM block and restores state without cross-thread reuse', async () => {
     const value = surface()
     await mount(value)
     fireEvent.change(within(value.root).getByRole('textbox'), { target: { value: 'remember' } })
-    await act(async () => { value.root.replaceChildren(hostBlock()) })
+    await act(async () => { value.root.replaceChildren(hostBlock()); await new Promise(resolve => setTimeout(resolve, 35)) })
     expect(value.root.querySelectorAll('[data-genui]')).toHaveLength(1)
     expect((within(value.root).getByRole('textbox') as HTMLInputElement).value).toBe('remember')
   })
@@ -213,6 +230,7 @@ describe('explicit sidechat surfaces', () => {
     fireEvent.change(within(value.root).getByRole('textbox'), { target: { value: 'recover' } })
     await act(async () => {
       value.root.querySelector('[data-genui-explicit-fence]')!.replaceChildren(...(nonempty ? [document.createElement('span')] : []))
+      await new Promise(resolve => setTimeout(resolve, 35))
     })
     expect(value.root.querySelectorAll('[data-genui]')).toHaveLength(1)
     expect((within(value.root).getByRole('textbox') as HTMLInputElement).value).toBe('recover')
@@ -235,7 +253,7 @@ describe('explicit sidechat surfaces', () => {
   it('restores original code if a late DOM change breaks complete source alignment', async () => {
     const value = surface()
     await mount(value)
-    await act(async () => { value.root.append(hostBlock('{}')) })
+    await act(async () => { value.root.append(hostBlock('{}')); await new Promise(resolve => setTimeout(resolve, 35)) })
     expect(value.root.querySelector('[data-genui]')).toBeNull()
     expect(value.root.querySelector<HTMLElement>('.md-code-block')!.style.display).toBe('')
   })

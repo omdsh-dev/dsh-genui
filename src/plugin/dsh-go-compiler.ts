@@ -4,12 +4,13 @@ import type { GenuiNode, GenuiSpec } from '../client/spec.ts'
 import { evaluateComputed, resolveComputedSpec } from '../client/computed.ts'
 import { tableCellText, tableToCsv, tableToMarkdown } from '../client/table-export.ts'
 import { nativeSubmission } from './dsh-go-submission.ts'
+import { isGroupedMultiChoice } from '../client/submission-registry.ts'
 import { X_POST_LIMIT, linkedInFold, xCharStatus } from '../client/social-text.ts'
 import { emptyNativeState } from './dsh-go-types.ts'
 import type { NativeState, NativeView } from './dsh-go-types.ts'
 
 export type NativeSurface = 'tool' | 'fence' | 'panel'
-export interface NativeAction { node: GenuiNode; key: string; kind?: 'tab' | 'accordion' | 'reset' }
+export interface NativeAction { node: GenuiNode; key: string; kind?: 'tab' | 'accordion' | 'reset' | 'choices-submit' }
 export const nativeIdentity = (spec: GenuiSpec): string => createHash('sha256').update(JSON.stringify(spec)).digest('hex').slice(0,24)
 const text = (value: string): NativeView => ({ type:'text',text:value })
 const stack = (children: NativeView[]): NativeView => ({ type:'stack',children })
@@ -32,22 +33,41 @@ function feedbackBlocks(value: string): NativeView[] {
 export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: NativeState = emptyNativeState(), locale = 'zh', generation?: string) {
   const identity = generation ?? nativeIdentity(spec), actions = new Map<string,NativeAction>(), issues: string[] = []
   const en = locale.startsWith('en')
+  // A notice is content, not a failure: on a model card one node the App cannot
+  // draw must not cost the reader the whole card (that is what turned a table
+  // or an image into 「这部分 · 在网页版查看」 and made every sibling inert).
+  const note = (zh: string,enText: string): NativeView => ({type:'text',tone:'muted',text:en ? enText:zh})
   const unsupported = (key: string,reason: string): NativeView => {
+    if (surface === 'fence') return note(`（${reason}）`, `(${reason})`)
     issues.push(`${key}: ${reason}`)
     return {type:'callout',tone:'warn',text:en ? `Unavailable in the native view: ${reason}` : `原生界面暂不支持：${reason}`}
+  }
+  // Web added a component the native compiler never learned. The raw type name
+  // told the reader nothing (`原生界面暂不支持：choices`); name it and say where
+  // it does work instead of printing a bare identifier. The native panel
+  // compiles through this same switch, so the remedy is always the web client.
+  const unmapped = (key: string,type: string): NativeView => {
+    const label = en ? `the "${type}" component` : `「${type}」组件`
+    return unsupported(key,en ? `${label} — open this conversation in the web client to use it`:`${label} — 请在网页版对话中查看完整内容`)
   }
   const action = (node: GenuiNode,key: string,kind?: NativeAction['kind']): string => {
     const id = `g${identity}.${key}${kind ? `.${kind}`:''}`
     actions.set(id,{node,key,...(kind ? {kind}:{})})
     return id
   }
-  const panelOnly = (key: string) => unsupported(key,en ? 'use the GenUI native panel for this interaction':'此交互请打开 GenUI 原生面板')
+  // A fence settles on one visible reply, so per-node interactions it cannot
+  // carry become a readable pointer instead of killing the card.
+  const panelOnly = (key: string) => surface === 'fence'
+    ? note('（此交互请打开 GenUI 原生面板）','(open the GenUI native panel for this interaction)')
+    : unsupported(key,en ? 'use the GenUI native panel for this interaction':'此交互请打开 GenUI 原生面板')
   const labeled = (label: string | undefined,body: NativeView) => label ? stack([text(label),body]):body
-  const choices = (item: GenuiNode,key: string,labels: string[],selected: string[] = []): NativeView => {
+  /** Native `options` carries `{label,value?}` only, so option text stays a plain label. */
+  const options = (item: GenuiNode,key: string,labels: string[],selected: string[] = [],multi = false): NativeView => {
     if (labels.length > 8 || new Set(labels).size !== labels.length || labels.some(l => l.length > 80 || /[\r\n]/u.test(l))) return unsupported(key,'options labels/limit')
     if (surface === 'tool' || (surface === 'fence' && labels.some(l => l.includes('、')))) return panelOnly(key)
-    return {type:'options',id:surface === 'panel' ? action(item,key):key,options:labels.map(label => ({label,value:label})),...(surface === 'panel' ? {selected}:{})}
+    return {type:'options',id:surface === 'panel' ? action(item,key):key,options:labels.map(label => ({label,value:label})),...(multi ? {multi:true}:{}),...(surface === 'panel' ? {selected}:{})}
   }
+  const choices = (item: GenuiNode,key: string,labels: string[],selected: string[] = []) => options(item,key,labels,selected)
   const children = (items: GenuiNode[],key: string): NativeView[] => items.map((item,i) => node(item,`${key}.${i}`))
   const node = (item: GenuiNode,key: string): NativeView => {
     switch (item.type) {
@@ -71,7 +91,8 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
       case 'spacer': return text('')
       case 'callout': return {type:'callout',text:[item.title,item.content].filter(Boolean).join('\n'),tone:tone(item.tone) ?? 'info'}
       case 'progress': {
-        if (surface === 'fence') return panelOnly(key)
+        // A model card has no progress bar; the number still matters.
+        if (surface === 'fence') return text([item.label,`${item.value}${item.valueLabel ? ` ${item.valueLabel}`:''}`].filter(Boolean).join(' · '))
         const p: NativeView = {type:'progress',value:item.value,...(item.label ? {label:item.label}:{}),...(item.valueLabel ? {caption:item.valueLabel}:{})}
         return item.target === undefined ? p:stack([p,text(`${en ? 'Target':'目标'}: ${item.target}%`)])
       }
@@ -100,7 +121,6 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
         return stack(entries.map(({item:i,index}) => typeof i === 'string' ? text(i):'type' in i ? node(i,`${key}.${index}`):text([i.title,i.desc].filter(Boolean).join('\n'))))
       }
       case 'table': {
-        if (surface === 'fence') return panelOnly(key)
         if (item.export && surface !== 'panel') return panelOnly(key)
         if (item.details?.some(Boolean) || item.types?.some(t => !['text','num','delta','badge','index'].includes(t))) return unsupported(key,'table details/graphic cells')
         const scalar = (v: typeof item.rows[number][number]) => typeof v === 'object' && v !== null && GENUI_COMPUTED_CELL in v ? v.value:v
@@ -113,6 +133,11 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
         if (rows.some(r => r.some(v => typeof display(v) !== 'string' && typeof display(v) !== 'number'))) return unsupported(key,'table cell value')
         const values = rows.map((r,i) => r.map((v,j) => item.types?.[j] === 'index' ? i+1:display(v)))
         if (item.total) values.push(item.columns.map((_,j) => j === 0 ? en ? 'Total':'合计':rows.every(r => typeof scalar(r[j]!) === 'number') ? rows.reduce((sum,r) => sum+Number(scalar(r[j]!)),0):''))
+        // Model cards have no table. Keep the same indices and totals as the panel.
+        if (surface === 'fence') {
+          const lines = [item.columns, ...values].map(row => row.join(' · ')).join('\n')
+          return lines.length <= 2000 ? text(lines) : panelOnly(key)
+        }
         const table: NativeView = {type:'table',columns:item.columns,rows:values}
         if (!item.export) return table
         const exports = [
@@ -137,6 +162,71 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
         const value = state.fields[group ?? key] ?? (item.selected === undefined ? undefined:item.options[item.selected])
         return labeled(item.label,choices(item,key,item.options,value === undefined ? []:[value]))
       }
+      case 'choices': {
+        // A decision list: the web row shows each option's own cost, which the
+        // native `options` control has nowhere to put. Keep the trade-off
+        // visible as a list above the control instead of dropping it, and keep
+        // the control itself to the labels so selection still round-trips.
+        const items = item.items.slice(0,8)
+        // Disabled rows stay readable but must not be selectable: the native
+        // control has no disabled state, so it offers enabled labels only.
+        const enabled = items.filter(row => row.disabled !== true)
+        const multi = item.mode === 'multi' && (item.group === undefined || isGroupedMultiChoice(item))
+        // An ungrouped list keeps its own selection under the node key, exactly
+        // as the native `select`/`checkbox` handlers do; reading `group` only
+        // would paint every ungrouped pick as unselected.
+        const slot = item.group ?? key
+        const selected = multi ? (state.choices[slot] ?? []):state.fields[slot] === undefined ? []:[state.fields[slot]!]
+        const costs = items.some(row => row.disabled === true || row.recommended === true || row.hint !== undefined || row.meta !== undefined || row.reason !== undefined)
+          ? [{type:'list',items:items.map(row => ({
+            title:[row.label,row.recommended === true ? (en ? 'Recommended':'推荐'):''].filter(Boolean).join(' · '),
+            ...(row.disabled === true ? {tone:'warn'}:{}),
+            ...((row.disabled === true ? row.reason ?? row.hint:row.hint) !== undefined ? {subtitle:(row.disabled === true ? row.reason ?? row.hint:row.hint)!}:{}),
+            ...(row.meta !== undefined ? {trailing:row.meta}:{}),
+          }))}]
+          : []
+        if (!enabled.length) return stack([...costs,unsupported(key,en ? 'no selectable option remains':'没有可选项')])
+        const max = multi ? Math.max(1,Math.min(item.max ?? enabled.length,enabled.length)):1
+        const hint = multi ? (item.max !== undefined ? (en ? `Pick up to ${max}.`:`最多选 ${max} 项。`):(en ? 'Pick any that apply.':'可多选。')):(en ? 'Pick one option.':'单选。')
+        // A tool card cannot be tapped at all.
+        if (surface === 'tool') return panelOnly(key)
+        if (surface === 'fence') {
+          // The App's model card reports exactly one visible choice as a
+          // `[dsh-ui reply]`; that visible pick IS the inline selection, so a
+          // single-answer list projects as a native options control. A
+          // multi-select or a grouped list needs state a one-reply card cannot
+          // keep, so those stay on the panel path.
+          if (multi || item.group !== undefined) return panelOnly(key)
+          // The model card vocabulary has no `list`: fold each row's cost into
+          // one line so the trade-off survives next to the tappable options.
+          const rows = items.map(row => text([
+            row.label,
+            row.recommended === true ? (en ? 'Recommended':'推荐'):'',
+            row.disabled === true ? (row.reason ?? (en ? 'Unavailable':'不可选')):row.hint,
+            row.meta,
+          ].filter(Boolean).join(' · ')))
+          return stack([
+            text(item.title ?? (en ? 'Pick one':'选一个')),
+            ...(item.prompt !== undefined && item.prompt !== item.title ? [text(item.prompt)]:[]),
+            ...rows,
+            note('点选后会将选项作为回复发到对话中。','Tap an option to send it as a reply in this conversation.'),
+            options(item,key,enabled.map(row => row.label)),
+          ])
+        }
+        // `submit` is the explicit round trip; without it the selection stays
+        // local exactly as the web card does, so no action is registered.
+        const submit = item.group === undefined && item.submit !== undefined && item.submit !== '' && item.action !== undefined && item.action.trim() !== ''
+          ? [{type:'actions',items:[{label:item.submit,action:action(item,key,'choices-submit')}]}]
+          : []
+        return stack([
+          text(item.title ?? (en ? 'Pick one':'选一个')),
+          ...(item.prompt !== undefined && item.prompt !== item.title ? [text(item.prompt)]:[]),
+          ...costs,
+          options(item,key,enabled.map(row => row.label),selected,multi),
+          {type:'text',tone:'muted',text:hint},
+          ...submit,
+        ])
+      }
       case 'checkbox': case 'switch': {
         if (surface === 'tool' || surface === 'fence' && (!item.action || item.type === 'checkbox' && item.group)) return panelOnly(key)
         if (surface === 'fence') return labeled(item.label,{type:'confirm',confirmLabel:en ? 'Enable':'开启',cancelLabel:en ? 'Disable':'关闭'})
@@ -156,15 +246,17 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
         const selected = state.choices[key] ?? []
         return stack([{type:'options',id:action(item,key,'accordion'),multi:true,selected,options:item.items.map((s,i) => ({label:s.title,value:String(i)}))},...item.items.flatMap((s,i) => selected.includes(String(i)) ? [text(s.title),...children(s.items,`${key}.a${i}`)]:[])])
       }
-      case 'copy': return surface !== 'panel' ? panelOnly(key):!item.text.length ? unsupported(key,en ? 'no content to copy':'没有可复制的内容'):item.text.length > 8000 ? unsupported(key,'clipboard limit'):{type:'actions',items:[{label:item.label ?? (en ? 'Copy':'复制'),action:action(item,key)}]}
+      case 'copy': return surface === 'fence' ? text(item.text.length > 400 ? `${item.text.slice(0,400)}…`:item.text) : surface !== 'panel' ? panelOnly(key):!item.text.length ? unsupported(key,en ? 'no content to copy':'没有可复制的内容'):item.text.length > 8000 ? unsupported(key,'clipboard limit'):{type:'actions',items:[{label:item.label ?? (en ? 'Copy':'复制'),action:action(item,key)}]}
       case 'link': {
         if (!item.href) return text(item.label)
-        if (surface !== 'panel') return panelOnly(key)
+        if (surface === 'tool') return panelOnly(key)
         try {const url = new URL(item.href);if (url.protocol !== 'https:' || url.username || url.password || item.href.length > 2048) return unsupported(key,'link scheme/credentials')} catch {return unsupported(key,'link URL')}
+        if (surface === 'fence') return text(item.label)
         return {type:'actions',items:[{label:item.label,action:action(item,key)}]}
       }
       case 'image':
-        if (surface === 'fence') return panelOnly(key)
+        // A model card cannot embed a bitmap; say what the picture was.
+        if (surface === 'fence') return text([item.alt ?? item.caption ?? (en ? 'image':'图片'),en ? '(image in the web client)':'(图片请在网页版查看)'].join(' · '))
         if (!/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/u.test(item.src) || item.src.length > 65536) return unsupported(key,'image needs embedded PNG/JPEG/GIF/WebP')
         return {type:'image',src:item.src,...(item.alt ? {alt:item.alt}:{}),...(item.caption ? {caption:item.caption}:{})}
       case 'image-group': return stack(item.items.map((i,n) => node({type:'image',...i},`${key}.${n}`)))
@@ -200,7 +292,7 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
       case 'breadcrumb': return text(item.items.join(' › '))
       case 'icon': return text(item.label ?? item.name)
       case 'arrow': return text([item.dir === 'right' ? '→':'↓',item.label].filter(Boolean).join(' '))
-      default: return unsupported(key,item.type)
+      default: return unmapped(key,item.type)
     }
   }
   const resolved = spec.computed?.length ? resolveComputedSpec(spec,evaluateComputed(spec,state.fields)):spec

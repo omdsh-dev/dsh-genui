@@ -57,6 +57,7 @@ try {
       ],
     },
     optimizeDeps: {
+      entries: ['tests/browser/table-wrap.html'],
       include: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom', 'react-dom/client'],
       force: true,
     },
@@ -92,7 +93,7 @@ try {
   const results = JSON.parse(decodeBrowserText(raw))
   await writeFile(join(out, 'results.json'), JSON.stringify(results, null, 2) + '\n')
 
-  if (results.length !== 9) throw new Error(`Expected 9 browser layout checks, got ${results.length}`)
+  if (results.length !== 10) throw new Error(`Expected 10 browser layout checks, got ${results.length}`)
   const byName = Object.fromEntries(results.map(result => [result.name, result]))
   const failures = []
   /** 记录一条失败的断言，保留完整测量结果方便对照。 */
@@ -137,6 +138,9 @@ try {
   check(byName['inline code, wrap']?.codeBackdropFilter === 'none', `wrapped prose inline code must opt out of backdrop-filter (got ${byName['inline code, wrap']?.codeBackdropFilter})`)
   check(byName['inline code, wrap']?.codeBoxDecorationBreak === 'clone', `wrapped prose inline code must clone box decorations per line fragment (got ${byName['inline code, wrap']?.codeBoxDecorationBreak})`)
   const multiline = byName['explicit newlines, wrap']
+  const numeric = byName['numeric values, wrap']
+  check(numeric?.cellWhiteSpaces.join(',') === 'nowrap,nowrap,pre-line,normal', 'keep dates and amounts intact while preserving explicit breaks and wrapping prose')
+  check(numeric?.cellAlignments[1] === 'right' && numeric.cellAlignments[2] === 'right', 'both automatic and declared numeric columns stay right aligned')
   check(multiline?.cellWhiteSpaces.join(',') === 'pre-line,pre-wrap', 'explicit prose and code newlines must keep their whitespace rules')
   check(multiline?.cellText[1] === 'print(1)\n    print(2)', 'copyable code indentation and newlines must survive')
   const narrow = byName['narrow six columns, wrap']

@@ -10,7 +10,7 @@ The original GenUI `items` document remains authoritative. Web rendering, export
 | --- | --- | --- |
 | Native tool card | Layout, text, metrics, comparisons, steps, progress, lists, tables, key/value data, basic charts and bounded embedded images. Tool cards are read-only. | Local, SSH and relay: the projection travels in the persisted tool result. |
 | Assistant `dsh-ui` fence | The App's ten model-card components, including visible choices and confirmation replies. `validate_dsh_ui` can return `native_fence_json`, retaining web `items` alongside a native `stack`/`children` projection. Emit that exact JSON. | The fence is ordinary conversation content; no bridge is needed. |
-| GenUI native panel | Buttons, single-choice selectors, checkbox groups, switches, submissions, local quiz/grading, tabs, accordions, copy (including table Markdown/CSV export), confirmed HTTPS links and supported display components. | Requires the existing `dshGo` bridge and the session-state API from DSH 0.2.1-rc.2 or later. Currently available on the local engine; SSH/relay panel access depends on their host bridge support. |
+| GenUI native panel | Buttons, single-choice selectors, checkbox groups, switches, submissions, local quiz/grading, tabs, accordions, copy (including table Markdown/CSV export), confirmed HTTPS links, decision lists (`choices`) and supported display components. | Requires the existing `dshGo` bridge and the session-state API from DSH 0.2.1-rc.2 or later. Currently available on the local engine; SSH/relay panel access depends on their host bridge support. |
 
 The native manifest adds a GenUI composer shortcut and a GenUI session/chat panel. A host without the optional bridge keeps the original web plugin and native tool cards. The plugin does not install or alter the bridge.
 
@@ -21,6 +21,12 @@ The panel reconstructs content from committed successful `render_ui` results and
 Default choices enter the same effective state used for rendering, computed values and submission. Selection, expansion and grading state is stored as an ignorable plugin record in the owning session. Restart/replay restores it; appends retain the panel's identity, while replacement starts a new panel. Text/password inputs are not offered by the native protocol and their values are never collected into this state.
 
 Local choices, tabs, accordions and grading need no model request. A component with a model action sends the existing `[genui-action] <name> <JSON payload>` to its exact originating, loaded, idle session. No current-session fallback is used. Control identities include the session, source revision and displayed state; stale clicks, unknown choices and duplicate/pending model input are rejected. Copy and HTTPS-link actions use the App's existing effects, including its link confirmation.
+
+In the panel, `choices` shows each option’s cost, recommendation and disabled reason above the available options. The panel explains the limit if a selection exceeds `max`. Ungrouped selections stay local until an explicit submit sends `{question, selected, mode}`. Grouped selections are collected by a sibling `submit`.
+
+In a reply, tapping an ungrouped single-choice option sends a visible `[dsh-ui reply]` to the conversation. The card explains this before the options. Multi-select, grouped choices and choices in tool cards require the native panel.
+
+When a reply card cannot display a component, it keeps the other controls available and directs readers to the panel or web view for that component. Short tables appear as text with their row numbers and totals.
 
 Inline native choices differ: the App sends `[dsh-ui reply]` containing only the visible card title and labels. The model responds to that visible choice in context. Each native model card settles after one reply, so a fence with several independent controls stays on the panel path. These replies do not carry hidden action identifiers or arbitrary business payloads; use the native panel when exact callbacks or persistent local interaction are required.
 
