@@ -12,10 +12,11 @@ const text = (content: string) => ({ type: 'text', content })
 
 describe('validated fence delivery', () => {
   it('returns an exact validated JSON body when native projection is unavailable', async () => {
-    const spec = { computed: [{ id: 'total', expr: 'people*30+60' }], items: [
-      { type: 'input', id: 'people', inputType: 'number', value: '8' },
-      { type: 'stat', label: '合计', value: '{{total}}' },
-    ] }
+    // The dual document must fit the whole 16 KiB fence budget; ten long
+    // paragraphs exceed it, so delivery stays on the validated web body.
+    // (A single undrawable node no longer removes the projection — it degrades
+    // to a one-line note so the rest of the card keeps working.)
+    const spec = { items: Array.from({ length: 10 }, () => ({ type: 'text', content: 'x'.repeat(1000) })) }
     const value = String(await createValidateDshUiTool().execute({ spec }))
     expect(value).toContain('next=emit_fence')
     expect(value).not.toContain('native_fence_json:')
