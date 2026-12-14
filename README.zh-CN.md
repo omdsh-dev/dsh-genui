@@ -341,6 +341,8 @@ CI 用正式打包后的插件在 `0.2.3-alpha.3` 与 `0.2.3-alpha.4` 上验收�
 
 正文内联内容用围栏，工具结果区域的独立 UI 用 `render_ui`，持续更新的会话面板用 `panel:true`。围栏和工具都支持交互状态保存，按呈现位置选择。`card` 是可选容器，不默认套卡片不等于不用 GenUI。
 
+长表格只在单元格中保留短语，把解释写进正文。可按独立主题拆成多份分别校验，相互引用的控件和提交按钮留在同一份内。`validate_dsh_ui` 的 `spec` 接受 JSON 文本或对象。若外层工具参数的 JSON 损坏，提供方可能在调用工具前就报 `MALFORMED_RESPONSE` 并中止回合。此时可缩小单次请求后重试。
+
 Skill 是否可用按当前 Agent 的工具视图判断，支持预设提供的工具，不要求存在全局 `skill`。可见工具必须符合 Skill 加载接口，且 `genui` 允许模型调用。技能已包含当前字段时，不再注入组件参考；旧技能只在 `genui:reference` 中补充缺失或变化的字段说明，追加用户偏好不会触发整份参考。用户技能文件保持原样，当前系统字段优先于加载到的旧字段。
 
 没有兼容的加载工具或允许模型调用的 GenUI 技能时，围栏指导开启或 `render_ui` 可用时，提供精简字段速查。`fenceSection: false` 关闭围栏指导；围栏指导和 `render_ui` 都关闭时，不注入参考。这些设置不禁用围栏渲染或 Panel。dsh-go 的 `genui:native` 提示段及工具定义独立计算提示与 Token 消耗。实际生成 UI 时加载完整技能仍会消耗上下文；此次移除的是无条件重复注入，并非让技能加载免费。
@@ -411,6 +413,7 @@ dsh plugin --profile web add @changfenhuang/dsh-genui
 
 ## 🔗 链接与致谢
 
+- [🎨 一起来美化 dsh-genui！征集组件设计、样式灵感和 PR](https://github.com/omdsh-dev/dsh-genui/discussions/510)
 - [Linux.do 社区讨论](https://linux.do)
 - 欢迎访问 [在线产品站](https://omdsh-dev.github.io/dsh-genui/) 体验更多特性
 
