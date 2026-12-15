@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { minVersion, satisfies } from 'semver'
 import { parse, stringify } from 'yaml'
-import { mergeExactVersionExceptions } from './host-dependency-policy.mjs'
+import { mergeExactVersionExceptions, needsNativeExecutor } from './host-dependency-policy.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const hostRef = process.argv[2]
@@ -31,19 +31,11 @@ const dshPackages = [...new Set([
 ])].filter(name => name.startsWith('@deepseek-ai/dsh-'))
   // Older hosts provide plugin records directly from dsh-session.
   .filter(name => name !== '@deepseek-ai/dsh-session-store' || name in host.dependencies)
-// `./pipeline` outlives the standalone native executor: 0.3 hosts still export
-// the entry while `@deepseek-ai/dsh-tool-executor-native` stops at
-// 0.2.3-alpha.2, so requiring it by host version makes the whole check
-// uninstallable. Only ask for it when that package really publishes `version`.
-const published = (name) => {
-  try {
-    return execFileSync('pnpm', ['view', `${name}@${version}`, 'version'], { encoding: 'utf8' }).trim() === version
-  } catch {
-    return false
-  }
-}
-if (toolExports['./pipeline'] !== undefined && published('@deepseek-ai/dsh-tool-executor-native')) {
-  dshPackages.push('@deepseek-ai/dsh-tool-executor-native')
+const executor = '@deepseek-ai/dsh-tool-executor-native'
+if (needsNativeExecutor(toolExports, version, () =>
+  execFileSync('pnpm', ['view', executor, 'versions', '--json'], { encoding: 'utf8' }),
+)) {
+  dshPackages.push(executor)
 }
 const checkRoot = await mkdtemp(join(tmpdir(), 'dsh-genui-host-api-'))
 
