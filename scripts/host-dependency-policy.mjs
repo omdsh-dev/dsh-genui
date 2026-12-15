@@ -13,3 +13,14 @@ export function mergeExactVersionExceptions(rules) {
   }
   return result
 }
+
+// DSH still exports ./pipeline after the standalone executor stopped shipping.
+// Only a successful registry lookup can establish that a version is absent.
+export function needsNativeExecutor(toolExports, version, readVersions) {
+  if (toolExports['./pipeline'] === undefined) return false
+  const versions = JSON.parse(readVersions())
+  if (!Array.isArray(versions) || !versions.length || !versions.every(v => typeof v === 'string')) {
+    throw new Error('Invalid version list for @deepseek-ai/dsh-tool-executor-native')
+  }
+  return versions.includes(version)
+}
