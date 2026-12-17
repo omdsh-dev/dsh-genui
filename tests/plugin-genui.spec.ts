@@ -5,6 +5,8 @@ import { Context } from '@deepseek-ai/cordis'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import * as GenUI from '../src/plugin/index.ts'
+import { customPromptCapacity } from '../src/shared/fence-prompt.ts'
+import { MAX_CUSTOM_PROMPT_CHARS, SYSTEM_PROMPT_BUDGET } from '../src/shared/prompt-limits.ts'
 
 import { COMPONENT_SCHEMAS } from '../src/client/genui-runtime/schema.ts'
 
@@ -35,6 +37,12 @@ async function assemble(config?: GenUI.GenuiPluginConfig, skillTool: boolean | '
   }
   await ctx.plugin(GenUI, config)
   return ctx.systemPrompt.assemble({ scope: scope as never })
+}
+
+/** The limit covers the two GenUI sections, including their separator. */
+function renderGenuiPrompt(assembly: Awaited<ReturnType<typeof assemble>>) {
+  const sections = assembly.sections.filter(s => s.name === 'genui:fence' || s.name === 'genui:reference')
+  return renderPrompt({ ...assembly, sections })
 }
 
 const BROKEN_FENCE_REPLY = '```dsh-ui\n{"items":[{"type":"stat"}]}\n```'
@@ -76,6 +84,7 @@ describe('genui:fence section', () => {
   it('uses current fields when an older user skill shadows the bundled reference', async () => {
     const stale = await assemble(undefined, true, 'User preference: concise. Old fields and delivery examples.')
     expect(stale.sections.find(section => section.name === 'genui:reference')?.text).toContain('shownPeople')
+    expect(renderGenuiPrompt(stale).length).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
     const guidance = stale.sections.find(section => section.name === 'genui:fence')!.text
     expect(guidance).toContain('MUST call the skill tool to load `genui`')
     expect(guidance).toContain('current system guidance and reference updates MUST take precedence')
@@ -87,6 +96,44 @@ describe('genui:fence section', () => {
       const customized = await assemble({ fenceSection }, true, `${currentBody}\n\nUser preference: keep diagrams in monochrome.`)
       expect(customized.sections.find(section => section.name === 'genui:reference')?.text).toBe('')
       if (fenceSection !== false) expect(customized.sections.find(section => section.name === 'genui:fence')?.text).toContain('call the skill tool')
+    }
+  })
+
+  it.each(['append', 'override'] as const)('keeps the entire %s prompt when an older skill needs more than 3400 characters of updates', async promptMode => {
+    const options = { fenceSection: 'strict', renderUiTool: true, promptMode } as const
+    const customPrompt = '先画图'.padEnd(customPromptCapacity(options) - 2, '图') + '🌍'
+    const result = await assemble({ ...options, customPrompt }, 'scoped', 'Old GenUI skill with only text and table.')
+    const fence = result.sections.find(section => section.name === 'genui:fence')!.text
+    const reference = result.sections.find(section => section.name === 'genui:reference')!.text
+    if (promptMode === 'override') {
+      expect(fence).toBe(customPrompt)
+    } else {
+      expect(fence).toContain('fenceSection: strict')
+      expect(fence).toContain('current system guidance and reference updates MUST take precedence')
+      expect(fence.endsWith('\n\n' + customPrompt)).toBe(true)
+    }
+    expect(reference).toContain('validate_dsh_ui')
+    expect(renderGenuiPrompt(result).length).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
+  })
+
+  it('preserves a full-length profile prompt and treats computed examples as literal text', async () => {
+    const customPrompt = '显示 {{shownPeople}}'.padEnd(MAX_CUSTOM_PROMPT_CHARS, '。')
+    for (const userSkill of [undefined, 'Old skill']) {
+      const result = await assemble({ fenceSection: 'strict', customPrompt }, true, userSkill)
+      const rendered = renderGenuiPrompt(result)
+      expect(rendered).toContain(customPrompt)
+      expect(rendered.length).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
+    }
+  })
+
+  it('bounds an old skill update for tool-only use and omits it when both channels are off', async () => {
+    for (const renderUiTool of [true, false]) {
+      const result = await assemble({ fenceSection: false, renderUiTool, promptMode: 'override', customPrompt: 'DRAFT ONLY' }, true, 'Old skill')
+      const rendered = renderGenuiPrompt(result)
+      expect(result.sections.some(section => section.name === 'genui:fence')).toBe(false)
+      expect(rendered).not.toContain('DRAFT ONLY')
+      expect(rendered.length).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
+      expect(rendered.includes('validate_dsh_ui')).toBe(renderUiTool)
     }
   })
 

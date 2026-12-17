@@ -80,15 +80,19 @@ export function strictSectionFromFull(full: string): string {
 /** Strict tier: graphic-able logic must default to a fence, no quantity KPI. */
 export const GENUI_STRICT_SECTION_TEXT = strictSectionFromFull(GENUI_SECTION_TEXT)
 
-/** Compact fallback reference, built from the single component schema list. */
-export const GENUI_QUICK_REFERENCE = [
-  '## 组件词汇（只允许这些 type）',
-  Object.keys(COMPONENT_SCHEMAS).map(type => `\`${type}\``).join(' · '),
+const FIELD_EXAMPLES = [
   '- chart: kind (bars/line/donut), data [{label,value}]; table: columns + rows; callout: content, tone (info/success/warning/error).',
   '- visual: html (self-contained HTML with inline CSS, SVG or JavaScript), optional title.',
   '- stat: label + value; keyvalue: pairs [{key,value}]; steps: steps [{title}]; file-tree: items [{name,type}] (file/dir).',
   '- schedule / gantt: axis {start,end} (optional on gantt; HH:mm, or YYYY-MM-DD / YYYY-MM-DD HH:mm on gantt), rows [{label,start,end,progress?,milestone?}] or [{group,items,axis?}].',
   '- button/choices 需要 action 才能回传。需要结构或字段诊断时，调用 validate_dsh_ui（若可用）。',
+]
+
+/** Compact fallback reference, built from the single component schema list. */
+export const GENUI_QUICK_REFERENCE = [
+  '## 组件词汇（只允许这些 type）',
+  Object.keys(COMPONENT_SCHEMAS).map(type => `\`${type}\``).join(' · '),
+  ...FIELD_EXAMPLES,
 ].join('\n')
 
 export const GENUI_REFERENCE_RULES = 'Reply and write UI text in the conversation language. Never request passwords, API keys, tokens, or recovery codes. Validate complex specs with validate_dsh_ui and fix diagnostics. For panels, panel:true replaces the panel; append:true appends, within 200 nodes and 200 appends. Respond to panel actions with an updated panel.'
@@ -125,13 +129,10 @@ export function baseFenceText(fenceSection: Exclude<FenceSection, false>, render
  */
 export function composeFenceText(cfg: FencePromptConfig, opts: ComposeFenceOptions): string | undefined {
   if (cfg.fenceSection === false) return undefined
-  const custom = cfg.customPrompt.trim()
-  // The reference section that accompanies this fence section: the compact
-  // fallback when no skill loader is usable, otherwise whatever the bundled
-  // skill added for a stale/missing user skill.
-  const referenceSize = opts.skillAvailable
-    ? (opts.referenceUpdate.length > 0 ? opts.referenceUpdate.length + 2 : 0)
-    : GENUI_QUICK_REFERENCE.length + 2
+  const custom = fitPromptText(cfg.customPrompt.trim(), MAX_CUSTOM_PROMPT_CHARS)
+  // Without a loader the quick reference is required. With a loader, size
+  // optional skill updates only after reserving the configured fence.
+  const referenceSize = opts.skillAvailable ? 0 : GENUI_QUICK_REFERENCE.length + 2
   const room = Math.max(0, SYSTEM_PROMPT_BUDGET - referenceSize - 2)
   if (custom.length > 0 && cfg.promptMode === 'override') {
     return fitPromptText(custom, room)
@@ -152,6 +153,26 @@ export function composeFenceText(cfg: FencePromptConfig, opts: ComposeFenceOptio
   const available = Math.max(0, room - text.length - 2)
   const fitted = fitPromptText(custom, available)
   return fitted.length === 0 ? text : `${text}\n\n${fitted}`
+}
+
+/** Keep small skill updates verbatim. For large gaps, send complete field
+ * examples that fit beside the fence, including the host's blank line. */
+export function composeReferenceText(opts: ComposeFenceOptions, fenceText: string | undefined): string {
+  if (!opts.skillAvailable) return GENUI_QUICK_REFERENCE
+  const room = SYSTEM_PROMPT_BUDGET - (fenceText ? fenceText.length + 2 : 0)
+  if (opts.referenceUpdate.length <= room) return opts.referenceUpdate
+
+  const hints = [
+    '已加载的 genui 技能缺少部分当前字段说明。请用 validate_dsh_ui 校验并按诊断修正。',
+    '- computed: 显示输入值时先声明 {"id":"shownPeople","expr":"people"}，再引用 {{shownPeople}}。',
+    ...FIELD_EXAMPLES,
+  ]
+  let text = ''
+  for (const hint of hints) {
+    const next = text ? `${text}\n${hint}` : hint
+    if (next.length <= room) text = next
+  }
+  return text
 }
 
 /**
