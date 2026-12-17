@@ -75,6 +75,7 @@
     "ui"
   ],
   "dependencies": {
+    "@deepseek-ai/schemastery": "^3.20.1",
     "katex": "0.16.47",
     "mdast-util-from-markdown": "2.0.3",
     "react": "^18.3.1"

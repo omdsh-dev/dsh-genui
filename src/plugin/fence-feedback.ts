@@ -276,7 +276,7 @@ export interface FenceFeedbackPlanInput {
   /** Turn {@link correctionsThisTurn} counts (stale counts are ignored). */
   readonly correctionsTurn?: number | undefined
   /** Whether the host has registered the `render_ui` tool. Defaults to enabled. */
-  readonly renderUiToolEnabled?: boolean | undefined
+  readonly renderUiToolEnabled?: (() => boolean) | boolean | undefined
 }
 
 /** A correction the caller must account for before steering. */
@@ -326,7 +326,7 @@ export function planFenceFeedback(input: FenceFeedbackPlanInput): FenceFeedbackP
   if (input.validatedThisTurn !== true || input.deliveredThisTurn === true) return null
   if (input.deliveryRemindedTurns?.has(input.turn) === true) return null
   return {
-    text: missingBodyCorrectionText(input.turn, used + 1, input.renderUiToolEnabled ?? true),
+    text: missingBodyCorrectionText(input.turn, used + 1, typeof input.renderUiToolEnabled === 'function' ? input.renderUiToolEnabled() : input.renderUiToolEnabled ?? true),
     fingerprints: [],
     turn: input.turn,
     kind: 'delivery',
@@ -551,7 +551,13 @@ function isFeedbackSource(source: { kind?: unknown; plugin?: unknown } | undefin
  * @param enabled - 是否启用同回合围栏修正。
  * @param renderUiToolEnabled - 是否已注册 `render_ui` 工具。
  */
-export function installFenceFeedback(ctx: Context, enabled: boolean, renderUiToolEnabled = true): void {
+type Flag = boolean | (() => boolean)
+
+function flagText(flag: Flag | undefined, fallback: boolean): boolean {
+  return typeof flag === 'function' ? flag() : flag ?? fallback
+}
+
+export function installFenceFeedback(ctx: Context, enabled: Flag, renderUiToolEnabled: Flag = true): void {
   const sessions = new Map<string, SessionFeedback>()
   const stateOf = (sessionId: string): SessionFeedback => {
     let state = sessions.get(sessionId)
@@ -690,11 +696,11 @@ export function installFenceFeedback(ctx: Context, enabled: boolean, renderUiToo
     if (options.sessionId === undefined || options.purpose !== undefined) return next()
     const state = sessions.get(String(options.sessionId))
     if (state?.validatedThisTurn !== true || state.isSubagent) return next()
-    return retryUndeliveredGenuiStream(options, next(), state, enabled)
+    return retryUndeliveredGenuiStream(options, next(), state, flagText(enabled, true))
   }, { global: true })
 
   ctx.on('agent/turn-stopping', ({ agent, turn, signal }): void => {
-    if (!enabled) return
+    if (!flagText(enabled, true)) return
     // A child session's fence belongs to a parent reply, and an aborted turn is
     // on its way out: never steer into either.
     if (agent.session.header.parentSession !== undefined) return
@@ -716,7 +722,7 @@ export function installFenceFeedback(ctx: Context, enabled: boolean, renderUiToo
       aborted: signal.aborted,
       correctionsThisTurn: usedThisTurn,
       correctionsTurn: state.correctionsTurn,
-      renderUiToolEnabled,
+      renderUiToolEnabled: flagText(renderUiToolEnabled, true),
     })
     if (plan === null) return
     // Account BEFORE sending: a re-entrant boundary must not deliver twice.

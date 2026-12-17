@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### 新增（fork，opt-in，默认行为不变）
+
+- `fenceSection` 新增 `strict` 档：流程/链路/架构/状态、对比取舍/方案、排查诊断、指标趋势等可图形化逻辑默认 MUST 出 `dsh-ui` 围栏，并给出内容类型 → 推荐组件映射；纯文字只保留一句话事实、闲聊、用户明确要求纯文字等例外，不设条数或组件数量 KPI。默认仍为 `full`，`full`/`minimal`/`false` 文案逐字不变。
+- 新增 `customPrompt`（上限 1200 字符）与 `promptMode`（`append` 默认 / `override`），可追加或整段替换 `genui:fence` 注入段；`append` 模式按 3400 字符总预算兜底裁剪，`fenceSection: false` 时自定义提示词不注入。
+- 新增图形化设置页：通过宿主 `settings.section` + `configForms` 挂载（DSH 0.3+，设置 → GenUI），可编辑 `fenceSection`（含 `strict`）/`renderUiTool`/`fenceFeedback`/`customPrompt`/`promptMode`；Host 导出 schemastery `Config` 且全部字段 `.volatile()`，保存持久化到 profile patch 并实时生效，无需重启。旧宿主无 `configForms` 时设置页静默不挂载，围栏渲染不受影响。
+
 ## [0.18.2]
 
 ### 使用指导
