@@ -42,6 +42,17 @@ import {
   composeFenceText,
 } from '../shared/fence-prompt.ts'
 import { Config, resolveConfig, type GenuiPluginConfig } from './config.ts'
+import {
+  DEFAULT_QR_SCAN_TTL_MS,
+  QR_MINT_ROUTE_PATH,
+  QR_SCAN_ROUTE_PREFIX,
+  QrScanTokenStore,
+  createQrMintHandler,
+  createQrScanHandler,
+  deliverQrScanMessage,
+  normalizePublicOrigin,
+  type QrScanRecord,
+} from './qr-scan.ts'
 
 export {
   Config,
@@ -261,6 +272,21 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   const live = () => resolveConfig(config)
   const fenceSectionEnabled = () => live().fenceSection !== false
   installDshGoNative(ctx, fenceSectionEnabled)
+  const qrCfg = live()
+  const qrStore = new QrScanTokenStore(qrCfg.qrScanTtlMs ?? DEFAULT_QR_SCAN_TTL_MS)
+  const qrPublicOrigin = qrCfg.publicOrigin === '' ? undefined : normalizePublicOrigin(qrCfg.publicOrigin)
+  const qrDeps = {
+    store: qrStore,
+    ...(qrPublicOrigin === undefined ? {} : { publicOrigin: qrPublicOrigin }),
+    agentIdOf: (sessionId: string): string | undefined => {
+      const agents = ctx.get('agents') as { get?(id: string): { id?: string } | undefined } | undefined
+      const agent = agents?.get?.(sessionId)
+      return typeof agent?.id === 'string' ? agent.id : undefined
+    },
+    deliver: (record: QrScanRecord): Promise<void> => deliverQrScanMessage(ctx, record),
+  }
+  const qrMintHandler = createQrMintHandler(qrDeps)
+  const qrScanHandler = createQrScanHandler(qrDeps)
   let bundledRaw: string | undefined
   ctx.systemPrompt.section({
     name: 'genui:reference',
@@ -363,6 +389,31 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
     webCtx.effect(
       () => webServer.register({ kind: 'prefix', path: ASSET_ROUTE_PATH, handler: (req: IncomingMessage, res: ServerResponse) => serveGenuiAsset(req, res) }),
       'dsh-genui: asset route',
+    )
+    webCtx.effect(
+      () => webServer.register({
+        kind: 'exact',
+        path: QR_MINT_ROUTE_PATH,
+        auth: 'required',
+        handler: (req: IncomingMessage, res: ServerResponse, peer?: { readonly principal?: { readonly kind?: string } }) => {
+          if (peer?.principal?.kind !== 'owner') {
+            res.writeHead(403, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+            res.end(JSON.stringify({ error: 'forbidden', message: 'owner access required' }))
+            return
+          }
+          return qrMintHandler(req, res)
+        },
+      }),
+      'dsh-genui: qr mint route',
+    )
+    webCtx.effect(
+      () => webServer.register({
+        kind: 'prefix',
+        path: QR_SCAN_ROUTE_PREFIX,
+        auth: 'anonymous',
+        handler: (req: IncomingMessage, res: ServerResponse) => qrScanHandler(req, res),
+      }),
+      'dsh-genui: qr scan route',
     )
   })
 }

@@ -259,6 +259,9 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
         if (surface === 'fence') return text([item.alt ?? item.caption ?? (en ? 'image':'图片'),en ? '(image in the web client)':'(图片请在网页版查看)'].join(' · '))
         if (!/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/u.test(item.src) || item.src.length > 65536) return unsupported(key,'image needs embedded PNG/JPEG/GIF/WebP')
         return {type:'image',src:item.src,...(item.alt ? {alt:item.alt}:{}),...(item.caption ? {caption:item.caption}:{})}
+      case 'qrcode':
+        // The native card has no QR renderer; name the code so siblings stay usable.
+        return text([item.alt ?? item.caption ?? (en ? 'QR code':'二维码'),en ? '(scan in the web client)':'(请在网页版扫码)'].join(' · '))
       case 'image-group': return stack(item.items.map((i,n) => node({type:'image',...i},`${key}.${n}`)))
       case 'submit': {
         if (surface !== 'panel') return panelOnly(key)

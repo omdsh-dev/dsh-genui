@@ -63,6 +63,7 @@ export type GenuiNode = (
   | GenuiCheckbox
   | GenuiLink
   | GenuiImage
+  | GenuiQrcode
   | GenuiImageGroup
   | GenuiCompare
   | GenuiChoices
@@ -407,6 +408,29 @@ export interface GenuiImage {
   alt?: string
   /** Caption line below the image (source, reading, credit). */
   caption?: string
+}
+
+/** Scan trigger: the QR encodes a session-bound URL that sends `message` when opened. */
+export interface GenuiQrcodeScan {
+  /** Message delivered as a user message to the session that rendered the code. */
+  message: string
+  /** Default true; false allows repeated scans to deliver again until the token expires. */
+  once?: boolean
+}
+
+/** QR code drawn on the client from `content`, or from a minted scan link when `scan` is set. */
+export interface GenuiQrcode {
+  type: 'qrcode'
+  /** Text or URL to encode. With `scan`, the QR encodes the minted scan URL instead. */
+  content: string
+  /** Rendered edge length in CSS pixels (64–512). */
+  size?: number
+  /** Caption below the code. */
+  caption?: string
+  /** Accessible label; defaults to the caption or a generic QR label. */
+  alt?: string
+  /** Turns the code into a scan-triggered message to the owning session. */
+  scan?: GenuiQrcodeScan
 }
 
 /** A bounded, local image gallery; sources use the same policy as image. */

@@ -205,6 +205,7 @@ describe('every web component keeps a reply card projectable',() => {
     grid:{type:'grid',cols:2,items:[{type:'text',content:'x'},{type:'text',content:'y'}]},
     hero:{type:'hero',title:'Hero',subtitle:'sub',value:'1'}, icon:{type:'icon',name:'Check'},
     image:{type:'image',src:'https://example.com/a.png',alt:'a'}, 'image-group':{type:'image-group',items:[{src:'https://example.com/a.png'}]},
+    qrcode:{type:'qrcode',content:'https://example.com',caption:'scan'},
     input:{type:'input',label:'Name',id:'n'}, json:{type:'json',value:{a:1}},
     keyvalue:{type:'keyvalue',pairs:[{key:'k',value:'v'}]}, link:{type:'link',label:'Docs',href:'https://example.com'},
     'linkedin-post':{type:'linkedin-post',author:{name:'Ada'},text:'hello'}, list:{type:'list',items:['a','b']},

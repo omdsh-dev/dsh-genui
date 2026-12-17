@@ -27,6 +27,7 @@ import {
   type PromptMode,
 } from '../shared/prompt-limits.ts'
 import { fitPromptText } from '../shared/fence-prompt.ts'
+import { DEFAULT_QR_SCAN_TTL_MS } from './qr-scan.ts'
 
 /**
  * Plugin config as passed by the host or written in `cordis.patch.yml`.
@@ -55,6 +56,15 @@ export interface GenuiPluginConfig {
 
   /** 自定义提示词的注入方式：append（默认，追加在基础段后）或 override（整段替换）。 */
   promptMode?: PromptMode
+
+  /**
+   * 扫码二维码中编码链接的对外 origin（如 `https://dsh.example.com`）。
+   * 留空时从渲染该二维码的浏览器请求 origin 推导；`localhost` 地址无法被手机访问。
+   */
+  publicOrigin?: string
+
+  /** 扫码令牌有效期（毫秒），默认 10 分钟。 */
+  qrScanTtlMs?: number
 }
 
 /** Fully resolved configuration in effect for one read. */
@@ -64,6 +74,8 @@ export interface ResolvedGenuiConfig {
   readonly fenceFeedback: boolean
   readonly customPrompt: string
   readonly promptMode: PromptMode
+  readonly publicOrigin: string
+  readonly qrScanTtlMs: number
 }
 
 /** Schemastery schema for the plugin row, exported as `Config` for the host. */
@@ -73,6 +85,8 @@ export const Config = z.object({
   fenceFeedback: z.boolean().default(true).volatile(),
   customPrompt: z.string().max(MAX_CUSTOM_PROMPT_CHARS).default('').volatile(),
   promptMode: z.union([z.const('append'), z.const('override')]).default(DEFAULT_PROMPT_MODE).volatile(),
+  publicOrigin: z.string().default('').volatile(),
+  qrScanTtlMs: z.natural().min(1).default(DEFAULT_QR_SCAN_TTL_MS).volatile(),
 })
 
 interface VolatileRef<T> { get(): T }
@@ -109,12 +123,18 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
     : DEFAULT_PROMPT_MODE
   const rawPrompt = readField(source.customPrompt, '')
   const customPrompt = typeof rawPrompt === 'string' ? fitPromptText(rawPrompt, MAX_CUSTOM_PROMPT_CHARS) : ''
+  const rawOrigin = readField(source.publicOrigin, '')
+  const publicOrigin = typeof rawOrigin === 'string' ? rawOrigin.trim() : ''
+  const rawTtl = readField(source.qrScanTtlMs, DEFAULT_QR_SCAN_TTL_MS)
+  const qrScanTtlMs = typeof rawTtl === 'number' && Number.isFinite(rawTtl) && rawTtl > 0 ? rawTtl : DEFAULT_QR_SCAN_TTL_MS
   return {
     fenceSection,
     renderUiTool: readField(source.renderUiTool, true) !== false,
     fenceFeedback: readField(source.fenceFeedback, true) !== false,
     customPrompt,
     promptMode,
+    publicOrigin,
+    qrScanTtlMs,
   }
 }
 
@@ -125,4 +145,6 @@ export const DEFAULT_GENUI_CONFIG: ResolvedGenuiConfig = {
   fenceFeedback: true,
   customPrompt: '',
   promptMode: DEFAULT_PROMPT_MODE,
+  publicOrigin: '',
+  qrScanTtlMs: DEFAULT_QR_SCAN_TTL_MS,
 }

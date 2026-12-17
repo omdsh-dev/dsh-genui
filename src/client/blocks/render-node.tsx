@@ -26,6 +26,7 @@ import {
 } from './advanced.tsx'
 import { DiagramNode } from './diagram/index.tsx'
 import { ImageNode } from './image.tsx'
+import { QrcodeNode } from './qrcode.tsx'
 import { CarouselNode } from './carousel.tsx'
 import { ImageGroupNode } from './image-group.tsx'
 import { CompareNode } from './compare.tsx'
@@ -432,6 +433,7 @@ function renderNodeBody(
     case 'compare': return <CompareNode key={key} node={node} />
     case 'choices': return <ChoicesNode key={JSON.stringify([path, node.group, answers?.round ?? 0])} node={node} onAction={onAction} answers={answers} />
     case 'image': return <ImageNode key={`${key}:${node.src}`} node={node} />
+    case 'qrcode': return <QrcodeNode key={`${key}:${node.content}:${node.scan?.message ?? ''}`} node={node} />
     case 'audio': return <AudioNode key={`${key}:${node.src}`} node={node} />
     case 'video': return <VideoNode key={`${key}:${node.src}`} node={node} />
     case 'badge': {
