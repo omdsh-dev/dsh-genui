@@ -31,7 +31,29 @@ type WorkingDirectoryService = {
 import { createRenderUiTool, createValidateDshUiTool } from './tool.ts'
 import { installFenceFeedback } from './fence-feedback.ts'
 import { installDshGoNative } from './dsh-go-native.ts'
-import { COMPONENT_SCHEMAS } from '../client/genui-runtime/schema.ts'
+import {
+  GENUI_MINIMAL_SECTION_TEXT,
+  GENUI_QUICK_REFERENCE,
+  GENUI_REFERENCE_RULES,
+  GENUI_SECTION_TEXT,
+  GENUI_STRICT_SECTION_TEXT,
+  LOAD_GENUI_SKILL,
+  RENDER_UI_TOOL_GUIDANCE,
+  composeFenceText,
+} from '../shared/fence-prompt.ts'
+import { Config, resolveConfig, type GenuiPluginConfig } from './config.ts'
+
+export {
+  Config,
+  GENUI_MINIMAL_SECTION_TEXT,
+  GENUI_QUICK_REFERENCE,
+  GENUI_REFERENCE_RULES,
+  GENUI_SECTION_TEXT,
+  GENUI_STRICT_SECTION_TEXT,
+  LOAD_GENUI_SKILL,
+  RENDER_UI_TOOL_GUIDANCE,
+}
+export type { GenuiPluginConfig, ResolvedGenuiConfig } from './config.ts'
 
 /* ---------------- lazy engine asset route ---------------- */
 
@@ -126,62 +148,7 @@ export async function serveGenuiAsset(
   }
 }
 
-const RENDER_UI_TOOL_GUIDANCE = '- Tool channel: render_ui 用于工具结果区域的独立 UI；正文内联用围栏，持续更新的会话面板用 panel:true。围栏和工具都能交互并保存状态，按呈现位置选择。'
 const COMPONENT_REFERENCE_PLACEHOLDER = 'dsh-genui:component-reference'
-const LOAD_GENUI_SKILL = 'Before emitting UI, MUST call the skill tool to load `genui`.'
-
-/** 默认按内容任务主动使用 UI，组件规范由 genui Skill 提供。 */
-export const GENUI_SECTION_TEXT = `Reply UI in \`dsh-ui\` JSON:
-
-\`\`\`dsh-ui
-{"items":[{"type":"callout","content":"一个 items 对象一个组件"},{"type":"table","columns":["组件","字段"],"rows":[["callout","content"]]}]}
-\`\`\`
-
-${LOAD_GENUI_SKILL}
-RFC2119: MUST=必须；SHOULD=推荐；MAY=可选。
-
-fenceSection: full。SHOULD 优先直接用最小的合适组件，不必等用户提醒：
-- 同维度比较优先用 dsh-ui 围栏里的 table 组件，用户明确要求 Markdown 表格时除外。选择用 choices，前后对比用 compare。
-- 趋势、占比、多指标关系 → chart / echart / table；单个数字用正文。
-- 课表 → schedule。甘特图 → gantt。
-- 步骤、分支或结构关系 → steps / diagram / mermaid。
-- 自定版式、图形或操作 → visual（HTML / SVG / JS），如票面、界面预览、小工具。
-- 需要筛选、选择或计算 → input / select / choices + 相应结果组件。
-普通解释和短清单默认正文。按需使用，无数量或字数配额。信息只呈现一次。MUST 服从用户明确的纯文字要求。card MAY 用作容器。
-生成围栏本身不是仓库视觉改动，无需读写文件或起服务。
-
-Rules:
-- LANGUAGE: MUST match reply+UI to conversation language; NEVER infer it from examples/tools. Replace \`<user-language ...>\`; never emit placeholders literally.
-- JSON MUST 严格合法：≥3 节点或含 table 时 MUST 调 validate_dsh_ui，按诊断修改并重验；通过后 MUST 逐字复制 native_fence_json / validated_json / repaired_json，不重新编写。小围栏字段存疑也先验证。
-- warning=block_markdown：按 replacement 改写并重验。
-- 长句留在正文，大表按主题拆分后逐份校验。每份 ≤200 节点、嵌套≤8 层。组件必须带字符串 \`type\`，字段遵循 genui skill。
-- LOCAL-FIRST + actions: UI 能自己完成的状态变化在本地处理；action 用于需要模型参与的操作。交互以 [genui-action] name + 组件数据回传。
-- Secrets ban: 不索取密码、API Key、Token、恢复码；需要时拒绝并解释。
-${RENDER_UI_TOOL_GUIDANCE}
-- \`dsh-ui\` 只写在**回答正文**。思考块里验证 spec，正文输出同一份。
-- Panel: "panel":true 只渲染进会话面板 dock 并原地更新；"append":true 追加，上限 200 节点/200 次，满了发 replace。面板来的 [genui-action] 只回一个 panel:true 围栏 + 至多一行 10 字内确认。`
-
-/** 最小围栏提示词要求模型加载完整组件规范。 */
-export const GENUI_MINIMAL_SECTION_TEXT = `fenceSection: minimal. RFC2119: MUST=required; MAY=optional.
-MAY emit reply-body \`dsh-ui\` JSON; MUST follow user preference.
-${LOAD_GENUI_SKILL}
-生成围栏无需改文件或启动应用。
-
-\`\`\`dsh-ui
-{"items":[{"type":"text","content":"Example"}]}
-\`\`\``
-
-const GENUI_QUICK_REFERENCE = [
-  '## 组件词汇（只允许这些 type）',
-  Object.keys(COMPONENT_SCHEMAS).map(type => `\`${type}\``).join(' · '),
-  '- chart: kind (bars/line/donut), data [{label,value}]; table: columns + rows; callout: content, tone (info/success/warning/error).',
-  '- visual: html (self-contained HTML with inline CSS, SVG or JavaScript), optional title.',
-  '- stat: label + value; keyvalue: pairs [{key,value}]; steps: steps [{title}]; file-tree: items [{name,type}] (file/dir).',
-  '- schedule / gantt: axis {start,end} (optional on gantt; HH:mm, or YYYY-MM-DD / YYYY-MM-DD HH:mm on gantt), rows [{label,start,end,progress?,milestone?}] or [{group,items,axis?}].',
-  '- button/choices 需要 action 才能回传。需要结构或字段诊断时，调用 validate_dsh_ui（若可用）。',
-].join('\n')
-
-const GENUI_REFERENCE_RULES = 'Reply and write UI text in the conversation language. Never request passwords, API keys, tokens, or recovery codes. Validate complex specs with validate_dsh_ui and fix diagnostics. For panels, panel:true replaces the panel; append:true appends, within 200 nodes and 200 appends. Respond to panel actions with an updated panel.'
 
 /**
  * Register the GenUI output-language section and the render_ui tool.
@@ -286,33 +253,14 @@ function bundledSkillProvider(): SkillProvider {
   }
 }
 
-/**
- * Plugin config as the host passes it (unvalidated: the node half deliberately
- * imports no schema library, so a profile can set these keys directly).
- */
-export interface GenuiPluginConfig {
-  /**
-   * 在最终 dsh-ui 围栏无法渲染的回合中请求模型发送一次修正版（issue #160）。
-   * 默认开启，设置为 false 可以关闭同回合围栏修正。GenUI 回合只返回思考或空白时，仍由宿主重试。
-   * 每回合和每个围栏正文最多请求一次，子代理不触发，每次修正请求会消耗模型步数。
-   */
-  fenceFeedback?: boolean
-
-  /**
-   * 是否注册 render_ui 模型工具。默认开启，设置为 false 时关闭；不影响 validate_dsh_ui 和 dsh-ui 围栏渲染。
-   */
-  renderUiTool?: boolean
-
-  /** 围栏提示档位：full（默认）主动用于适合的任务，minimal 只教语法，false 关闭该提示段。 */
-  fenceSection?: 'full' | 'minimal' | false
-}
-
 /** 注册 GenUI 围栏提示词、工具及可选宿主能力。 */
 export function apply(ctx: Context, config?: GenuiPluginConfig): void {
-  installDshGoNative(ctx, config?.fenceSection !== false)
-  const renderUiToolEnabled = config?.renderUiTool !== false
-  const fenceText = config?.fenceSection === 'minimal' ? GENUI_MINIMAL_SECTION_TEXT : GENUI_SECTION_TEXT
-  const ownFenceText = renderUiToolEnabled ? fenceText : fenceText.replace(`${RENDER_UI_TOOL_GUIDANCE}\n`, '')
+  // Every field is read through resolveConfig on each assembly so volatile
+  // config references edited by the host settings service take effect on the
+  // next model step without remounting the plugin.
+  const live = () => resolveConfig(config)
+  const fenceSectionEnabled = () => live().fenceSection !== false
+  installDshGoNative(ctx, fenceSectionEnabled)
   let bundledRaw: string | undefined
   ctx.systemPrompt.section({
     name: 'genui:reference',
@@ -320,15 +268,17 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
     interpolate: false,
     text: () => COMPONENT_REFERENCE_PLACEHOLDER,
   })
-  if (config?.fenceSection !== false) {
-    ctx.systemPrompt.section({
-      name: 'genui:fence',
-      order: ctx.systemPrompt.getSectionOrder('STRUCTURED_OUTPUT'),
-      text: () => ownFenceText,
-    })
-  }
+  // Always registered so a live switch from `false` to a tier takes effect
+  // without remounting; the assemble hook drops the section while disabled.
+  const FENCE_PLACEHOLDER = 'dsh-genui:fence'
+  ctx.systemPrompt.section({
+    name: 'genui:fence',
+    order: ctx.systemPrompt.getSectionOrder('STRUCTURED_OUTPUT'),
+    text: () => FENCE_PLACEHOLDER,
+  })
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const assembly = await next()
+    const cfg = live()
     const skills = ctx.reflect.get('skills') as SkillRegistry | undefined
     const tools = ctx.reflect.get('tools') as (Pick<ToolRuntime, 'get'> & {
       /** Host 0.2.3-alpha.3 replaced `schemas()` with `getAll()`. */
@@ -356,34 +306,49 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
         }
       }
     }
-    const referenceEnabled = config?.fenceSection !== false
+    const renderUiToolEnabled = cfg.renderUiTool
+    const referenceEnabled = cfg.fenceSection !== false
       || (renderUiToolEnabled && schemas.some(tool => tool.name === 'render_ui'))
     const referenceText = !referenceEnabled ? '' : skillAvailable ? referenceUpdate : GENUI_QUICK_REFERENCE
+    const fenceText = composeFenceText(cfg, { skillAvailable, referenceUpdate })
     return {
       ...assembly,
-      sections: assembly.sections.map(section => {
-        if (section.name === 'genui:reference' && section.text === COMPONENT_REFERENCE_PLACEHOLDER) return { ...section, text: referenceText }
-        if (section.name === 'genui:fence' && section.text === ownFenceText && (!skillAvailable || referenceUpdate)) {
-          const guidance = skillAvailable
-            ? `${LOAD_GENUI_SKILL} For behavior, fields and delivery, current system guidance and reference updates MUST take precedence over the loaded skill.`
-            : 'Follow the GenUI reference in this system prompt.'
-          const text = section.text.replace(LOAD_GENUI_SKILL, guidance)
-          return { ...section, text: config?.fenceSection === 'minimal' ? `${text}\n\n${GENUI_REFERENCE_RULES}` : text }
+      sections: assembly.sections.flatMap(section => {
+        if (section.name === 'genui:reference' && section.text === COMPONENT_REFERENCE_PLACEHOLDER) return [{ ...section, text: referenceText }]
+        if (section.name === 'genui:fence' && section.text === FENCE_PLACEHOLDER) {
+          return fenceText === undefined ? [] : [{ ...section, text: fenceText }]
         }
-        return section
+        return [section]
       }),
     }
   })
-  installFenceFeedback(ctx, config?.fenceFeedback !== false, renderUiToolEnabled)
+  installFenceFeedback(ctx, () => live().fenceFeedback, () => live().renderUiTool)
+  let rebuildTools: (() => void) | undefined
+  ctx.on('loader/volatile-update', () => { rebuildTools?.() })
   // Hosts without tool access keep the fence channel. The dependency fiber
   // starts whenever tools becomes available and unloads its registrations
   // before either the service or this plugin is replaced.
   ctx.inject(['tools'], (toolsCtx) => {
     toolsCtx.effect(function* () {
-      if (renderUiToolEnabled) {
-        yield toolsCtx.tools.register(createRenderUiTool())
+      // Re-evaluated on every configuration change so toggling `renderUiTool`
+      // from the settings page adds or removes the model tool live.
+      const sync = function* (): Generator<() => void, void, void> {
+        const cfg = live()
+        if (cfg.renderUiTool) yield toolsCtx.tools.register(createRenderUiTool())
+        yield toolsCtx.tools.register(createValidateDshUiTool(cfg.fenceSection !== false))
       }
-      yield toolsCtx.tools.register(createValidateDshUiTool(config?.fenceSection !== false))
+      let disposers: Array<() => void> = []
+      const rebuild = (): void => {
+        for (const dispose of disposers.splice(0).reverse()) dispose()
+        disposers = []
+        for (const dispose of sync()) disposers.push(dispose)
+      }
+      rebuildTools = rebuild
+      rebuild()
+      yield () => {
+        rebuildTools = undefined
+        for (const dispose of disposers.splice(0).reverse()) dispose()
+      }
     }, 'dsh-genui: model tools')
   })
 

@@ -31,6 +31,7 @@ import { mountAchievementToasts } from './achievement-toast.tsx'
 import { bridgeHostLocale, t } from './i18n/index.ts'
 import type { InputTriggerServiceContract } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import { assetUrl } from './asset-loader.ts'
+import { installGenuiSettings } from './settings.tsx'
 
 /** Add low-priority prefetch links for the lazy engine assets (mermaid/three).
  * Browser-dependent: some engines ignore `<link rel=prefetch>`; harmless
@@ -225,6 +226,9 @@ export function apply(ctx: Context): () => void {
       createPanelSlashSource((sessionId, instruction) => sendPanelInstruction(ctx, sessionId, instruction)),
     ), 'genui: /panel')
   })
+  // Graphical settings page: optional, mounted only when the host exposes the
+  // configForms service and serves this plugin's settings namespace.
+  installGenuiSettings(ctx)
   return () => {
     for (const dispose of disposers) dispose()
   }

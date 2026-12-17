@@ -326,8 +326,12 @@ CI 用正式打包后的插件在 `0.2.3-alpha.3` 与 `0.2.3-alpha.4` 上验收�
   config:
     renderUiTool: false   # 关闭额外注入的 render_ui 工具调用，仅保留正文 dsh-ui 围栏与 panel
     fenceFeedback: false  # 关闭模型生成失败时的同回合自动 steer 纠错
-    fenceSection: full    # 可选 full（默认）、minimal 或 false
+    fenceSection: full    # 可选 full（默认）、minimal、strict 或 false
+    customPrompt: ''      # 可选的自定义提示词（最多 1200 字符），也可在设置页编辑
+    promptMode: append    # append（默认）追加在内置段后；override 整段替换
 ```
+
+在 DSH 0.3+ 中，上述字段也可从 **设置 → GenUI** 图形化编辑（宿主 `settings.section` + `configForms`）：页面通过宿主配置编辑器保存，所有字段均为 volatile，改动无需重启 DSH 即可生效。
 
 `fenceSection` 同时控制围栏提示的详略与使用倾向：
 
@@ -335,7 +339,10 @@ CI 用正式打包后的插件在 `0.2.3-alpha.3` 与 `0.2.3-alpha.4` 上验收�
 | --- | --- |
 | `full`（默认） | 提供语法和基本规则，主动用组件呈现共同维度的比较、数值趋势、流程依赖和用户交互，无需用户每次提醒。 |
 | `minimal` | 只保留围栏示例和加载 GenUI Skill 的要求，使用倾向由用户指令决定。 |
+| `strict` | 流程、链路、架构、状态、对比取舍、方案、排查诊断、指标趋势等可图形化逻辑默认 MUST 出 `dsh-ui` 围栏，并给出内容类型 → 推荐组件映射；仅一句话事实、闲聊、用户明确要求纯文字等真正例外用纯文字，不设每条必须出卡或组件数量配额。 |
 | `false` | 不注册 `genui:fence` 提示段。 |
+
+`customPrompt`（最多 1200 字符）默认（`promptMode: append`）追加在 `genui:fence` 段之后，设为 `override` 时整段替换该段；`fenceSection: false` 时自定义提示词不注入。GenUI 的 fence + reference 两段合计始终不超过 3400 字符预算：`append` 模式下超出的自定义文本会按剩余空间裁剪，设置页实时显示字数与当前档位余量并阻止超限保存。
 
 规则强度按 [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) 区分：合法 JSON、当前字段规范及用户明确的语言与呈现要求属于 MUST；`full` 对比较、趋势、流程依赖和交互使用合适 UI 属于 SHOULD，可因场景合理取舍；card 容器属于 MAY。`full` 不按要点条数或回答长度触发，没有组件数量配额；普通解释和短清单默认正文。档位调整提示倾向，不保证固定触发率。
 
