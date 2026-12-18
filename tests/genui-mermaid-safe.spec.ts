@@ -177,6 +177,28 @@ describe('repairMermaidSource', () => {
     expect(repaired).toContain('|"输出 [spec]"|')
     expect(repaired).toContain('B["渲染"]')
   })
+
+  it.each(['reload(yaml)', 'a (b) c', '{config}', 'run(x) {y}'])('quotes parentheses and braces in pipe edge labels: %s', label => {
+    const src = `flowchart LR\nC -->|${label}| E[Engine]`
+    expect(repairMermaidSource(src)).toBe(`flowchart LR\nC -->|"${label}"| E[Engine]`)
+  })
+
+  it('quotes parentheses in pipe labels without touching the destination node', () => {
+    const src = 'flowchart TD\nC[Config] -->|reload(yaml)| E[Engine]\nE -->|"already (quoted)"| F[Done]'
+    expect(repairMermaidSource(src)).toBe('flowchart TD\nC[Config] -->|"reload(yaml)"| E[Engine]\nE -->|"already (quoted)"| F[Done]')
+  })
+
+  it('parses quoted parentheses/braces pipe labels with the real engine (the reload(yaml) live failure)', async () => {
+    const { default: mermaid } = await import('mermaid')
+    const sources = [
+      'flowchart TD\nC -->|reload(yaml)| E[Engine]',
+      'flowchart TD\nC -->|run(x) {y}| E[Engine]',
+      'flowchart TD\nA[模型] -->|reload(yaml)| B[渲染]',
+    ]
+    for (const source of sources) {
+      await expect(mermaid.parse(repairMermaidSource(source))).resolves.toMatchObject({ diagramType: 'flowchart-v2' })
+    }
+  })
 })
 
 describe('ensureFlowchartKind', () => {
