@@ -42,11 +42,17 @@ export function MermaidZoomDialog({ html, open, onClose }: MermaidZoomDialogProp
   const t = useT()
   const id = useId()
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const shellRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
+  const fullscreenButtonRef = useRef<HTMLButtonElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const drag = useRef<DragState | null>(null)
   const [scale, setScale] = useState(1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
+  const [fullscreen, setFullscreen] = useState(false)
+  const [fullscreenSupported] = useState(() =>
+    typeof document !== 'undefined' && typeof document.documentElement.requestFullscreen === 'function'
+    && typeof Element !== 'undefined' && 'requestFullscreen' in Element.prototype)
 
   const reset = useCallback(() => {
     setScale(1)
@@ -70,6 +76,40 @@ export function MermaidZoomDialog({ html, open, onClose }: MermaidZoomDialogProp
     // 主题重绘只替换同一张图的 SVG 字符串，不该重置用户已经调好的缩放。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, reset])
+
+  useEffect(() => {
+    const shell = shellRef.current
+    if (shell === null) return
+    const onFullscreenChange = (): void => {
+      const active = document.fullscreenElement === shell
+      setFullscreen(active)
+      if (dialogRef.current?.open === true && (active || document.fullscreenElement === null)) {
+        fullscreenButtonRef.current?.focus({ preventScroll: true })
+      }
+    }
+    document.addEventListener('fullscreenchange', onFullscreenChange)
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange)
+  }, [])
+
+  // 弹层收起或卸载时若仍占着全屏，主动交还，别让下一个打开者继承全屏状态。
+  useEffect(() => {
+    if (open) return
+    setFullscreen(false)
+    const shell = shellRef.current
+    if (shell !== null && document.fullscreenElement === shell && typeof document.exitFullscreen === 'function') {
+      void document.exitFullscreen().catch(() => {})
+    }
+  }, [open])
+
+  useEffect(() => {
+    const shell = shellRef.current
+    if (shell === null) return
+    return () => {
+      if (document.fullscreenElement === shell && typeof document.exitFullscreen === 'function') {
+        void document.exitFullscreen().catch(() => {})
+      }
+    }
+  }, [])
 
   // React registers wheel listeners as passive; a native non-passive listener
   // is the only way to keep the zoom from scrolling the conversation behind.
@@ -120,9 +160,45 @@ export function MermaidZoomDialog({ html, open, onClose }: MermaidZoomDialogProp
 
   const closeDialog = (): void => {
     const dialog = dialogRef.current
-    if (typeof dialog?.close === 'function') dialog.close()
-    else dialog?.removeAttribute('open')
-    onClose()
+    const shell = shellRef.current
+    const finish = (): void => {
+      if (typeof dialog?.close === 'function') dialog.close()
+      else dialog?.removeAttribute('open')
+      onClose()
+    }
+    if (shell !== null && document.fullscreenElement === shell && typeof document.exitFullscreen === 'function') {
+      // 先退出原生全屏再关闭，否则关闭后焦点回归放大按钮会被全屏限制吞掉。
+      void document.exitFullscreen().then(finish, finish)
+      return
+    }
+    finish()
+  }
+
+  const toggleFullscreen = (): void => {
+    const shell = shellRef.current
+    if (shell === null) return
+    if (document.fullscreenElement === shell) {
+      if (typeof document.exitFullscreen === 'function') void document.exitFullscreen().catch(() => {})
+      return
+    }
+    // Chrome 拒绝 <dialog> 本身进入全屏（TypeError: Dialog elements are invalid），
+    // 因此全屏的是 dialog 内的 shell；它仍是 top layer，铺满视口并保留 dialog 的模态语义。
+    if (typeof shell.requestFullscreen !== 'function') return
+    void shell.requestFullscreen().catch(() => { setFullscreen(false) })
+  }
+
+  const exitFullscreen = (): boolean => {
+    const shell = shellRef.current
+    if (shell === null || document.fullscreenElement !== shell) return false
+    if (typeof document.exitFullscreen === 'function') void document.exitFullscreen().catch(() => {})
+    return true
+  }
+
+  const onCancel: DialogHTMLAttributes<HTMLDialogElement>['onCancel'] = event => {
+    event.preventDefault()
+    // 原生全屏下 Esc 只退出全屏，不关闭预览；再按一次才关闭。
+    if (exitFullscreen()) return
+    closeDialog()
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>): void => {
@@ -130,6 +206,7 @@ export function MermaidZoomDialog({ html, open, onClose }: MermaidZoomDialogProp
     if (event.key !== 'Escape') return
     event.preventDefault()
     event.stopPropagation()
+    if (exitFullscreen()) return
     closeDialog()
   }
 
@@ -176,52 +253,71 @@ export function MermaidZoomDialog({ html, open, onClose }: MermaidZoomDialogProp
   // close 事件是异步派发的。快速重开时若迟到的事件到达，dialog 已经重新
   // showModal，忽略它；否则刚打开的弹层会被上一次关闭立刻收掉。
   const onDialogClose: DialogHTMLAttributes<HTMLDialogElement>['onClose'] = () => {
-    if (dialogRef.current?.open === true) return
+    const dialog = dialogRef.current
+    const shell = shellRef.current
+    if (dialog?.open === true) return
+    if (shell !== null && document.fullscreenElement === shell && typeof document.exitFullscreen === 'function') {
+      void document.exitFullscreen().then(onClose, onClose)
+      return
+    }
     onClose()
   }
 
   return (
     <dialog
       ref={dialogRef}
-      className={css.dialog}
+      className={`${css.dialog}${fullscreen ? ` ${css.fullscreenHost}` : ''}`}
       aria-labelledby={`${id}-title`}
       closedby="any"
-      onCancel={event => { event.preventDefault(); closeDialog() }}
+      onCancel={onCancel}
       onClose={onDialogClose}
       onKeyDown={onKeyDown}
       onClick={onDialogClick}
     >
-      <div className={css.head}>
-        <h3 className={css.title} id={`${id}-title`}>{t('block.mermaidZoom')}</h3>
-        <div className={css.tools}>
-          <button type="button" className={css.tool} aria-label={t('block.mermaidZoomOut')} onClick={() => zoomBy(1 / STEP)}>−</button>
-          <button type="button" className={css.tool} aria-label={t('block.mermaidZoomIn')} onClick={() => zoomBy(STEP)}>+</button>
-          <button type="button" className={css.tool} aria-label={t('block.mermaidZoomReset')} onClick={reset}>{t('block.mermaidZoomReset')}</button>
-          <button ref={closeRef} type="button" className={css.close} aria-label={t('block.mermaidClose')} onClick={closeDialog}>
-            <span aria-hidden="true">×</span>
-          </button>
+      <div ref={shellRef} className={`${css.shell}${fullscreen ? ` ${css.fullscreen}` : ''}`} data-genui-mermaid-shell>
+        <div className={css.head}>
+          <h3 className={css.title} id={`${id}-title`}>{t('block.mermaidZoom')}</h3>
+          <div className={css.tools}>
+            <button type="button" className={css.tool} aria-label={t('block.mermaidZoomOut')} onClick={() => zoomBy(1 / STEP)}>−</button>
+            <button type="button" className={css.tool} aria-label={t('block.mermaidZoomIn')} onClick={() => zoomBy(STEP)}>+</button>
+            <button type="button" className={css.tool} aria-label={t('block.mermaidZoomReset')} onClick={reset}>{t('block.mermaidZoomReset')}</button>
+            <button
+              ref={fullscreenButtonRef}
+              type="button"
+              className={css.tool}
+              aria-label={fullscreen ? t('block.mermaidFullscreenExit') : t('block.mermaidFullscreenEnter')}
+              title={fullscreenSupported ? undefined : t('block.mermaidFullscreenUnsupported')}
+              disabled={!fullscreenSupported}
+              onClick={toggleFullscreen}
+            >
+              {fullscreen ? t('block.mermaidFullscreenExit') : t('block.mermaidFullscreen')}
+            </button>
+            <button ref={closeRef} type="button" className={css.close} aria-label={t('block.mermaidClose')} onClick={closeDialog}>
+              <span aria-hidden="true">×</span>
+            </button>
+          </div>
         </div>
-      </div>
-      {open && (
-        <div
-          ref={stageRef}
-          className={css.stage}
-          data-genui-mermaid-stage
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
-          onLostPointerCapture={onLostPointerCapture}
-        >
+        {open && (
           <div
-            className={css.surface}
-            data-genui-mermaid-surface
-            style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})` }}
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
-        </div>
-      )}
-      <p className={css.hint}>{t('block.mermaidZoomHint')}</p>
+            ref={stageRef}
+            className={css.stage}
+            data-genui-mermaid-stage
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={onPointerUp}
+            onLostPointerCapture={onLostPointerCapture}
+          >
+            <div
+              className={css.surface}
+              data-genui-mermaid-surface
+              style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})` }}
+              dangerouslySetInnerHTML={{ __html: html }}
+            />
+          </div>
+        )}
+        <p className={css.hint}>{t(fullscreen ? 'block.mermaidZoomHintFullscreen' : 'block.mermaidZoomHint')}</p>
+      </div>
     </dialog>
   )
 }

@@ -4,7 +4,7 @@
  * scene3d, timeline, file-tree, quiz, breadcrumb.
  * @module @changfenhuang/dsh-genui/client/blocks/advanced
  */
-import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { CodeBlock, DiffBlock, JsonTree, writeClipboard } from '../primitive-adapter.ts'
 import { renderInline } from '../inline.ts'
 import css from '../GenuiBlock.module.css'
@@ -16,6 +16,7 @@ import { PlotBlock } from '../PlotBlock.tsx'
 import { renderNode } from './render-node.tsx'
 import { codeBlockLabels, diffBlockLabels, jsonTreeLabels } from '../primitive-labels.ts'
 import { useT } from '../i18n/index.ts'
+import { useMermaidSizeConfig } from '../mermaid-config.ts'
 import { CopyPreviewContext } from '../copy-preview-state.ts'
 import type { AnswersState, GenuiBlockProps } from './state.ts'
 import type {
@@ -332,6 +333,7 @@ type MermaidRenderState =
 /** Mermaid: lazily loaded diagram renderer. */
 export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMermaid }) {
   const t = useT()
+  const size = useMermaidSizeConfig()
   const [state, setState] = useState<MermaidRenderState>({ status: 'loading' })
   const [zoomed, setZoomed] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -466,7 +468,15 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
         data-genui-mermaid={state.status === 'ready' ? '' : undefined}
       >
         {state.status === 'ready'
-          ? <div className={zoomCss.frame}>
+          ? <div
+            className={zoomCss.frame}
+            data-mermaid-mode={size.mode}
+            data-mermaid-overflow={size.overflow}
+            style={{
+              '--genui-mermaid-max-width': `${size.maxWidth}px`,
+              ...(size.mode === 'fixed' ? { height: size.height } : {}),
+            } as unknown as CSSProperties}
+          >
             <div className={zoomCss.diagram} onClick={onDiagramClick} dangerouslySetInnerHTML={{ __html: state.html }} />
             <button
               type="button"

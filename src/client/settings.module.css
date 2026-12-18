@@ -156,6 +156,30 @@
   resize: vertical;
 }
 
+.number {
+  box-sizing: border-box;
+  width: 104px;
+  flex: none;
+  padding: 6px 8px;
+  border: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2));
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-2));
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.number:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+
+.number:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .textarea:focus-visible,
 .primary:focus-visible,
 .secondary:focus-visible,
