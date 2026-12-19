@@ -13,24 +13,19 @@
  *      column-collapse bug (a short column squeezed to one glyph per line).
  */
 import { execFile } from 'node:child_process'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { createServer } from 'vite'
+import { renderChromiumFixture } from './render-chromium-fixture.mjs'
 
 const exec = promisify(execFile)
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const out = resolve(root, '.e2e-artifacts/table-wrap')
-let profile
 let server
 try {
   await mkdir(out, { recursive: true })
-  // Keep the browser profile OUTSIDE the project: Vite watches the repo root,
-  // and on Windows Chrome holds a lock on its own Cookies file — watching it
-  // aborts the server with EBUSY before the fixture can load.
-  profile = await mkdtemp(join(tmpdir(), 'genui-table-wrap-chrome-'))
   const candidates = process.env.BROWSER_BIN
     ? [process.env.BROWSER_BIN]
     : [
@@ -65,19 +60,15 @@ try {
   await server.listen()
   const address = server.httpServer.address()
   if (address === null || typeof address === 'string') throw new Error('Vite did not bind a loopback TCP port')
-  const { stdout, stderr } = await exec(browser, [
-    '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu',
-    '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
-    '--disable-extensions', '--disable-sync', `--user-data-dir=${profile}`,
-    '--virtual-time-budget=5000', '--window-size=1200,1800',
-    `--screenshot=${join(out, 'layout.png')}`, '--dump-dom',
-    `http://127.0.0.1:${address.port}/tests/browser/table-wrap.html`,
-  ], { timeout: 30000, maxBuffer: 4 * 1024 * 1024 })
+  const { stdout, stderr } = await renderChromiumFixture(
+    browser, `http://127.0.0.1:${address.port}/tests/browser/table-wrap.html`,
+    join(out, 'layout.png'), 1200, 1800,
+  )
   await writeFile(join(out, 'page.html'), stdout)
   await writeFile(join(out, 'browser.log'), stderr)
   const raw = /<pre id="results">([^<]*)<\/pre>/.exec(stdout)?.[1]
   const browserErrors = /<pre id="browser-errors">([\s\S]*?)<\/pre>/.exec(stdout)?.[1]
-  /** 解码 Chromium dump-dom 输出的 HTML 文本。 */
+  /** 解码 Chromium 输出的 HTML 文本。 */
   const decodeBrowserText = value => value
     .replaceAll('&quot;', '"')
     .replaceAll('&#39;', "'")
@@ -154,5 +145,4 @@ try {
   console.log(`Chromium table.wrap layout check passed: ${results.length} cases`)
 } finally {
   await server?.close()
-  if (profile !== undefined) await rm(profile, { recursive: true, force: true })
 }
