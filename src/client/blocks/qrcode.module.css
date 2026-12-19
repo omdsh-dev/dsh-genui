@@ -1,0 +1,56 @@
+/* QR code block: the outer frame uses the shared media card; this module only
+   centers the code and keeps the drawn square at its requested size. */
+
+.figure {
+  align-items: center;
+}
+
+.frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  padding: var(--dsl-g-gap-sm, 8px);
+  border: 1px solid var(--dsl-g-border);
+  border-radius: var(--dsl-g-radius-control, 8px);
+  background: #fff;
+}
+
+.svg {
+  display: block;
+  flex: none;
+  max-width: 100%;
+  height: auto;
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: var(--dsl-g-gap-sm, 8px);
+  border: 1px dashed var(--dsl-g-border);
+  border-radius: var(--dsl-g-radius-control, 8px);
+  background: var(--dsl-g-surface);
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-size: var(--dsl-g-font-meta, 12.5px);
+  line-height: 1.5;
+  text-align: center;
+}
+
+.locked {
+  max-width: 100%;
+}
+
+.note {
+  max-width: 320px;
+  margin: 0;
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-size: var(--dsl-g-font-meta, 12.5px);
+  line-height: 1.5;
+  text-align: center;
+}
+
+.error {
+  color: var(--dsw-alias-state-error-primary, #d94848);
+}

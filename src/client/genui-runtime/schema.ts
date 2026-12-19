@@ -258,6 +258,8 @@ const imageGroupItemSchema = recordSchema(['src'], {
   src: 'string', alt: 'string', caption: 'string',
 }, {}, {}, { url: 'src', link: 'src' })
 
+const qrcodeScanSchema = recordSchema(['message'], { message: 'string', once: 'boolean' })
+
 const entityMetadataSchema = recordSchema(['label', 'value'], { label: 'string', value: 'string' })
 const entityActionSchema = recordSchema(['label', 'action'], { label: 'string', action: 'string', tone: 'string' }, {}, { tone: BUTTON_TONES })
 
@@ -466,6 +468,9 @@ const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
   blocks: schema(['rows'], { ...nodeFields, rows: 'array', columns: 'number', caption: 'string', title: 'string' }, { items: 'rows', data: 'rows' }, { nested: { rows: blocksRowSchema } }),
   icon: schema(['name'], { ...nodeFields, name: 'string', label: 'string', tone: 'string', size: 'number', tile: 'boolean' }, { icon: 'name' }, { enums: { tone: ICON_TONES } }),
   image: schema(['src'], { ...nodeFields, src: 'string', alt: 'string', caption: 'string' }, { url: 'src', link: 'src' }),
+  qrcode: schema(['content'], {
+    ...nodeFields, content: 'string', size: 'number', caption: 'string', alt: 'string', scan: 'object',
+  }, { text: 'content', url: 'content' }, { nested: { scan: qrcodeScanSchema } }),
   input: schema([], { ...nodeFields, label: 'string', placeholder: 'string', value: 'string', inputType: 'string', action: 'string', id: 'string' }, {}, { enums: { inputType: INPUT_TYPES } }),
   'date-picker': schema([], { ...nodeFields, label: 'string', mode: 'string', value: 'string', min: 'string', max: 'string', id: 'string' }, {}, { enums: { mode: DATE_PICKER_MODES } }),
   json: schema(['value'], { ...nodeFields, value: 'unknown' }),

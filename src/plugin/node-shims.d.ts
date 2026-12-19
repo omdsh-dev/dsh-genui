@@ -12,6 +12,8 @@ declare module 'node:http' {
     method?: string
     url?: string
     headers: Record<string, string | string[] | undefined>
+    socket?: { readonly encrypted?: boolean }
+    [Symbol.asyncIterator](): AsyncIterator<Buffer | string>
   }
   export interface ServerResponse {
     writeHead(statusCode: number, headers?: Record<string, string>): ServerResponse
@@ -23,6 +25,8 @@ declare module 'node:crypto' {
   export function createHash(algorithm: string): {
     update(data: Uint8Array | string): { digest(encoding: 'hex'): string }
   }
+  export function randomBytes(size: number): Buffer
+  export function randomUUID(): string
 }
 
 declare module 'node:fs/promises' {

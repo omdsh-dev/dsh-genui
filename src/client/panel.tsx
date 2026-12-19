@@ -275,7 +275,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
               {fileLinkContext === undefined
                 ? <ErrorBoundary label={t('panel.boundary')}>
                   {/* 追加沿用基项身份，替换操作使用自身内容身份 */}
-                  <ExportableGenuiBlock spec={spec} stateKey={getPanelStateKey(sessionId)} />
+                  <ExportableGenuiBlock spec={spec} sessionId={sessionId} stateKey={getPanelStateKey(sessionId)} />
                 </ErrorBoundary>
                 : withFileLinkContext(
                   fileLinkContext.ctx,
@@ -284,7 +284,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
                   false,
                   <ErrorBoundary label={t('panel.boundary')}>
                     {/* 追加沿用基项身份，替换操作使用自身内容身份 */}
-                    <ExportableGenuiBlock spec={spec} stateKey={getPanelStateKey(sessionId)} />
+                    <ExportableGenuiBlock spec={spec} sessionId={sessionId} stateKey={getPanelStateKey(sessionId)} />
                   </ErrorBoundary>,
                 )}
             </GenuiActionContext.Provider>

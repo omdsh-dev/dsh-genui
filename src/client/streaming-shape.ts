@@ -42,7 +42,7 @@ const SHAPE_BY_TYPE: Readonly<Record<string, SkeletonShape>> = {
   text: 'text', callout: 'text', code: 'text',
   diagram: 'diagram', mermaid: 'diagram',
   diff: 'code', json: 'code',
-  image: 'media', 'image-group': 'media', video: 'media', audio: 'media', scene3d: 'media',
+  image: 'media', qrcode: 'media', 'image-group': 'media', video: 'media', audio: 'media', scene3d: 'media',
   input: 'keyvalue', textarea: 'keyvalue', editor: 'keyvalue', select: 'keyvalue', slider: 'keyvalue',
   'date-picker': 'keyvalue', 'segmented-control': 'control',
   checkbox: 'keyvalue', radio: 'keyvalue', switch: 'keyvalue', submit: 'keyvalue',

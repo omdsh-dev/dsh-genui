@@ -88,6 +88,10 @@ export function collectInlineContentWarnings(spec: GenuiSpec): InlineContentWarn
       case 'video':
         check(node.alt, `${path}.alt`)
         break
+      case 'qrcode':
+        check(node.alt, `${path}.alt`)
+        check(node.caption, `${path}.caption`)
+        break
       case 'hero':
         for (const field of ['label', 'value', 'delta', 'title', 'subtitle'] as const) check(node[field], `${path}.${field}`)
         break

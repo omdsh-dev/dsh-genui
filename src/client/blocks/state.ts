@@ -12,6 +12,8 @@ import type { SubmissionRegistry } from '../submission-registry.ts'
 export interface GenuiBlockProps {
   /** Parsed spec to render. */
   spec: GenuiSpec
+  /** Owning session routed UI that talks to the host (for example qrcode scan links). */
+  sessionId?: string | undefined
   /**
    * v2: optional action callback. Interactive components carrying an
    * `action` field fire it (button click, switch toggle, form submit);

@@ -10,7 +10,7 @@
 import { renderInline } from './inline.ts'
 import { CopyPreviewContext, useCopyPreviewState } from './copy-preview-state.ts'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useGenuiAction } from './action-context.ts'
+import { GenuiSessionContext, useGenuiAction } from './action-context.ts'
 import css from './GenuiBlock.module.css'
 import { loadBlockState, saveBlockState } from './interaction-store.ts'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
@@ -90,7 +90,7 @@ function specEquivalent(a: GenuiSpec, b: GenuiSpec): boolean {
 
 /** Stateful implementation. Streaming state adopts its first durable key
  * when the reply settles; switching an existing durable key starts fresh. */
-function GenuiBlockInstance({ spec, stateKey, animateEntrance = true, initialState, onStateChange, onStateSnapshot }: GenuiBlockProps) {
+function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true, initialState, onStateChange, onStateSnapshot }: GenuiBlockProps) {
   const localeRevision = useLocaleRevision()
   const gap = spec.gap ?? 16
   const copyPreviews = useCopyPreviewState(spec)
@@ -298,8 +298,9 @@ function GenuiBlockInstance({ spec, stateKey, animateEntrance = true, initialSta
     recordFence(spec)
   }, [spec])
   return (
-    <CopyPreviewContext.Provider value={copyPreviews}>
-      <div className={css.block} data-genui>
+    <GenuiSessionContext.Provider value={sessionId}>
+      <CopyPreviewContext.Provider value={copyPreviews}>
+        <div className={css.block} data-genui>
         {computedSpec.title !== undefined && <div className={css.banner}>{renderInline(computedSpec.title)}</div>}
         <div className={css.col} style={{ gap: `${gap}px` }}>
           {computedSpec.items.map((c, i) => (
@@ -323,8 +324,9 @@ function GenuiBlockInstance({ spec, stateKey, animateEntrance = true, initialSta
             </div>
           ))}
         </div>
-      </div>
-    </CopyPreviewContext.Provider>
+        </div>
+      </CopyPreviewContext.Provider>
+    </GenuiSessionContext.Provider>
   )
 }
 
@@ -344,6 +346,7 @@ export const GenuiBlock = memo(function GenuiBlock(props: GenuiBlockProps) {
   }
   return <GenuiBlockInstance key={identity.generation} {...props} />
 }, (prev, next) => prev.stateKey === next.stateKey
+  && prev.sessionId === next.sessionId
   && prev.animateEntrance === next.animateEntrance && prev.onStateChange === next.onStateChange
   && prev.onStateSnapshot === next.onStateSnapshot
   && specEquivalent(prev.spec, next.spec))

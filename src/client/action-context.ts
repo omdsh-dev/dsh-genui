@@ -20,3 +20,11 @@ export const GenuiActionContext: Context<GenuiActionHandler | undefined> = local
 export function useGenuiAction(): GenuiActionHandler | undefined {
   return useContext(GenuiActionContext)
 }
+
+/** Session identity owned by the surrounding inline block, panel, or tool card. */
+export const GenuiSessionContext: Context<string | undefined> = createContext<string | undefined>(undefined)
+
+/** Read the owning session id, or undefined outside a session-scoped render. */
+export function useGenuiSessionId(): string | undefined {
+  return useContext(GenuiSessionContext)
+}

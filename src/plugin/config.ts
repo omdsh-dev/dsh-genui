@@ -40,6 +40,7 @@ import {
   type MermaidHeightMode,
   type MermaidOverflowMode,
 } from '../shared/mermaid-size.ts'
+import { DEFAULT_QR_SCAN_TTL_MS } from './qr-scan.ts'
 
 /**
  * Plugin config as passed by the host or written in `cordis.patch.yml`.
@@ -77,6 +78,14 @@ export interface GenuiPluginConfig {
   mermaidOverflow?: MermaidOverflowMode
   /** Mermaid 卡片最大显示宽度；窄图保持自然尺寸，不放大。范围 240–1600，默认 720。 */
   mermaidMaxWidth?: number
+  /**
+   * 扫码二维码中编码链接的对外 origin（如 `https://dsh.example.com`）。
+   * 留空时从渲染该二维码的浏览器请求 origin 推导；`localhost` 地址无法被手机访问。
+   */
+  publicOrigin?: string
+
+  /** 扫码令牌有效期（毫秒），默认 10 分钟。 */
+  qrScanTtlMs?: number
 }
 
 /** Fully resolved configuration in effect for one read. */
@@ -90,6 +99,8 @@ export interface ResolvedGenuiConfig {
   readonly mermaidHeight: number
   readonly mermaidOverflow: MermaidOverflowMode
   readonly mermaidMaxWidth: number
+  readonly publicOrigin: string
+  readonly qrScanTtlMs: number
 }
 
 /** Schemastery schema for the plugin row, exported as `Config` for the host. */
@@ -103,6 +114,8 @@ export const Config = z.object({
   mermaidHeight: z.number().min(MIN_MERMAID_HEIGHT).max(MAX_MERMAID_HEIGHT).default(DEFAULT_MERMAID_HEIGHT).volatile(),
   mermaidOverflow: z.union([z.const('scroll'), z.const('scale')]).default(DEFAULT_MERMAID_OVERFLOW).volatile(),
   mermaidMaxWidth: z.number().min(MIN_MERMAID_MAX_WIDTH).max(MAX_MERMAID_MAX_WIDTH).default(DEFAULT_MERMAID_MAX_WIDTH).volatile(),
+  publicOrigin: z.string().default('').volatile(),
+  qrScanTtlMs: z.natural().min(1).default(DEFAULT_QR_SCAN_TTL_MS).volatile(),
 })
 
 interface VolatileRef<T> { get(): T }
@@ -145,6 +158,10 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
     mermaidOverflow: readField(source.mermaidOverflow, DEFAULT_MERMAID_OVERFLOW),
     mermaidMaxWidth: readField(source.mermaidMaxWidth, DEFAULT_MERMAID_MAX_WIDTH),
   })
+  const rawOrigin = readField(source.publicOrigin, '')
+  const publicOrigin = typeof rawOrigin === 'string' ? rawOrigin.trim() : ''
+  const rawTtl = readField(source.qrScanTtlMs, DEFAULT_QR_SCAN_TTL_MS)
+  const qrScanTtlMs = typeof rawTtl === 'number' && Number.isFinite(rawTtl) && rawTtl > 0 ? rawTtl : DEFAULT_QR_SCAN_TTL_MS
   return {
     fenceSection,
     renderUiTool: readField(source.renderUiTool, true) !== false,
@@ -155,6 +172,8 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
     mermaidHeight: mermaid.height,
     mermaidOverflow: mermaid.overflow,
     mermaidMaxWidth: mermaid.maxWidth,
+    publicOrigin,
+    qrScanTtlMs,
   }
 }
 
@@ -169,4 +188,6 @@ export const DEFAULT_GENUI_CONFIG: ResolvedGenuiConfig = {
   mermaidHeight: DEFAULT_MERMAID_HEIGHT,
   mermaidOverflow: DEFAULT_MERMAID_OVERFLOW,
   mermaidMaxWidth: DEFAULT_MERMAID_MAX_WIDTH,
+  publicOrigin: '',
+  qrScanTtlMs: DEFAULT_QR_SCAN_TTL_MS,
 }
