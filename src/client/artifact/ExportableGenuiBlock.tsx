@@ -1,3 +1,4 @@
+import { firstObservation, track, trackCard } from '../usage.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BlockInteractionState } from '../interaction-store.ts'
 import { useT } from '../i18n/index.ts'
@@ -56,7 +57,9 @@ function ArtifactExportMenu({ getArtifact }: ArtifactExportMenuProps) {
       const artifact = getArtifact()
       if (format === 'html') await downloadGenuiArtifactHtml(artifact)
       else downloadGenuiArtifactJson(artifact)
+      track('export.' + format)
     } catch (error) {
+      track('export.' + format + '_failed')
       if (error instanceof GenuiExportError) {
         if (error.code === 'unsupported-custom-component') {
           console.warn('[dsh-genui] standalone export rejected:', error.message)
@@ -101,6 +104,7 @@ function ArtifactExportMenu({ getArtifact }: ArtifactExportMenuProps) {
 }
 
 export interface ExportableGenuiBlockProps extends GenuiBlockProps {
+  usageSurface?: 'inline' | 'tool' | 'sidechat'
   exportEnabled?: boolean
 }
 
@@ -111,9 +115,16 @@ export function ExportableGenuiBlock(props: ExportableGenuiBlockProps) {
     stateRef.current = state
   }, [])
   const getArtifact = useCallback(() => createGenuiArtifact(props.spec, stateRef.current), [props.spec])
-  const { exportEnabled = true, ...blockProps } = props
+  const { exportEnabled = true, usageSurface, ...blockProps } = props
+  const { stateKey, spec } = props
+  useEffect(() => {
+    if (usageSurface && stateKey) trackCard(usageSurface, stateKey, spec)
+  }, [usageSurface, stateKey, spec])
+  const interact = () => {
+    if (usageSurface && stateKey && firstObservation('interacted', stateKey)) track('card.interacted')
+  }
   return (
-    <div data-genui-artifact>
+    <div data-genui-artifact onClickCapture={interact} onChangeCapture={interact}>
       <GenuiBlock {...blockProps} onStateSnapshot={captureState} />
       {exportEnabled && <ArtifactExportMenu getArtifact={getArtifact} />}
     </div>

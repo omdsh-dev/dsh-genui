@@ -31,6 +31,7 @@ import { mountAchievementToasts } from './achievement-toast.tsx'
 import { bridgeHostLocale, t } from './i18n/index.ts'
 import type { InputTriggerServiceContract } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import { assetUrl } from './asset-loader.ts'
+import { installUsage, trackSend } from './usage.ts'
 import { installGenuiSettings } from './settings.tsx'
 
 /** Add low-priority prefetch links for the lazy engine assets (mermaid/three).
@@ -95,17 +96,11 @@ function panelActionSend(ctx: Context, sessionId: SessionId): GenuiPanelInjected
   return {
     sessionId,
     sendGenuiAction: (action, payload) => {
-      if (conversation === undefined) return
+      if (conversation === undefined) return trackSend('panel')
       const payloadText = Object.keys(payload).length === 0
         ? ''
         : t('action.payload', { json: JSON.stringify(payload) })
-      void conversation.send(t('action.panel', { action, payload: payloadText })).catch((err: unknown) => {
-        // A failed prompt (session gone, agent busy) drops the action; the
-        // panel stays interactive — the component is not disabled. Log the
-        // failure WITHOUT the action payload or any secret values (the
-        // message may contain field content).
-        console.warn(`[genui] 面板动作 "${action}" 发送失败（session ${sessionId}）：`, err instanceof Error ? err.message : String(err))
-      })
+      trackSend('panel', () => conversation.send(t('action.panel', { action, payload: payloadText })))
     },
     insertTemplate: (text) => {
       // Same insert channel as dsh-memory's organizeMemory: the standard
@@ -141,14 +136,11 @@ function sendPanelInstruction(ctx: Context, sessionId: SessionId, instruction: s
 function sendInlineGenuiAction(ctx: Context, sessionId: SessionId, action: string, payload: Record<string, unknown>): void {
   const scoped = ctx.sessions.scope(sessionId)
   const conversation = scoped?.get('conversation') as IConversation | undefined
-  if (conversation === undefined) return
+  if (conversation === undefined) return trackSend('inline')
   const payloadText = Object.keys(payload).length === 0
     ? ''
     : t('action.payload', { json: JSON.stringify(payload) })
-  void conversation.send(t('action.inline', { action, payload: payloadText })).catch(() => {
-    // A failed prompt (session gone, agent busy) drops the action;
-    // the UI stays interactive — the component is not disabled.
-  })
+  trackSend('inline', () => conversation.send(t('action.inline', { action, payload: payloadText })))
 }
 
 /** Cordis client entry: install the fence renderer on boot, the keyed
@@ -174,6 +166,7 @@ export function apply(ctx: Context): () => void {
   // Armed before the renderer so a fence mounted during install is not missed.
   const disposers: Array<() => void> = [
     localeDispose,
+    installUsage(),
     prefetchOnFirstFence(),
     installDomFenceRenderer(ctx, (sessionId, action, payload) => sendInlineGenuiAction(ctx, sessionId, action, payload), fileLinkAvailability),
   ]

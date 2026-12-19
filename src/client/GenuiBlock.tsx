@@ -14,6 +14,7 @@ import { GenuiSessionContext, useGenuiAction } from './action-context.ts'
 import css from './GenuiBlock.module.css'
 import { loadBlockState, saveBlockState } from './interaction-store.ts'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
+import { track } from './usage.ts'
 import { recordFence, recordInteraction } from './achievement-store.ts'
 import { renderNode } from './blocks/render-node.tsx'
 import type { AnswersState, GenuiBlockProps } from './blocks/state.ts'
@@ -58,6 +59,7 @@ function useDebouncedAction(onAction: GenuiBlockProps['onAction'] | undefined): 
 
   const debounced = useCallback((action: string, payload: Record<string, unknown>): void => {
     if (payload.type !== 'slider') {
+      track(typeof payload.type === 'string' ? 'control.' + payload.type : 'action.other')
       actionRef.current?.(action, payload)
       return
     }
@@ -66,6 +68,7 @@ function useDebouncedAction(onAction: GenuiBlockProps['onAction'] | undefined): 
     if (existing !== undefined) clearTimeout(existing)
     pending.current.set(key, setTimeout(() => {
       pending.current.delete(key)
+      track('control.slider')
       actionRef.current?.(action, payload)
     }, GENUI_ACTION_DEBOUNCE_MS))
   }, [])

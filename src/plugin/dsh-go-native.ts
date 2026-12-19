@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { CountHost } from '../shared/usage.ts'
 import type {} from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent, SessionStore, UserMessage } from '@deepseek-ai/dsh-session'
 import { createHash, randomUUID } from 'node:crypto'
@@ -106,7 +107,7 @@ function effectiveState(spec: GenuiSpec,saved: NativeState = emptyNativeState())
 }
 
 /** Native services are optional, late-bound, and owned by the plugin lifetime. */
-export function installDshGoNative(ctx: Context, fenceEnabled: boolean | (() => boolean) = true): void {
+export function installDshGoNative(ctx: Context, fenceEnabled: boolean | (() => boolean) = true, count?: CountHost): void {
   const fenceOn = (): boolean => (typeof fenceEnabled === 'function' ? fenceEnabled() : fenceEnabled)
   ctx.inject(['dshGo','systemPrompt'],native => {
     native.effect(() => native.systemPrompt.section({
@@ -266,6 +267,7 @@ export function installDshGoNative(ctx: Context, fenceEnabled: boolean | (() => 
           if (!agent || agent.session !== session || agent.status !== 'idle' || (agent.inbox.nextTurn.length || agent.inbox.nextStep.length)) return toast(en ? 'Wait until this conversation is ready.':'请等当前对话空闲后再操作。')
           agent.followup({id:randomUUID() as UserMessage['id'],role:'user',content:[{type:'text',text:`[genui-action] ${modelAction} ${JSON.stringify(payload)}`}],source:{kind:'user'}})
         }
+        count?.(modelAction ? 'native.followup' : 'native.action')
         appendPluginRecord(session,RECORD,{document:document.stateIdentity,state})
         return [{type:'refresh',id:PANEL}]
       }

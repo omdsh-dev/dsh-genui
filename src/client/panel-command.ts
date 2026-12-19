@@ -1,3 +1,4 @@
+import { track } from './usage.ts'
 /**
  * /panel slash command + the default panel spec.
  *
@@ -92,6 +93,7 @@ function panelClaim(sessionId: SessionId, sendInstruction: (sessionId: SessionId
     hint: t('panel.cmd.hint'),
     submit: async (args: string, _actx: ClientContext) => {
       const instruction = args.trim()
+      track(instruction === '' ? 'panel.command' : /^(clear|off|close)$/i.test(instruction) ? 'panel.clear' : 'panel.instruction')
       if (instruction === '' ) {
         applyPanelCommand(sessionId, '')
       } else if (/^(clear|off|close)$/i.test(instruction)) {

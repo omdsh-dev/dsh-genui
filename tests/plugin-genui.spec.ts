@@ -621,6 +621,7 @@ describe('genui:fence section', () => {
     const first = await ctx.plugin(GenUI)
     expect([...routes.keys()]).toEqual([
       '/plugins/@changfenhuang/dsh-genui/assets',
+      '/api/genui/usage',
       '/api/genui/qr/mint',
       '/api/genui/qr/scan',
     ])
@@ -631,6 +632,7 @@ describe('genui:fence section', () => {
     const second = await ctx.plugin(GenUI)
     expect([...routes.keys()]).toEqual([
       '/plugins/@changfenhuang/dsh-genui/assets',
+      '/api/genui/usage',
       '/api/genui/qr/mint',
       '/api/genui/qr/scan',
     ])

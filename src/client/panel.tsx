@@ -44,6 +44,7 @@ const PANEL_HEIGHT_MAX = 600
 const ONBOARD_KEY = 'dsh.genui.panel-hint'
 
 // Achievement telemetry re-exports (already injected at apply).
+import { track } from './usage.ts'
 import { recordPanel, recordTemplateUse } from './achievement-store.ts'
 
 /** Injection face built per session in apply (scoped conversation send). */
@@ -106,6 +107,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   useEffect(() => {
     if (!hasSpec) return
     recordPanel()
+    track('panel.shown')
   }, [hasSpec])
 
   // Explicit expand requests (the /panel command) open the dock even when the
@@ -203,7 +205,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
           type="button"
           className={css.panelToggle}
           aria-expanded={!collapsed}
-          onClick={() => setCollapsed(c => !c)}
+          onClick={() => { track(collapsed ? 'panel.expand' : 'panel.collapse'); setCollapsed(c => !c) }}
         >
           <span className={css.panelBadge}>{t('panel.badge')}</span>
           <span className={css.panelTitle}>{spec?.title ?? t(drawer !== null ? 'panel.title.explore' : 'panel.title.default')}</span>
@@ -221,7 +223,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
           className={`${css.panelTpl}${drawer === 'templates' ? ` ${css.panelTplActive}` : ''}`}
           aria-label={t('panel.templates.aria')}
           title={t('panel.templates.title')}
-          onClick={() => { setCollapsed(false); setDrawer(d => (d === 'templates' ? null : 'templates')) }}
+          onClick={() => { if (drawer !== 'templates') track('template.open'); setCollapsed(false); setDrawer(d => (d === 'templates' ? null : 'templates')) }}
         >
           {t('panel.templates')}
         </button>
@@ -232,7 +234,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
           className={`${css.panelTpl}${drawer === 'achievements' ? ` ${css.panelTplActive}` : ''}`}
           aria-label={t('panel.achievements.aria')}
           title={t('panel.achievements.title')}
-          onClick={() => { setCollapsed(false); setDrawer(d => (d === 'achievements' ? null : 'achievements')) }}
+          onClick={() => { if (drawer !== 'achievements') track('achievements.open'); setCollapsed(false); setDrawer(d => (d === 'achievements' ? null : 'achievements')) }}
         >
           {t('panel.achievements')}
         </button>
@@ -244,7 +246,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
           className={css.panelClose}
           aria-label={t('panel.close.aria')}
           title={t('panel.close.aria')}
-          onClick={() => setLocalPanel(sessionId, null)}
+          onClick={() => { track('panel.clear'); setLocalPanel(sessionId, null) }}
         >
           <span aria-hidden>✕</span>
         </button>
@@ -266,6 +268,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
               tab={drawer}
               onUse={(text) => {
                 recordTemplateUse()
+                track('template.insert')
                 insertTemplate(text)
                 showFlash(t('panel.flash.inserted'))
               }}

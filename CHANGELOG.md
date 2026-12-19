@@ -4,6 +4,7 @@
 
 ### 新增
 
+- 增加默认关闭的本机使用统计。主人可在 GenUI 设置页查看、导出和清除近 30 天的分类计数，也可从主人 API、只读 CLI 和可选的自托管汇总服务取数。详见[使用说明](docs/usage.md)。
 - 新增 `qrcode` 组件：客户端用 `qrcode.react` 绘制 SVG 二维码（`content` 必填，可选 `size` / `caption` / `alt`）；带 `scan: { message, once? }` 时宿主生成绑定当前会话的扫码链接（`POST /api/genui/qr/mint` 需要登录的 owner 客户端，`GET /api/genui/qr/scan/<token>` 匿名但由随机令牌门控）。会话主人先确认生成链接，持码人在手机上点击确认（POST）后才发送预设消息。预览和 HEAD 不会消耗令牌；令牌默认 10 分钟过期、`once` 默认 true，支持插件配置 `publicOrigin` / `qrScanTtlMs`。
 
 ### 新增（fork，opt-in，默认行为不变）

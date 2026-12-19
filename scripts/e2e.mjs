@@ -19,6 +19,7 @@
  *   --smoke           不要求模型 Key：安装 → 启动 → 首页/client.js 200 →
  *                     无页面异常 → 插件 boot → Diff/Code/JSON 渲染与复制；
  *                     rc.3 / alpha.2 Gallery 使用官方本地 replay 验证真实会话动作，不访问真实模型。
+ *   --usage          配合 --smoke --compat 验证已安装包的主人统计读写
  *   --sidechat        显式启用双插件验收；仅允许 --smoke --install tarball，
  *                     会构建固定提交的 Better Sidebar，不改变原有 smoke 模式。
  *   --map             仅现有 Linux CI：sandboxed Chrome + 真实 Map WebGL/worker、
@@ -82,6 +83,8 @@ const SMOKE = process.argv.includes('--smoke')
 const SIDECHAT = process.argv.includes('--sidechat')
 const MAP = process.argv.includes('--map')
 const COMPAT = process.argv.includes('--compat')
+const USAGE = process.argv.includes('--usage')
+if (USAGE) assert.ok(COMPAT, '--usage runs inside the isolated --smoke --compat replay')
 const INSTALL = arg('--install') ?? 'link'
 const TARBALL = arg('--tarball')
 const TARBALL_SHA = arg('--tarball-sha256')
@@ -190,6 +193,7 @@ try {
   if (SMOKE) {
     await mkdir(smokeCwd, { recursive: true })
     await mkdir(env.HOME, { recursive: true })
+    if (USAGE) await writeFile(join(DSH_HOME, 'cordis.patch.yml'), JSON.stringify([{ id: 'genui', config: { usageStats: true } }]))
   }
   const installCwd = SMOKE ? smokeCwd : undefined
   // ── 安装插件 ────────────────────────────────────────────────────────────
@@ -346,10 +350,33 @@ try {
       process.exit(0)
     }
     if (COMPAT) {
+      if (USAGE) {
+        const status = await page.evaluate(async () => {
+          const res = await fetch('/api/genui/usage?status')
+          return res.ok ? res.json() : res.status
+        })
+        assert.deepEqual(status, { enabled: true }, 'The owner must be able to read the opted-in status')
+      }
       const root = await galleryConversation.openConversation({ page, dismissCredentialsOverlay })
       await root.getByRole('cell', { name: 'Exact host replay rendered', exact: true }).waitFor({ state: 'visible', timeout: 15000 })
       await root.getByText('Compatibility release slot', { exact: true }).waitFor({ state: 'visible', timeout: 15000 })
       await galleryConversation.verifyChoose({ page, renderedRoot: root, dismissCredentialsOverlay })
+      if (USAGE) {
+        const counts = await page.waitForFunction(async () => {
+          const response = await fetch('/api/genui/usage')
+          if (!response.ok) return false
+          const { rows } = await response.json()
+          const totals = {}
+          for (const { metric, count } of rows) totals[metric] = (totals[metric] || 0) + count
+          return totals['action.sent'] && totals
+        }, undefined, { timeout: 15000, polling: 500 })
+        const totals = await counts.jsonValue()
+        assert.equal(totals['action.sent'], 1)
+        assert.equal(totals['card.interacted'], 1)
+        assert.ok(totals['card.inline'] >= 1 && totals['component.button'] >= 1)
+        assert.ok(totals['assistant.with_fence'] >= 1)
+        log('✓ Owner read persisted assistant, card, button and action counters from installed GenUI')
+      }
       assert.deepEqual(pageErrors, [], 'Compatibility conversation must not emit page errors')
       await cleanup()
       console.log(`PASS ${publishedHost.hostVersion}: installed tarball, real assistant table and schedule, exactly one action round-trip`)

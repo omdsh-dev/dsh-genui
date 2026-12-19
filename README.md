@@ -318,12 +318,15 @@ CI checks prompt assembly and a real Web conversation with the packed plugin on 
 
 ### Advanced Profile Configurations
 
+Enable **Settings → GenUI → Local usage statistics** to inspect 30 days of daily counts and export CSV or JSON as the owner. Collection is off by default and stays on the current DSH host. See the [owner API, CLI and optional self-hosted aggregation guide](docs/usage.md).
+
 To customize plugin behaviors, add configurations under `cordis.patch.yml` in your profile:
 
 ```yaml
 - id: genui
   name: '@changfenhuang/dsh-genui'
   config:
+    usageStats: false
     renderUiTool: false   # Disable registering the render_ui tool card (fences and panel remain active)
     fenceFeedback: false  # Disable automatic same-turn steer correction on malformed fences
     fenceSection: full    # full (default), minimal, strict, or false

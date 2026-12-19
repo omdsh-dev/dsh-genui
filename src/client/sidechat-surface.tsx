@@ -1,4 +1,5 @@
 /** 显式侧聊接入，不伪装成主会话消息行。 */
+import { trackSend } from './usage.ts'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { GenuiActionContext } from './action-context.ts'
@@ -171,12 +172,10 @@ export function mountSidechatSurface(surface: SidechatSurface): () => void {
           <GenuiActionContext.Provider value={(action, payload) => {
             if (!active || surface.root.getAttribute('data-genui-surface') !== surface.source
               || mounts.get(block)?.root !== ownedRoot || !surface.root.contains(block)) return
-            void surface.sendPrompt(`[genui-action] ${action} ${JSON.stringify(payload)}`).catch(() => {
-              // 传输错误由 provider 处理，动作不会发送到主会话。
-            })
+            trackSend('sidechat', () => surface.sendPrompt(`[genui-action] ${action} ${JSON.stringify(payload)}`))
           }}>
             <ErrorBoundary key={stateKey} label="sidechat dsh-ui fence">
-              <ExportableGenuiBlock spec={spec} stateKey={stateKey}
+              <ExportableGenuiBlock usageSurface="sidechat" spec={spec} stateKey={stateKey}
                 {...(state.initial === null ? {} : { initialState: state.initial })}
                 onStateChange={state.capture} animateEntrance={false} />
             </ErrorBoundary>

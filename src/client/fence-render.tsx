@@ -3,6 +3,7 @@
  * An unrepairable body returns `null` so the stock code block stays visible,
  * with {@link FenceDiagnostic} mounted above it (issue #158).
  */
+import { track, firstObservation } from './usage.ts'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type Key, type ReactNode } from 'react'
 import { CodeBlock } from '@deepseek-ai/dsh-client-ui-primitives'
 import { codeBlockLabels } from './primitive-labels.ts'
@@ -160,6 +161,8 @@ function FencePanelPublisher({ sessionId, sourceId, order, spec, raw }: {
       mode: spec.append === true ? 'append' : 'replace',
       spec,
     })
+    if (status === 'accepted') track(spec.append ? 'panel.append' : 'panel.replace')
+    if (status === 'invalid' || status === 'overflow') track('panel.rejected')
     if (status === 'overflow') diagnosePanelBudget(sessionId, sourceId)
   }, [sessionId, sourceId, order, spec])
   if (error === null) return null
@@ -203,7 +206,7 @@ function renderInlineFence(key: Key, context: GenuiFenceContext | undefined, spe
     // tells the user something was wrong — only an unrecoverable body keeps
     // the red diagnostic.
     <ErrorBoundary key={JSON.stringify([sessionId, key])} label={t('err.boundary.fence')}>
-      <ExportableGenuiBlock spec={spec} sessionId={context?.source ? sessionId : undefined} animateEntrance={context?.source === undefined} stateKey={stateKey} exportEnabled={context?.source !== undefined} />
+      <ExportableGenuiBlock usageSurface="inline" spec={spec} sessionId={context?.source ? sessionId : undefined} animateEntrance={context?.source === undefined} stateKey={stateKey} exportEnabled={context?.source !== undefined} />
     </ErrorBoundary>
   )
 }
@@ -216,7 +219,20 @@ function renderInlineFence(key: Key, context: GenuiFenceContext | undefined, spe
  * Shared verbatim by both channels.
  */
 export function renderResolvedFenceNode(raw: string, key: Key, context?: GenuiFenceContext): ReactNode | null {
-  const spec = resolveGenuiSpec(raw, context)
+  const resolution = resolveFence(raw, { settled: context?.source !== undefined })
+  const { spec, processed } = resolution
+  const source = context?.source
+  const session = context?.sessionId
+  if (source && session && firstObservation('fence', () => fenceStateKey(session, source.id, raw))) {
+    if (spec === null) {
+      track(resolution.unconsumedText !== undefined ? 'fence.trailing' : processed ? 'fence.invalid_spec' : 'fence.invalid_json')
+    } else {
+      track(spec.panel ? 'fence.panel' : 'fence.inline')
+      if (!isCompleteJson(raw)) track('fence.syntax_recovered')
+      if (processed && (processed.errors.length || processed.declaredNativeCount > processed.renderedNativeCount)) track('fence.partial')
+      if (processed?.warnings.length) track('fence.warning')
+    }
+  }
   if (spec === null) return null
   if (spec.panel === true) {
     // Publish only with a settled stable source — streaming/identity-less

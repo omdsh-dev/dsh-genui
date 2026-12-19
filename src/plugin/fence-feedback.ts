@@ -25,6 +25,7 @@
  * @module @changfenhuang/dsh-genui/plugin/fence-feedback
  */
 
+import type { CountHost } from '../shared/usage.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -557,7 +558,7 @@ function flagText(flag: Flag | undefined, fallback: boolean): boolean {
   return typeof flag === 'function' ? flag() : flag ?? fallback
 }
 
-export function installFenceFeedback(ctx: Context, enabled: Flag, renderUiToolEnabled: Flag = true): void {
+export function installFenceFeedback(ctx: Context, enabled: Flag, renderUiToolEnabled: Flag = true, count?: CountHost): void {
   const sessions = new Map<string, SessionFeedback>()
   const stateOf = (sessionId: string): SessionFeedback => {
     let state = sessions.get(sessionId)
@@ -592,7 +593,7 @@ export function installFenceFeedback(ctx: Context, enabled: Flag, renderUiToolEn
     state.currentTurn = turn
   }
 
-  const observeEvent = (session: Session, event: SessionEvent): void => {
+  const observeEvent = (session: Session, event: SessionEvent, live = false): void => {
     const sessionId = String(session.id)
     if (event.type === 'turn/start') {
       // The formal turn boundary: whatever happened in the previous turn is
@@ -612,7 +613,15 @@ export function installFenceFeedback(ctx: Context, enabled: Flag, renderUiToolEn
       state.isSubagent = session.header.parentSession !== undefined
       // Fences are read from the BODY only: a draft in the reasoning block is not
       // a delivery and must not become one.
-      state.text = state.validatedThisTurn || extractDshUiFences(text).length > 0 ? text : ''
+      const fences = extractDshUiFences(text).length
+      if (live && !state.isSubagent && text.trim()) {
+        count?.('assistant.message')
+        if (fences) {
+          count?.('assistant.with_fence')
+          count?.('assistant.fences', fences)
+        }
+      }
+      state.text = state.validatedThisTurn || fences > 0 ? text : ''
       // Delivery is sticky for the turn: once a body text exists, the turn has
       // answered and must never be corrected into publishing again. A
       // `render_ui` call in the content proves nothing here — its result does.
@@ -680,7 +689,7 @@ export function installFenceFeedback(ctx: Context, enabled: Flag, renderUiToolEn
   ctx.on('session/event', (session, event) => {
     // 服务注入是异步的；首条实时事件也先接管历史，避免丢失旧纠错次数。
     restoreHistory(session)
-    observeEvent(session, event)
+    observeEvent(session, event, true)
   })
   ctx.on('session/created', restoreHistory)
   const restoreSessions = (sessionCtx: Context): void => {
@@ -734,7 +743,9 @@ export function installFenceFeedback(ctx: Context, enabled: Flag, renderUiToolEn
       const message = createFeedbackMessage(plan.text, agent.session.header.version)
       state.accountedCorrectionMessageIds.add(message.id)
       agent.steer(message)
+      count?.(plan.kind === 'render' ? 'feedback.repair' : 'feedback.delivery')
     } catch (error) {
+      count?.('feedback.failed')
       ctx.logger?.warn?.(`dsh-genui: fence feedback steering failed (${error instanceof Error ? error.message : String(error)})`)
     }
   })

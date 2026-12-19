@@ -96,7 +96,7 @@ function streamHarness(options: { parentSession?: string; enabled?: boolean } = 
   }
 }
 
-function harness(options: { parentSession?: string; enabled?: boolean } = {}): Harness {
+function harness(options: { parentSession?: string; enabled?: boolean; count?: Parameters<typeof installFenceFeedback>[3] } = {}): Harness {
   const listeners = new Map<string, (payload: unknown, ...rest: unknown[]) => unknown>()
   const ctx = {
     logger: { warn: vi.fn() },
@@ -107,7 +107,7 @@ function harness(options: { parentSession?: string; enabled?: boolean } = {}): H
       return () => listeners.delete(name)
     },
   } as unknown as Context
-  installFenceFeedback(ctx, options.enabled ?? true)
+  installFenceFeedback(ctx, options.enabled ?? true, true, options.count)
   const session = {
     id: 'sess-1',
     snapshotEvents: () => [],
@@ -420,6 +420,21 @@ describe('the steered correction message', () => {
 })
 
 describe('installFenceFeedback wiring', () => {
+  it('counts live top-level assistant bodies once, independently of correction settings', () => {
+    const count = vi.fn()
+    const h = harness({ enabled: false, count })
+    h.listeners.get('session/created')?.({
+      id: 'sess-1', header: { id: 'sess-1' }, snapshotEvents: () => [assistantEvent(reply(STAT_GROUP))],
+    })
+    h.emitSession(assistantEvent('  '))
+    h.emitSession(assistantEvent('plain'))
+    h.emitSession(assistantEvent(reply(BROKEN, STAT_GROUP)))
+    harness({ parentSession: 'parent', count }).emitSession(assistantEvent(reply(STAT_GROUP)))
+    expect(count.mock.calls).toEqual([
+      ['assistant.message'], ['assistant.message'], ['assistant.with_fence'], ['assistant.fences', 2],
+    ])
+  })
+
   it('does not steer the same joined components again after a byte-identical replay (#488)', () => {
     const h = harness()
     h.emitSession(userEvent())

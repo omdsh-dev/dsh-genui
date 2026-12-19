@@ -1,0 +1,152 @@
+/** Local, opt-in daily counters. No browser or conversation identity on disk. */
+import { existsSync, mkdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { DatabaseSync } from 'node:sqlite'
+import { CLIENT_METRICS, HOST_METRICS, RETENTION_DAYS, usageCsv, type CountHost, type UsageRow } from '../shared/usage.ts'
+
+const DAY = 86_400_000
+const date = (time: number) => new Date(time).toISOString().slice(0, 10)
+const batchKey = /^[0-9a-f]{32}$/
+
+function parseBatch(body: unknown) {
+  if (!body || typeof body !== 'object' || Object.keys(body).length !== 2) return
+  const { id, counts } = body as Record<string, unknown>
+  if (typeof id !== 'string' || !batchKey.test(id) || !counts || typeof counts !== 'object' || Array.isArray(counts)) return
+  const entries = Object.entries(counts)
+  if (!entries.length || entries.some(([k, n]) => !CLIENT_METRICS.has(k) || !Number.isSafeInteger(n) || n < 1 || n > 10000)) return
+  return { id, entries: entries as [string, number][] }
+}
+
+export function createUsage(enabled: () => boolean,
+  file = join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'genui', 'usage.sqlite'),
+  now = Date.now) {
+  let db: DatabaseSync | undefined
+  let pruned = ''
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const pending = new Map<string, number>()
+  let dropped = 0
+
+  function open(): DatabaseSync {
+    if (!db) {
+      // Lazy lookup keeps the renderer and model tools usable on shells without SQLite.
+      const sqlite = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite') | undefined
+      if (!sqlite) throw new Error('SQLite unavailable')
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+      const handle = new sqlite.DatabaseSync(file)
+      try {
+        handle.exec(`
+          CREATE TABLE IF NOT EXISTS daily (
+            day TEXT NOT NULL, metric TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(day,metric)
+          );
+          CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, day TEXT NOT NULL);
+        `)
+        db = handle
+      } catch (error) {
+        handle.close()
+        throw error
+      }
+    }
+    const today = date(now())
+    if (pruned !== today) {
+      db.prepare('DELETE FROM daily WHERE day < ?').run(date(now() - (RETENTION_DAYS - 1) * DAY))
+      db.prepare('DELETE FROM receipts WHERE day < ?').run(date(now() - DAY))
+      pruned = today
+    }
+    return db
+  }
+
+  function write(entries: [string, number][], id?: string): void {
+    const handle = open()
+    const day = date(now())
+    handle.exec('BEGIN IMMEDIATE')
+    try {
+      const fresh = !id || handle.prepare('INSERT OR IGNORE INTO receipts VALUES (?, ?)').run(id, day).changes === 1
+      if (fresh) {
+        const add = handle.prepare('INSERT INTO daily VALUES (?, ?, ?) ON CONFLICT(day,metric) DO UPDATE SET count=count+excluded.count')
+        for (const [metric, value] of entries) add.run(day, metric, value)
+      }
+      handle.exec('COMMIT')
+    } catch (error) {
+      handle.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  function flush(): void {
+    clearTimeout(timer)
+    timer = undefined
+    if (!pending.size) return
+    try {
+      if (enabled()) write([...pending])
+    } catch {
+      for (const count of pending.values()) dropped += count
+    } finally {
+      pending.clear()
+    }
+  }
+
+  const count: CountHost = (metric, amount = 1) => {
+    if (!enabled() || !HOST_METRICS.includes(metric) || !Number.isSafeInteger(amount) || amount < 1) return
+    pending.set(metric, (pending.get(metric) ?? 0) + amount)
+    timer ??= setTimeout(flush, 1000)
+    timer.unref?.()
+  }
+
+  async function handler(req: IncomingMessage, res: ServerResponse, peer?: { principal?: { kind?: string } }) {
+    const reply = (status: number, data: unknown) => {
+      res.writeHead(status, { 'cache-control': 'no-store', 'content-type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify(data))
+    }
+    if (peer?.principal?.kind !== 'owner') return reply(403, { error: 'owner-required' })
+    try {
+      const params = new URL(req.url ?? '/', 'http://localhost').searchParams
+      if (req.method === 'GET') {
+        if (params.has('status')) return reply(200, { enabled: enabled() })
+        const days = Number(params.get('days') ?? RETENTION_DAYS)
+        if (!Number.isInteger(days) || days < 1 || days > RETENTION_DAYS) return reply(400, { error: 'invalid-days' })
+        flush()
+        const rows = !db && !existsSync(file) ? [] : open().prepare('SELECT day,metric,count FROM daily WHERE day BETWEEN ? AND ? ORDER BY day,metric')
+          .all(date(now() - (days - 1) * DAY), date(now())) as unknown as UsageRow[]
+        if (params.get('format') === 'csv') {
+          res.writeHead(200, {
+            'cache-control': 'no-store', 'content-type': 'text/csv; charset=utf-8',
+            'content-disposition': 'attachment; filename="genui-usage.csv"',
+          })
+          res.end(usageCsv(rows))
+          return
+        }
+        return reply(200, { version: 1, enabled: enabled(), days, dropped, rows })
+      }
+      if (req.method === 'DELETE') {
+        if (req.headers['x-genui-confirm'] !== 'clear') return reply(400, { error: 'confirmation-required' })
+        if (db || existsSync(file)) open().exec('DELETE FROM daily')
+        pending.clear()
+        dropped = 0
+        return reply(200, { cleared: true })
+      }
+      if (req.method !== 'POST') return reply(405, { error: 'method-not-allowed' })
+      if (!enabled()) return reply(403, { error: 'disabled' })
+      if (req.headers['content-type'] !== 'application/json') return reply(415, { error: 'expected-json' })
+      const chunks: Buffer[] = []
+      let size = 0
+      for await (const chunk of req) {
+        const buf = Buffer.from(chunk)
+        size += buf.length
+        if (size > 16384) return reply(413, { error: 'too-large' })
+        chunks.push(buf)
+      }
+      let batch
+      try { batch = parseBatch(JSON.parse(Buffer.concat(chunks).toString())) } catch { /* invalid JSON */ }
+      if (!batch) return reply(400, { error: 'invalid-batch' })
+      if (!enabled()) return reply(403, { error: 'disabled' })
+      write(batch.entries, batch.id)
+      return reply(200, { accepted: true })
+    } catch {
+      return reply(503, { error: 'usage-unavailable' })
+    }
+  }
+
+  return { count, handler, close() { flush(); db?.close(); db = undefined } }
+}
