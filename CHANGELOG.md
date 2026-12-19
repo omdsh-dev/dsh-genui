@@ -8,6 +8,10 @@
 - 新增 `customPrompt`（上限 1200 字符）与 `promptMode`（`append` 默认 / `override`），可追加或整段替换 `genui:fence` 注入段；`append` 模式按 3400 字符总预算兜底裁剪，`fenceSection: false` 时自定义提示词不注入。
 - 新增图形化设置页：通过宿主 `settings.section` + `configForms` 挂载（DSH 0.3+，设置 → GenUI），可编辑 `fenceSection`（含 `strict`）/`renderUiTool`/`fenceFeedback`/`customPrompt`/`promptMode`；Host 导出 schemastery `Config` 且全部字段 `.volatile()`，保存持久化到 profile patch 并实时生效，无需重启。旧宿主无 `configForms` 时设置页静默不挂载，围栏渲染不受影响。
 
+### 修复
+
+- 修复本地旧版 `genui` 技能的字段说明挤掉自定义提示词的问题。追加和覆盖模式均优先保留自定义内容，`{{fieldId}}` 等示例按原文传递。
+
 ## [0.18.2]
 
 ### 使用指导

@@ -40,6 +40,7 @@ import {
   LOAD_GENUI_SKILL,
   RENDER_UI_TOOL_GUIDANCE,
   composeFenceText,
+  composeReferenceText,
 } from '../shared/fence-prompt.ts'
 import { Config, resolveConfig, type GenuiPluginConfig } from './config.ts'
 
@@ -274,6 +275,7 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   ctx.systemPrompt.section({
     name: 'genui:fence',
     order: ctx.systemPrompt.getSectionOrder('STRUCTURED_OUTPUT'),
+    interpolate: false,
     text: () => FENCE_PLACEHOLDER,
   })
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
@@ -309,8 +311,9 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
     const renderUiToolEnabled = cfg.renderUiTool
     const referenceEnabled = cfg.fenceSection !== false
       || (renderUiToolEnabled && schemas.some(tool => tool.name === 'render_ui'))
-    const referenceText = !referenceEnabled ? '' : skillAvailable ? referenceUpdate : GENUI_QUICK_REFERENCE
-    const fenceText = composeFenceText(cfg, { skillAvailable, referenceUpdate })
+    const options = { skillAvailable, referenceUpdate }
+    const fenceText = composeFenceText(cfg, options)
+    const referenceText = referenceEnabled ? composeReferenceText(options, fenceText) : ''
     return {
       ...assembly,
       sections: assembly.sections.flatMap(section => {
