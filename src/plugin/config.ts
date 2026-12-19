@@ -27,6 +27,19 @@ import {
   type PromptMode,
 } from '../shared/prompt-limits.ts'
 import { fitPromptText } from '../shared/fence-prompt.ts'
+import {
+  DEFAULT_MERMAID_HEIGHT,
+  DEFAULT_MERMAID_HEIGHT_MODE,
+  DEFAULT_MERMAID_MAX_WIDTH,
+  DEFAULT_MERMAID_OVERFLOW,
+  MAX_MERMAID_HEIGHT,
+  MAX_MERMAID_MAX_WIDTH,
+  MIN_MERMAID_HEIGHT,
+  MIN_MERMAID_MAX_WIDTH,
+  normalizeMermaidSize,
+  type MermaidHeightMode,
+  type MermaidOverflowMode,
+} from '../shared/mermaid-size.ts'
 
 /**
  * Plugin config as passed by the host or written in `cordis.patch.yml`.
@@ -55,6 +68,15 @@ export interface GenuiPluginConfig {
 
   /** 自定义提示词的注入方式：append（默认，追加在基础段后）或 override（整段替换）。 */
   promptMode?: PromptMode
+
+  /** Mermaid 卡片高度模式：auto（默认，不限制高度，完整展示整图）或 fixed（固定高度视口）。 */
+  mermaidHeightMode?: MermaidHeightMode
+  /** auto 时为显示高度上限（超出等比缩小），fixed 时为固定视口高度；范围 200–2000，默认 520。 */
+  mermaidHeight?: number
+  /** 仅 fixed 模式生效：scroll（卡片内滚动条，默认）或 scale（整图缩小塞进视口）。 */
+  mermaidOverflow?: MermaidOverflowMode
+  /** Mermaid 卡片最大显示宽度；窄图保持自然尺寸，不放大。范围 240–1600，默认 720。 */
+  mermaidMaxWidth?: number
 }
 
 /** Fully resolved configuration in effect for one read. */
@@ -64,6 +86,10 @@ export interface ResolvedGenuiConfig {
   readonly fenceFeedback: boolean
   readonly customPrompt: string
   readonly promptMode: PromptMode
+  readonly mermaidHeightMode: MermaidHeightMode
+  readonly mermaidHeight: number
+  readonly mermaidOverflow: MermaidOverflowMode
+  readonly mermaidMaxWidth: number
 }
 
 /** Schemastery schema for the plugin row, exported as `Config` for the host. */
@@ -73,6 +99,10 @@ export const Config = z.object({
   fenceFeedback: z.boolean().default(true).volatile(),
   customPrompt: z.string().max(MAX_CUSTOM_PROMPT_CHARS).default('').volatile(),
   promptMode: z.union([z.const('append'), z.const('override')]).default(DEFAULT_PROMPT_MODE).volatile(),
+  mermaidHeightMode: z.union([z.const('auto'), z.const('fixed')]).default(DEFAULT_MERMAID_HEIGHT_MODE).volatile(),
+  mermaidHeight: z.number().min(MIN_MERMAID_HEIGHT).max(MAX_MERMAID_HEIGHT).default(DEFAULT_MERMAID_HEIGHT).volatile(),
+  mermaidOverflow: z.union([z.const('scroll'), z.const('scale')]).default(DEFAULT_MERMAID_OVERFLOW).volatile(),
+  mermaidMaxWidth: z.number().min(MIN_MERMAID_MAX_WIDTH).max(MAX_MERMAID_MAX_WIDTH).default(DEFAULT_MERMAID_MAX_WIDTH).volatile(),
 })
 
 interface VolatileRef<T> { get(): T }
@@ -109,12 +139,22 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
     : DEFAULT_PROMPT_MODE
   const rawPrompt = readField(source.customPrompt, '')
   const customPrompt = typeof rawPrompt === 'string' ? fitPromptText(rawPrompt, MAX_CUSTOM_PROMPT_CHARS) : ''
+  const mermaid = normalizeMermaidSize({
+    mermaidHeightMode: readField(source.mermaidHeightMode, DEFAULT_MERMAID_HEIGHT_MODE),
+    mermaidHeight: readField(source.mermaidHeight, DEFAULT_MERMAID_HEIGHT),
+    mermaidOverflow: readField(source.mermaidOverflow, DEFAULT_MERMAID_OVERFLOW),
+    mermaidMaxWidth: readField(source.mermaidMaxWidth, DEFAULT_MERMAID_MAX_WIDTH),
+  })
   return {
     fenceSection,
     renderUiTool: readField(source.renderUiTool, true) !== false,
     fenceFeedback: readField(source.fenceFeedback, true) !== false,
     customPrompt,
     promptMode,
+    mermaidHeightMode: mermaid.mode,
+    mermaidHeight: mermaid.height,
+    mermaidOverflow: mermaid.overflow,
+    mermaidMaxWidth: mermaid.maxWidth,
   }
 }
 
@@ -125,4 +165,8 @@ export const DEFAULT_GENUI_CONFIG: ResolvedGenuiConfig = {
   fenceFeedback: true,
   customPrompt: '',
   promptMode: DEFAULT_PROMPT_MODE,
+  mermaidHeightMode: DEFAULT_MERMAID_HEIGHT_MODE,
+  mermaidHeight: DEFAULT_MERMAID_HEIGHT,
+  mermaidOverflow: DEFAULT_MERMAID_OVERFLOW,
+  mermaidMaxWidth: DEFAULT_MERMAID_MAX_WIDTH,
 }

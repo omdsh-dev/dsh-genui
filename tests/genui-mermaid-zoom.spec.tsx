@@ -8,6 +8,8 @@
  * 「弹层不得触发第二次 Mermaid 渲染」这条性能红线（上游 #443）。
  */
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const { renderMermaidMock } = vi.hoisted(() => ({ renderMermaidMock: vi.fn() }))
@@ -26,7 +28,30 @@ afterEach(() => {
   cleanup()
   renderMermaidMock.mockReset()
   vi.restoreAllMocks()
+  delete (document as unknown as Record<string, unknown>).fullscreenElement
+  delete (document as unknown as Record<string, unknown>).exitFullscreen
+  delete (Element.prototype as unknown as Record<string, unknown>).requestFullscreen
 })
+
+/** jsdom 没有全屏 API：只补上按钮会调用的那三个成员与 fullscreenchange 事件。 */
+function mockFullscreen() {
+  let current: Element | null = null
+  const exit = vi.fn(() => {
+    current = null
+    document.dispatchEvent(new Event('fullscreenchange'))
+    return Promise.resolve()
+  })
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => current })
+  Object.defineProperty(document, 'exitFullscreen', { configurable: true, value: exit })
+  const request = vi.fn(function (this: Element) {
+    current = this
+    document.dispatchEvent(new Event('fullscreenchange'))
+    return Promise.resolve()
+  })
+  // 真实浏览器里 requestFullscreen 在 Element.prototype 上，jsdom 没有。
+  Object.defineProperty(Element.prototype, 'requestFullscreen', { configurable: true, value: request })
+  return { request, exit }
+}
 
 async function ready(svg: string = SVG_A) {
   renderMermaidMock.mockResolvedValue(svg)
@@ -260,5 +285,116 @@ describe('Mermaid click-to-zoom', () => {
     expect(dialog(view).querySelector('svg')).toBeNull()
     fireEvent.click(opener(view))
     expect(dialog(view).querySelector('svg')?.textContent).toContain('B')
+  })
+
+  it('工具栏多出全屏按钮；环境不支持全屏时禁用并说明原因', async () => {
+    const view = await ready()
+    fireEvent.click(opener(view))
+    const pane = dialog(view)
+    expect([...pane.querySelectorAll('button')].map(b => b.getAttribute('aria-label')))
+      .toEqual(['缩小', '放大', '重置', '全屏查看', '关闭图表预览'])
+    const fullscreen = pane.querySelector<HTMLButtonElement>('button[aria-label="全屏查看"]')!
+    expect(fullscreen.disabled).toBe(true)
+    expect(fullscreen.title).toBe('当前环境不支持全屏')
+    expect(fullscreen.textContent).toBe('全屏')
+  })
+
+  it('点击全屏进入原生全屏，Esc 先退出全屏而不关闭，再按 Esc 才关闭', async () => {
+    const { request, exit } = mockFullscreen()
+    const view = await ready()
+    fireEvent.click(opener(view))
+    const pane = dialog(view)
+    const button = pane.querySelector<HTMLButtonElement>('button[aria-label="全屏查看"]')!
+    const shell = pane.querySelector<HTMLElement>('[data-genui-mermaid-shell]')!
+    expect(button.disabled).toBe(false)
+
+    fireEvent.click(button)
+    await waitFor(() => expect(document.fullscreenElement).toBe(shell))
+    expect(request).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(pane.querySelector('button[aria-label="退出全屏"]')).not.toBeNull())
+    expect(shell.className).toContain('fullscreen')
+    expect(shell.querySelector(':scope > p')?.textContent).toBe('滚轮缩放 · 拖拽平移 · Esc 退出全屏')
+    expect(document.activeElement).toBe(pane.querySelector('button[aria-label="退出全屏"]'))
+
+    fireEvent.keyDown(pane, { key: 'Escape' })
+    expect(exit).toHaveBeenCalledTimes(1)
+    expect(document.fullscreenElement).toBeNull()
+    expect(pane.hasAttribute('open')).toBe(true)
+    await waitFor(() => expect(pane.querySelector('button[aria-label="全屏查看"]')).not.toBeNull())
+    expect(shell.className).not.toContain('fullscreen')
+
+    fireEvent.keyDown(pane, { key: 'Escape' })
+    expect(pane.hasAttribute('open')).toBe(false)
+    expect(document.activeElement).toBe(opener(view))
+  })
+
+  it('全屏下再点按钮退出全屏，cancel 只退出全屏，关闭按钮先退出全屏再关闭', async () => {
+    const { exit } = mockFullscreen()
+    const view = await ready()
+    const button = opener(view)
+    fireEvent.click(button)
+    const pane = dialog(view)
+    const shell = pane.querySelector<HTMLElement>('[data-genui-mermaid-shell]')!
+
+    fireEvent.click(pane.querySelector('button[aria-label="全屏查看"]')!)
+    await waitFor(() => expect(pane.querySelector('button[aria-label="退出全屏"]')).not.toBeNull())
+    fireEvent.click(pane.querySelector('button[aria-label="退出全屏"]')!)
+    await waitFor(() => expect(document.fullscreenElement).toBeNull())
+    expect(exit).toHaveBeenCalledTimes(1)
+    expect(pane.hasAttribute('open')).toBe(true)
+    await waitFor(() => expect(pane.querySelector('button[aria-label="全屏查看"]')).not.toBeNull())
+
+    fireEvent.click(pane.querySelector('button[aria-label="全屏查看"]')!)
+    await waitFor(() => expect(document.fullscreenElement).toBe(shell))
+    fireEvent.click(pane.querySelector('button[aria-label="关闭图表预览"]')!)
+    await waitFor(() => expect(pane.hasAttribute('open')).toBe(false))
+    expect(document.fullscreenElement).toBeNull()
+    expect(document.activeElement).toBe(button)
+
+    fireEvent.click(button)
+    fireEvent.click(pane.querySelector('button[aria-label="全屏查看"]')!)
+    await waitFor(() => expect(document.fullscreenElement).toBe(shell))
+    const cancel = new Event('cancel', { cancelable: true })
+    fireEvent(pane, cancel)
+    expect(cancel.defaultPrevented).toBe(true)
+    // 全屏下的取消意图是先退出全屏，不关闭预览。
+    await waitFor(() => expect(document.fullscreenElement).toBeNull())
+    expect(pane.hasAttribute('open')).toBe(true)
+    await waitFor(() => expect(pane.querySelector('button[aria-label="全屏查看"]')).not.toBeNull())
+    fireEvent(pane, new Event('cancel', { cancelable: true }))
+    await waitFor(() => expect(pane.hasAttribute('open')).toBe(false))
+    expect(document.activeElement).toBe(button)
+  })
+
+  it('浏览器拒绝全屏请求时保持普通布局，不抛错', async () => {
+    const request = vi.fn(() => Promise.reject(new Error('denied')))
+    Object.defineProperty(Element.prototype, 'requestFullscreen', { configurable: true, value: request })
+    const view = await ready()
+    fireEvent.click(opener(view))
+    const pane = dialog(view)
+    const button = pane.querySelector<HTMLButtonElement>('button[aria-label="全屏查看"]')!
+    expect(button.disabled).toBe(false)
+    fireEvent.click(button)
+    await waitFor(() => expect(pane.querySelector('button[aria-label="全屏查看"]')).not.toBeNull())
+    expect(pane.querySelector('[data-genui-mermaid-shell]')?.className).not.toContain('fullscreen')
+  })
+
+  it('卡片直接完整展示长图：不设高度上限、不内部滚动，并重置宿主继承的断词', () => {
+    // jsdom 不算 CSS module 布局，规则契约直接读源文件。
+    const css = readFileSync(join(process.cwd(), 'src/client/blocks/mermaid-zoom.module.css'), 'utf8')
+    const rule = (selector: string): string => {
+      const match = new RegExp(`(?:^|\\n)${selector.replace(/[.]/g, '\\.')}\\s*\\{([^}]*)\\}`).exec(css)
+      if (match === null) throw new Error(`缺少规则 ${selector}`)
+      return match[1]!
+    }
+    // 卡片自身不再限高或滚动；fixed 模式的限高/滚动/缩放由 .frame 的内联样式驱动。
+    expect(rule('.diagram')).not.toMatch(/max-height:\s*\d+px|overflow:\s*(auto|scroll|hidden)/)
+    // 宿主 .markdown { overflow-wrap: anywhere } 会继承进 foreignObject，导致 Mermaid
+    // 按测量结果绘制的标签二次折行被裁；卡片根与放大舞台都必须恢复 normal。
+    const reset = /(?:^|\n)\.host,\s*\.surface\s*\{([^}]*)\}/.exec(css)
+    expect(reset?.[1]).toMatch(/overflow-wrap:\s*normal/)
+    expect(reset?.[1]).toMatch(/word-break:\s*normal/)
+    // will-change: transform 会把放大层钉成初始尺寸的独立合成层，放大只是拉伸旧纹理。
+    expect(rule('.surface')).not.toMatch(/will-change/)
   })
 })

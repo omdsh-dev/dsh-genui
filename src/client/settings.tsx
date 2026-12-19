@@ -24,6 +24,17 @@ import {
   type PromptMode,
 } from '../shared/prompt-limits.ts'
 import { customPromptCapacity } from '../shared/fence-prompt.ts'
+import {
+  isValidMermaidSize,
+  MAX_MERMAID_HEIGHT,
+  MAX_MERMAID_MAX_WIDTH,
+  MIN_MERMAID_HEIGHT,
+  MIN_MERMAID_MAX_WIDTH,
+  normalizeMermaidSize,
+  type MermaidHeightMode,
+  type MermaidOverflowMode,
+} from '../shared/mermaid-size.ts'
+import { bindMermaidSizeConfig } from './mermaid-config.ts'
 import styles from './settings.module.css'
 
 /** Minimal structural view of the host's shared config form. */
@@ -44,13 +55,17 @@ export type PathOp =
   | { op: 'set'; path: string[]; value: unknown }
   | { op: 'unset'; path: string[] }
 
-/** The five editable fields, resolved for rendering. */
+/** The editable fields, resolved for rendering. */
 export interface GenuiSettingsValue {
   fenceSection: FenceSection
   renderUiTool: boolean
   fenceFeedback: boolean
   customPrompt: string
   promptMode: PromptMode
+  mermaidHeightMode: MermaidHeightMode
+  mermaidHeight: number
+  mermaidOverflow: MermaidOverflowMode
+  mermaidMaxWidth: number
 }
 
 /** Normalize a raw host value into the page's draft shape. */
@@ -58,12 +73,17 @@ export function settingsValueOf(raw: Record<string, unknown> | undefined): Genui
   const section = raw?.fenceSection
   const mode = raw?.promptMode
   const prompt = raw?.customPrompt
+  const mermaid = normalizeMermaidSize(raw)
   return {
     fenceSection: (FENCE_SECTIONS as readonly unknown[]).includes(section) ? section as FenceSection : DEFAULT_FENCE_SECTION,
     renderUiTool: raw?.renderUiTool !== false,
     fenceFeedback: raw?.fenceFeedback !== false,
     customPrompt: typeof prompt === 'string' ? prompt : '',
     promptMode: (PROMPT_MODES as readonly unknown[]).includes(mode) ? mode as PromptMode : DEFAULT_PROMPT_MODE,
+    mermaidHeightMode: mermaid.mode,
+    mermaidHeight: mermaid.height,
+    mermaidOverflow: mermaid.overflow,
+    mermaidMaxWidth: mermaid.maxWidth,
   }
 }
 
@@ -77,7 +97,7 @@ export type GenuiSettingsDraft = Partial<GenuiSettingsValue>
  */
 export function settingsOps(current: GenuiSettingsValue, next: GenuiSettingsValue): PathOp[] {
   const ops: PathOp[] = []
-  for (const key of ['fenceSection', 'renderUiTool', 'fenceFeedback', 'customPrompt', 'promptMode'] as const) {
+  for (const key of ['fenceSection', 'renderUiTool', 'fenceFeedback', 'customPrompt', 'promptMode', 'mermaidHeightMode', 'mermaidHeight', 'mermaidOverflow', 'mermaidMaxWidth'] as const) {
     if (current[key] !== next[key]) ops.push({ op: 'set', path: [key], value: next[key] })
   }
   return ops
@@ -122,6 +142,7 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
   const value: GenuiSettingsValue = { ...saved, ...draft }
   const dirty = draft !== undefined && settingsOps(saved, value).length > 0
   const check = checkPrompt(value)
+  const sizeValid = isValidMermaidSize({ height: value.mermaidHeight, maxWidth: value.mermaidMaxWidth })
   const ready = snapshot.status === 'ready'
   const writable = snapshot.writable
   const disabled = !ready || !writable || state.phase === 'saving'
@@ -136,7 +157,7 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
   }
 
   const save = (): void => {
-    if (!dirty || !check.ok || disabled) return
+    if (!dirty || !check.ok || !sizeValid || disabled) return
     setState({ phase: 'saving' })
     const ops = settingsOps(saved, value)
     void form.mutate(ops, snapshot.revision).then((ok) => {
@@ -294,8 +315,99 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
         <p className={styles.hint}>{t('settings.promptEffective', { count: value.customPrompt.trim().length > 0 && value.fenceSection !== false ? 1 : 0 })}</p>
       </section>
 
+      <section className={styles.section} aria-labelledby="genui-settings-mermaid">
+        <h3 id="genui-settings-mermaid" className={styles.sectionTitle}>{t('settings.mermaidTitle')}</h3>
+        <p className={styles.hint}>{t('settings.mermaidHint')}</p>
+        <div className={styles.modes} role="radiogroup" aria-labelledby="genui-settings-mermaid">
+          {([
+            { value: 'auto' as const, label: t('settings.mermaidMode.auto'), desc: t('settings.mermaidMode.autoDesc') },
+            { value: 'fixed' as const, label: t('settings.mermaidMode.fixed'), desc: t('settings.mermaidMode.fixedDesc') },
+          ]).map(option => (
+            <label key={option.value} className={styles.mode}>
+              <input
+                type="radio"
+                name="genui-mermaid-height-mode"
+                value={option.value}
+                checked={value.mermaidHeightMode === option.value}
+                disabled={disabled}
+                onChange={() => edit('mermaidHeightMode', option.value)}
+              />
+              <span className={styles.tierText}>
+                <span className={styles.tierLabel}>{option.label}</span>
+                <span className={styles.tierDesc}>{option.desc}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <div className={styles.row}>
+          <label className={styles.rowText} htmlFor="genui-settings-mermaid-height">
+            <span className={styles.rowLabel}>{t('settings.mermaidHeightLabel')}</span>
+            <span className={styles.hint}>{t('settings.mermaidHeightHint', { min: MIN_MERMAID_HEIGHT, max: MAX_MERMAID_HEIGHT })}</span>
+          </label>
+          <input
+            id="genui-settings-mermaid-height"
+            className={`${styles.number} ${sizeValid ? '' : styles.invalid}`}
+            type="number"
+            inputMode="numeric"
+            min={MIN_MERMAID_HEIGHT}
+            max={MAX_MERMAID_HEIGHT}
+            step={10}
+            value={Number.isFinite(value.mermaidHeight) ? value.mermaidHeight : ''}
+            disabled={disabled || value.mermaidHeightMode !== 'fixed'}
+            aria-invalid={!sizeValid}
+            onChange={(event: ChangeEvent<HTMLInputElement>) => edit('mermaidHeight', event.target.value === '' ? Number.NaN : Number(event.target.value))}
+          />
+        </div>
+        {value.mermaidHeightMode !== 'fixed' ? (
+          <p className={styles.hint} id="genui-settings-mermaid-height-note">{t('settings.mermaidHeightAutoNote')}</p>
+        ) : null}
+        <div className={styles.row}>
+          <label className={styles.rowText} htmlFor="genui-settings-mermaid-max-width">
+            <span className={styles.rowLabel}>{t('settings.mermaidMaxWidthLabel')}</span>
+            <span className={styles.hint}>{t('settings.mermaidMaxWidthHint', { min: MIN_MERMAID_MAX_WIDTH, max: MAX_MERMAID_MAX_WIDTH })}</span>
+          </label>
+          <input
+            id="genui-settings-mermaid-max-width"
+            className={`${styles.number} ${sizeValid ? '' : styles.invalid}`}
+            type="number"
+            inputMode="numeric"
+            min={MIN_MERMAID_MAX_WIDTH}
+            max={MAX_MERMAID_MAX_WIDTH}
+            step={20}
+            value={Number.isFinite(value.mermaidMaxWidth) ? value.mermaidMaxWidth : ''}
+            disabled={disabled}
+            aria-invalid={!sizeValid}
+            onChange={(event: ChangeEvent<HTMLInputElement>) => edit('mermaidMaxWidth', event.target.value === '' ? Number.NaN : Number(event.target.value))}
+          />
+        </div>
+        {value.mermaidHeightMode === 'fixed' ? (
+          <div className={styles.modes} role="radiogroup" aria-label={t('settings.mermaidOverflowLabel')}>
+            {([
+              { value: 'scroll' as const, label: t('settings.mermaidOverflow.scroll'), desc: t('settings.mermaidOverflow.scrollDesc') },
+              { value: 'scale' as const, label: t('settings.mermaidOverflow.scale'), desc: t('settings.mermaidOverflow.scaleDesc') },
+            ]).map(option => (
+              <label key={option.value} className={styles.mode}>
+                <input
+                  type="radio"
+                  name="genui-mermaid-overflow"
+                  value={option.value}
+                  checked={value.mermaidOverflow === option.value}
+                  disabled={disabled}
+                  onChange={() => edit('mermaidOverflow', option.value)}
+                />
+                <span className={styles.tierText}>
+                  <span className={styles.tierLabel}>{option.label}</span>
+                  <span className={styles.tierDesc}>{option.desc}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        ) : null}
+        {!sizeValid ? <p className={styles.error} role="alert">{t('settings.mermaidSizeInvalid', { minHeight: MIN_MERMAID_HEIGHT, maxHeight: MAX_MERMAID_HEIGHT, minWidth: MIN_MERMAID_MAX_WIDTH, maxWidth: MAX_MERMAID_MAX_WIDTH })}</p> : null}
+      </section>
+
       <footer className={styles.footer}>
-        <button type="button" className={styles.primary} disabled={disabled || !dirty || !check.ok} onClick={save}>
+        <button type="button" className={styles.primary} disabled={disabled || !dirty || !check.ok || !sizeValid} onClick={save}>
           {state.phase === 'saving' ? t('settings.saving') : t('settings.save')}
         </button>
         <button type="button" className={styles.secondary} disabled={disabled || !dirty} onClick={discard}>
@@ -344,6 +456,8 @@ export function installGenuiSettings(ctx: unknown): void {
     const configForms = scope.get('configForms') as Partial<ConfigFormsLike> | undefined
     if (configForms === undefined || typeof configForms.get !== 'function' || typeof configForms.whileServed !== 'function') return
     const form = configForms.get(GENUI_SETTINGS_NAMESPACE)
+    // Live sizing: cards already on screen follow every committed settings change.
+    scope.effect(() => bindMermaidSizeConfig(form), 'genui: mermaid sizing')
     const slots = scope.slots ?? client.slots
     scope.effect(() => configForms.whileServed!([GENUI_SETTINGS_NAMESPACE], () => slots.inject(
       'settings.section' as never,
@@ -358,4 +472,3 @@ export function installGenuiSettings(ctx: unknown): void {
     )), 'genui: settings section')
   })
 }
-

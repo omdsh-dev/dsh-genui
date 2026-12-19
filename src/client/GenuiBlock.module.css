@@ -1925,15 +1925,15 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 .mermaid {
   overflow-x: auto;
   padding: var(--dsl-g-gap-xs) 0;
-  /* Auto-layout diagrams are drawn at their intrinsic size: a 3-node vertical
-     flowchart is ~130px wide and used to sit at the left edge of a 1000px
-     column as a thumbnail. Centre it and let it fill a readable width. */
-  display: flex;
-  justify-content: center;
+  /* 卡片尺寸策略由子元素 .frame 控制（auto 自然尺寸 / fixed 滚动或缩放）。 */
+  display: block;
 }
 .mermaid svg {
-  /* Tall charts scroll inside the card at their normal aspect ratio. */
-  width: 100%;
+  /* 按 Mermaid 的固有尺寸显示，不放大撑满卡片；卡片尺寸策略（限高/缩放/滚动）
+     由 mermaid-zoom.module.css 中 .frame 上的 data-mermaid-mode /
+     data-mermaid-overflow 规则控制。 */
+  display: block;
+  width: auto;
   max-width: 100%;
   height: auto;
 }

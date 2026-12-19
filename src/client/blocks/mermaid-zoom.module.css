@@ -6,19 +6,50 @@
   outline: none;
 }
 
+/* 宿主消息体（.markdown）会给后代继承 overflow-wrap: anywhere。Mermaid 的
+   HTML 标签按测量结果绘制在 foreignObject 里，再继承这个规则会二次折行并被
+   裁掉；卡片与放大舞台里的 SVG 恢复默认断词。 */
+.host,
+.surface {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
 .frame {
   position: relative;
   width: 100%;
-  max-width: 720px;
+  max-width: min(100%, var(--genui-mermaid-max-width, 720px));
   min-width: 0;
 }
 
 .diagram {
-  display: block;
+  display: flex;
+  justify-content: center;
   width: 100%;
-  max-height: 520px;
-  overflow: auto;
   cursor: zoom-in;
+}
+
+/* 卡片尺寸策略（宿主配置，写在 .frame 的 data 属性上）：
+   - auto：自然尺寸展示，不放大撑满卡片，也不限高；
+   - fixed + scroll：固定视口高度，超出部分在卡片内滚动；
+   - fixed + scale：整图等比缩小塞进固定高度，字太小可点开放大查看。 */
+.frame[data-mermaid-mode='fixed'] {
+  overflow: hidden;
+}
+.frame[data-mermaid-mode='fixed'][data-mermaid-overflow='scroll'] .diagram {
+  height: 100%;
+  overflow-y: auto;
+  align-items: flex-start;
+}
+.frame[data-mermaid-mode='fixed'][data-mermaid-overflow='scale'] .diagram {
+  height: 100%;
+  align-items: center;
+}
+.frame[data-mermaid-mode='fixed'][data-mermaid-overflow='scale'] .diagram svg {
+  width: auto;
+  height: 100%;
+  max-height: 100%;
+  max-width: 100% !important;
 }
 
 /* 卡片里的 SVG 由 GenuiBlock.module.css 的 `.mermaid svg` 约束尺寸。
@@ -83,6 +114,57 @@
   background: rgb(0 0 0 / 65%);
 }
 
+/* 原生全屏作用在 dialog 内的 shell（Chrome 不允许 <dialog> 本身全屏）：
+   shell 进入 top layer 铺满视口，舞台吃掉工具栏与提示之间的剩余高度。 */
+.dialog.fullscreenHost {
+  inset: 0;
+  width: 100vw;
+  max-width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.shell.fullscreen {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  background: var(--dsw-alias-bg-layer-2, var(--dsl-g-surface));
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+.shell.fullscreen .head {
+  flex: none;
+  margin-bottom: 0;
+  padding: var(--dsl-g-gap-sm, 8px) var(--dsl-g-gap-md, 12px);
+}
+
+.shell.fullscreen .stage {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  border-right: 0;
+  border-left: 0;
+  border-radius: 0;
+}
+
+.shell.fullscreen .hint {
+  flex: none;
+  margin: 0;
+  padding: var(--dsl-g-gap-xs, 4px) var(--dsl-g-gap-md, 12px) var(--dsl-g-gap-sm, 8px);
+}
+
 .head {
   display: flex;
   align-items: center;
@@ -124,10 +206,15 @@
   cursor: pointer;
 }
 
-.tool:hover,
+.tool:not(:disabled):hover,
 .close:hover {
   border-color: var(--dsl-g-accent);
   color: var(--dsw-alias-label-primary);
+}
+
+.tool:disabled {
+  opacity: .45;
+  cursor: not-allowed;
 }
 
 .tool:focus-visible,
@@ -166,7 +253,10 @@
   height: 100%;
   max-width: 100%;
   transform-origin: center center;
-  will-change: transform;
+  /* 不能声明 will-change: transform：它会把 surface 提升成独立合成层，
+     按初始 fit 尺寸（约 248x648）栅格化成一张纹理，之后放大 4x/8x
+     只是拉伸这张旧纹理，文字必糊。不声明时浏览器会随 transform 变化
+     按当前尺寸重新栅格化矢量内容。 */
   user-select: none;
 }
 

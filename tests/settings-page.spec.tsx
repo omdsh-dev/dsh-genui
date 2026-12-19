@@ -165,14 +165,60 @@ describe('GenUI settings page', () => {
   })
 
   it('normalizes host values and validates prompts purely', () => {
-    expect(settingsValueOf(undefined)).toEqual({ fenceSection: 'full', renderUiTool: true, fenceFeedback: true, customPrompt: '', promptMode: 'append' })
+    expect(settingsValueOf(undefined)).toEqual({ fenceSection: 'full', renderUiTool: true, fenceFeedback: true, customPrompt: '', promptMode: 'append', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720 })
     expect(settingsValueOf({ fenceSection: 'strict', renderUiTool: false, fenceFeedback: false, customPrompt: 'x', promptMode: 'override' }))
-      .toEqual({ fenceSection: 'strict', renderUiTool: false, fenceFeedback: false, customPrompt: 'x', promptMode: 'override' })
+      .toEqual({ fenceSection: 'strict', renderUiTool: false, fenceFeedback: false, customPrompt: 'x', promptMode: 'override', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720 })
     const base = settingsValueOf(undefined)
     expect(settingsOps(base, { ...base, fenceFeedback: false })).toEqual([{ op: 'set', path: ['fenceFeedback'], value: false }])
     expect(checkPrompt({ ...base, customPrompt: 'ok' })).toEqual({ ok: true })
     expect(checkPrompt({ ...base, fenceSection: false, customPrompt: 'x'.repeat(5000) })).toEqual({ ok: false, reason: 'too-long', length: 5000, capacity: MAX_CUSTOM_PROMPT_CHARS })
     expect(checkPrompt({ ...base, fenceSection: 'strict', customPrompt: 'x'.repeat(300) })).toMatchObject({ ok: false, reason: 'over-capacity' })
+  })
+
+  it('renders Mermaid sizing controls: auto mode disables the height value, fixed mode reveals scroll/scale', async () => {
+    const form = createStubForm()
+    render(<GenuiSettingsPanel form={form} />)
+    const height = document.getElementById('genui-settings-mermaid-height') as HTMLInputElement
+    const width = document.getElementById('genui-settings-mermaid-max-width') as HTMLInputElement
+    expect(height.value).toBe('520')
+    expect(height.disabled).toBe(true)
+    expect(width.value).toBe('720')
+    expect(document.querySelector('input[name="genui-mermaid-overflow"]')).toBeNull()
+    expect(document.querySelector('[data-mermaid-mode]')).toBeNull()
+
+    fireEvent.click(document.querySelector('input[name="genui-mermaid-height-mode"][value="fixed"]')!)
+    expect(height.disabled).toBe(false)
+    const scroll = document.querySelector('input[name="genui-mermaid-overflow"][value="scroll"]') as HTMLInputElement
+    const scale = document.querySelector('input[name="genui-mermaid-overflow"][value="scale"]') as HTMLInputElement
+    expect(scroll.checked).toBe(true)
+    fireEvent.click(scale)
+    fireEvent.change(height, { target: { value: '360' } })
+    fireEvent.change(width, { target: { value: '900' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存' })) })
+    await waitFor(() => expect(form.writes).toHaveLength(1))
+    expect(form.writes[0]!.ops).toEqual([
+      { op: 'set', path: ['mermaidHeightMode'], value: 'fixed' },
+      { op: 'set', path: ['mermaidHeight'], value: 360 },
+      { op: 'set', path: ['mermaidOverflow'], value: 'scale' },
+      { op: 'set', path: ['mermaidMaxWidth'], value: 900 },
+    ])
+    // Switching back to auto keeps the edited value in the draft but disables it and does not submit it as a change.
+    fireEvent.click(document.querySelector('input[name="genui-mermaid-height-mode"][value="auto"]')!)
+    expect((document.getElementById('genui-settings-mermaid-height') as HTMLInputElement).disabled).toBe(true)
+    expect((document.getElementById('genui-settings-mermaid-height') as HTMLInputElement).value).toBe('360')
+    expect(screen.getByText(/不限制高度模式下不会用到高度值/)).toBeTruthy()
+  })
+
+  it('blocks saving out-of-range Mermaid sizes and names the valid ranges', async () => {
+    const form = createStubForm({ mermaidHeightMode: 'fixed' })
+    render(<GenuiSettingsPanel form={form} />)
+    const height = document.getElementById('genui-settings-mermaid-height') as HTMLInputElement
+    fireEvent.change(height, { target: { value: '100' } })
+    expect(screen.getByRole('alert').textContent).toContain('高度需在 200–2000 px')
+    expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(height, { target: { value: '360' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(false)
   })
 })
 
@@ -233,3 +279,6 @@ describe('installGenuiSettings registration', () => {
     expect(() => installGenuiSettings(ctx)).not.toThrow()
   })
 })
+
+
+
