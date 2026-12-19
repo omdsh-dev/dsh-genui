@@ -31,7 +31,7 @@ fenceSection: full。SHOULD 优先直接用最小的合适组件，不必等用�
 - 趋势、占比、多指标关系 → chart / echart / table；单个数字用正文。
 - 课表 → schedule。甘特图 → gantt。
 - 步骤、分支或结构关系 → steps / diagram / mermaid。
-- 自定版式、图形或操作 → visual（HTML / SVG / JS），如票面、界面预览、小工具。
+- 自定版式、图形或操作 → visual（HTML / SVG / JS），如票面、界面预览、小工具；二维码或扫码触发消息 → qrcode。
 - 需要筛选、选择或计算 → input / select / choices + 相应结果组件。
 普通解释和短清单默认正文。按需使用，无数量或字数配额。信息只呈现一次。MUST 服从用户明确的纯文字要求。card MAY 用作容器。
 生成围栏本身不是仓库视觉改动，无需读写文件或起服务。
@@ -85,6 +85,7 @@ const FIELD_EXAMPLES = [
   '- visual: html (self-contained HTML with inline CSS, SVG or JavaScript), optional title.',
   '- stat: label + value; keyvalue: pairs [{key,value}]; steps: steps [{title}]; file-tree: items [{name,type}] (file/dir).',
   '- schedule / gantt: axis {start,end} (optional on gantt; HH:mm, or YYYY-MM-DD / YYYY-MM-DD HH:mm on gantt), rows [{label,start,end,progress?,milestone?}] or [{group,items,axis?}].',
+  '- qrcode: content (text/URL), size?, caption?, alt?, scan?:{message, once?} — owner enables link, scanner confirms send.',
   '- button/choices 需要 action 才能回传。需要结构或字段诊断时，调用 validate_dsh_ui（若可用）。',
 ]
 

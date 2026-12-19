@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 新增 `qrcode` 组件：客户端用 `qrcode.react` 绘制 SVG 二维码（`content` 必填，可选 `size` / `caption` / `alt`）；带 `scan: { message, once? }` 时宿主生成绑定当前会话的扫码链接（`POST /api/genui/qr/mint` 需要登录的 owner 客户端，`GET /api/genui/qr/scan/<token>` 匿名但由随机令牌门控）。会话主人先确认生成链接，持码人在手机上点击确认（POST）后才发送预设消息。预览和 HEAD 不会消耗令牌；令牌默认 10 分钟过期、`once` 默认 true，支持插件配置 `publicOrigin` / `qrScanTtlMs`。
+
 ### 新增（fork，opt-in，默认行为不变）
 
 - `fenceSection` 新增 `strict` 档：流程/链路/架构/状态、对比取舍/方案、排查诊断、指标趋势等可图形化逻辑默认 MUST 出 `dsh-ui` 围栏，并给出内容类型 → 推荐组件映射；纯文字只保留一句话事实、闲聊、用户明确要求纯文字等例外，不设条数或组件数量 KPI。默认仍为 `full`，`full`/`minimal`/`false` 文案逐字不变。

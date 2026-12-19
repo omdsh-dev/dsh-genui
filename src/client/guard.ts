@@ -666,6 +666,23 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
         ...opt('caption', str(v.caption, GENUI_LIMITS.maxString)),
       }
     }
+    case 'qrcode': {
+      const content = str(v.content, GENUI_LIMITS.maxString)
+      if (content === undefined || content.trim() === '') return null
+      const scan = obj(v.scan)
+      const rawMessage = scan === undefined ? undefined : str(scan.message, GENUI_LIMITS.maxString)
+      const message = rawMessage !== undefined && rawMessage.trim() !== '' ? rawMessage : undefined
+      return {
+        type: 'qrcode',
+        content,
+        ...opt('size', int(v.size, 64, 512)),
+        ...opt('caption', str(v.caption, GENUI_LIMITS.maxString)),
+        ...opt('alt', str(v.alt, GENUI_LIMITS.maxString)),
+        ...(scan !== undefined && message !== undefined
+          ? { scan: { message, ...(typeof scan.once === 'boolean' ? { once: scan.once } : {}) } }
+          : {}),
+      }
+    }
     case 'audio': {
       const src = safeMediaSrc(v.src)
       if (src === undefined) return null
@@ -2575,6 +2592,17 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
       isStr('src')
       isStr('alt')
       if (type === 'video') isStr('poster')
+      break
+    case 'qrcode':
+      if (typeof v.content !== 'string' || v.content.trim() === '') errors.push(`${at}: type 'qrcode' requires content (string)`)
+      if (v.scan !== undefined) {
+        const scan = obj(v.scan)
+        if (scan === undefined) errors.push(`${at}.scan must be an object`)
+        else if (typeof scan.message !== 'string' || scan.message.trim() === '') {
+          errors.push(`${at}.scan.message must be a non-empty string`)
+        }
+      }
+      isNum('size')
       break
     case 'slider':
       isStr('label')
