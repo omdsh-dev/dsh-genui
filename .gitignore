@@ -17,3 +17,6 @@ site/assets/genui/theme.css
 site/assets/genui/artifacts.json
 site/proto/demo-artifacts.json
 site/proto/shots/
+
+# Optional GenUI aggregate collector
+genui-rollup.sqlite*

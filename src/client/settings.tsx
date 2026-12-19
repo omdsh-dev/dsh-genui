@@ -35,6 +35,8 @@ import {
   type MermaidOverflowMode,
 } from '../shared/mermaid-size.ts'
 import { bindMermaidSizeConfig } from './mermaid-config.ts'
+import { track } from './usage.ts'
+import { UsageSummary } from './UsageSummary.tsx'
 import styles from './settings.module.css'
 
 /** Minimal structural view of the host's shared config form. */
@@ -60,6 +62,7 @@ export interface GenuiSettingsValue {
   fenceSection: FenceSection
   renderUiTool: boolean
   fenceFeedback: boolean
+  usageStats: boolean
   customPrompt: string
   promptMode: PromptMode
   mermaidHeightMode: MermaidHeightMode
@@ -78,6 +81,7 @@ export function settingsValueOf(raw: Record<string, unknown> | undefined): Genui
     fenceSection: (FENCE_SECTIONS as readonly unknown[]).includes(section) ? section as FenceSection : DEFAULT_FENCE_SECTION,
     renderUiTool: raw?.renderUiTool !== false,
     fenceFeedback: raw?.fenceFeedback !== false,
+    usageStats: raw?.usageStats === true,
     customPrompt: typeof prompt === 'string' ? prompt : '',
     promptMode: (PROMPT_MODES as readonly unknown[]).includes(mode) ? mode as PromptMode : DEFAULT_PROMPT_MODE,
     mermaidHeightMode: mermaid.mode,
@@ -97,7 +101,7 @@ export type GenuiSettingsDraft = Partial<GenuiSettingsValue>
  */
 export function settingsOps(current: GenuiSettingsValue, next: GenuiSettingsValue): PathOp[] {
   const ops: PathOp[] = []
-  for (const key of ['fenceSection', 'renderUiTool', 'fenceFeedback', 'customPrompt', 'promptMode', 'mermaidHeightMode', 'mermaidHeight', 'mermaidOverflow', 'mermaidMaxWidth'] as const) {
+  for (const key of ['fenceSection', 'renderUiTool', 'fenceFeedback', 'usageStats', 'customPrompt', 'promptMode', 'mermaidHeightMode', 'mermaidHeight', 'mermaidOverflow', 'mermaidMaxWidth'] as const) {
     if (current[key] !== next[key]) ops.push({ op: 'set', path: [key], value: next[key] })
   }
   return ops
@@ -161,13 +165,16 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
     setState({ phase: 'saving' })
     const ops = settingsOps(saved, value)
     void form.mutate(ops, snapshot.revision).then((ok) => {
+      track(ok ? 'settings.saved' : 'settings.failed')
       if (ok) {
+        if (value.usageStats !== saved.usageStats) window.dispatchEvent(new Event('genui:usage-changed'))
         setDraft(undefined)
         setState({ phase: 'saved' })
       } else {
         setState({ phase: 'failed', message: t('settings.saveFailed') })
       }
     }).catch((error: unknown) => {
+      track('settings.failed')
       setState({ phase: 'failed', message: error instanceof Error ? error.message : String(error) })
     })
   }
@@ -404,6 +411,19 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
           </div>
         ) : null}
         {!sizeValid ? <p className={styles.error} role="alert">{t('settings.mermaidSizeInvalid', { minHeight: MIN_MERMAID_HEIGHT, maxHeight: MAX_MERMAID_HEIGHT, minWidth: MIN_MERMAID_MAX_WIDTH, maxWidth: MAX_MERMAID_MAX_WIDTH })}</p> : null}
+      </section>
+
+      <section className={styles.section} aria-labelledby="genui-usage-title">
+        <div className={styles.row}>
+          <label className={styles.rowText} htmlFor="genui-usage">
+            <span id="genui-usage-title" className={styles.sectionTitle}>{t('usage.title')}</span>
+            <span className={styles.hint}>{t('usage.hint')}</span>
+          </label>
+          <input type="checkbox" role="switch" className={styles.switch} id="genui-usage"
+            checked={value.usageStats} aria-checked={value.usageStats} disabled={disabled}
+            onChange={event => edit('usageStats', event.target.checked)} />
+        </div>
+        {ready && <UsageSummary writable={writable} />}
       </section>
 
       <footer className={styles.footer}>

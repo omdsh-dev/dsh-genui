@@ -57,6 +57,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ChatNode, ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { trackSend } from './usage.ts'
 import { GenuiActionContext, type GenuiActionHandler } from './action-context.ts'
 import { withFileLinkContext, type FileLinkAvailability, type FileLinkCordisContext } from './file-link-context.tsx'
 import { renderSvgFence } from './svg-fence.tsx'
@@ -1264,6 +1265,7 @@ export function installDomFenceRenderer(
   function sendActionForBlock(block: Element, action: string, payload: Record<string, unknown>): void {
     const sessionId = sessionIdOf()
     if (sessionId === undefined) {
+      trackSend('inline')
       warnOnce(block, `cannot resolve the viewed session; action "${action}" was not sent`)
       return
     }

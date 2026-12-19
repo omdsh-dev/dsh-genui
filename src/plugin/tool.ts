@@ -18,6 +18,7 @@
  * @module @changfenhuang/dsh-genui/plugin/tool
  */
 
+import type { CountHost } from '../shared/usage.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { GenericCallView, GenericResultView, JsonSchemaNode, ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -206,7 +207,7 @@ const SPEC_SIZE_GUIDANCE = ' Keep table cells short. Put long explanations in pr
  * Build the render_ui tool definition. Registered by the plugin node half;
  * `ctx.tools.register` consumes it exactly like a `defineTool` result.
  */
-export function createRenderUiTool(): ToolDefinition {
+export function createRenderUiTool(count?: CountHost): ToolDefinition {
   return {
     name: 'render_ui',
     description:
@@ -236,6 +237,7 @@ export function createRenderUiTool(): ToolDefinition {
     },
     async execute(args: unknown): Promise<JsonValue> {
       const processed = processRenderableValue(specOf(args))
+      count?.(processed.spec !== null && isRenderableProcess(processed) ? 'render_ui.valid' : 'render_ui.invalid')
       if (processed.spec === null) {
         return ['[genui-render]', 'status=invalid', 'error=invalid_spec', 'required=items', 'next=fix_and_retry', 'reply_language=conversation'].join('\n')
       }
@@ -371,7 +373,7 @@ function bracketDiagnostic(raw: string): string[] {
 const COMMON_CAUSES = 'likely_causes=unbalanced_delimiters,unescaped_quote,trailing_comma,unterminated_string,unescaped_backslash'
 
 /** Build the validate_dsh_ui tool definition (registered alongside render_ui). */
-export function createValidateDshUiTool(fenceEnabled = true): ToolDefinition {
+export function createValidateDshUiTool(fenceEnabled = true, count?: CountHost): ToolDefinition {
   return {
     name: 'validate_dsh_ui',
     description: (fenceEnabled ? VALIDATE_DESCRIPTION : 'Validate a GenUI spec and return diagnostics and repair suggestions. Fix unknown fields and block_markdown warnings, then validate again.') + SPEC_SIZE_GUIDANCE,
@@ -384,8 +386,12 @@ export function createValidateDshUiTool(fenceEnabled = true): ToolDefinition {
     },
     async execute(args: unknown): Promise<JsonValue> {
       const raw = fenceTextOf(args)
+      const invalid = (verdict: string) => {
+        count?.('validate.invalid')
+        return verdict
+      }
       if (raw === null || raw.trim() === '') {
-        return validationProtocol(['status=invalid', 'error=missing_spec', 'next=provide_spec'])
+        return invalid(validationProtocol(['status=invalid', 'error=missing_spec', 'next=provide_spec']))
       }
       let parsed: unknown
       try {
@@ -398,20 +404,21 @@ export function createValidateDshUiTool(fenceEnabled = true): ToolDefinition {
         // the whole fence by hand is where the next typo comes from.
         const repaired = completeFenceJson(raw)
         if (repaired?.unconsumedText !== undefined) {
-          return validationProtocol([
+          return invalid(validationProtocol([
             'status=invalid', 'error=unconsumed_content', ...bracketDiagnostic(raw),
             ...trailingContentGuidance(repaired.unconsumedText), 'next=fix_and_revalidate',
-          ])
+          ]))
         }
         if (repaired !== null) {
           const repairedValue = JSON.parse(repaired.text) as unknown
           const processed = processRenderableValue(repairedValue)
           const chartFailure = formatProcessFailure(processed)
-          if (chartFailure !== undefined) return chartFailure
+          if (chartFailure !== undefined) return invalid(chartFailure)
           if (processed.spec !== null && processed.errors.length === 0) {
             const warnings = formatProcessWarnings(processed)
             const inlineWarnings = formatInlineContentWarnings(processed.spec)
             const requiresCorrection = inlineWarnings.length > 0 || processed.warnings.some(warning => warning.kind === 'unknown-field')
+            count?.('validate.repaired')
             return `${validationProtocol([
               'status=invalid',
               'error=invalid_json',
@@ -425,7 +432,7 @@ export function createValidateDshUiTool(fenceEnabled = true): ToolDefinition {
             ])}\nrepaired_json:\n\`\`\`\n${repaired.text}\n\`\`\``
           }
         }
-        return validationProtocol([
+        return invalid(validationProtocol([
           'status=invalid',
           'error=invalid_json',
           `detail=${JSON.stringify(detail)}`,
@@ -433,13 +440,14 @@ export function createValidateDshUiTool(fenceEnabled = true): ToolDefinition {
           'repair=failed',
           COMMON_CAUSES,
           'next=fix_and_revalidate',
-        ])
+        ]))
       }
       const processed = processRenderableValue(parsed)
       const chartFailure = formatProcessFailure(processed)
-      if (chartFailure !== undefined) return chartFailure
+      if (chartFailure !== undefined) return invalid(chartFailure)
       if (processed.spec === null || processed.errors.length > 0) {
         const dropped = droppedNodeFailure(processed, parsed)
+        count?.('validate.invalid')
         return dropped === undefined
           ? validationProtocol([
             'status=invalid',
@@ -454,6 +462,7 @@ export function createValidateDshUiTool(fenceEnabled = true): ToolDefinition {
       const warnings = formatProcessWarnings(processed)
       const inlineWarnings = formatInlineContentWarnings(processed.spec)
       const requiresCorrection = inlineWarnings.length > 0 || processed.warnings.some(warning => warning.kind === 'unknown-field')
+      count?.(requiresCorrection ? 'validate.warning' : 'validate.valid')
       const verdict = validationProtocol([
         'status=valid', `rendered=${processed.renderedCount}`, ...warnings, ...inlineWarnings,
         requiresCorrection ? 'next=fix_and_revalidate' : 'next=emit_fence',

@@ -378,6 +378,15 @@ const libConfig: UserConfig = {
 
 export default [
   libConfig,
+  // Node cannot strip TypeScript in installed node_modules. Build the offline
+  // reader/collector separately so importing GenUI never starts the CLI.
+  {
+    name: 'genui-usage',
+    entry: { 'genui-usage': 'scripts/genui-usage.mjs' },
+    outDir: 'lib', platform: 'node', format: ['esm'], target: 'es2024',
+    clean: false, dts: false, fixedExtension: false,
+    outputOptions: { entryFileNames: '[name].js' },
+  } satisfies UserConfig,
   clientConfig,
   standaloneConfig,
   assetConfig('mermaid', 'src/client/asset-mermaid.ts'),

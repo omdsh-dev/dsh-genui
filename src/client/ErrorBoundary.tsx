@@ -7,6 +7,7 @@
  * @module @changfenhuang/dsh-genui/client
  */
 
+import { track } from './usage.ts'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { t } from './i18n/index.ts'
 
@@ -49,6 +50,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
+    track('render.error')
     console.error('[dsh-genui] render failed:', error, info.componentStack ?? '')
   }
 

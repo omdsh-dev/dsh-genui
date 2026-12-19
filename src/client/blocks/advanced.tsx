@@ -16,6 +16,7 @@ import { PlotBlock } from '../PlotBlock.tsx'
 import { renderNode } from './render-node.tsx'
 import { codeBlockLabels, diffBlockLabels, jsonTreeLabels } from '../primitive-labels.ts'
 import { useT } from '../i18n/index.ts'
+import { track } from '../usage.ts'
 import { useMermaidSizeConfig } from '../mermaid-config.ts'
 import { CopyPreviewContext } from '../copy-preview-state.ts'
 import type { AnswersState, GenuiBlockProps } from './state.ts'
@@ -349,6 +350,7 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
   }, [])
   const closeZoom = useCallback(() => { setZoomed(false); restoreFocus() }, [restoreFocus])
   const openZoom = useCallback((opener: HTMLButtonElement) => {
+    track('mermaid.preview')
     openerRef.current = opener
     setZoomed(true)
   }, [])
@@ -384,11 +386,13 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
           const svg = await renderMermaid(code, { signal: current.signal, target })
           if (alive && !current.signal.aborted) {
             finished = true
+            track('mermaid.ready')
             setState({ status: 'ready', html: svg })
           }
         } catch {
           if (alive && !current.signal.aborted) {
             finished = true
+            track('mermaid.failed')
             setState({ status: 'error' })
           }
         }

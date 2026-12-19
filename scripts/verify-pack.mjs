@@ -62,6 +62,7 @@ const required = [
   // 字形资产与它的两份说明文件：漏掉任何一个都意味着 npm 用户拿到坏包，
   // 而主渲染路径在本地开发时照样是绿的。
   'ICON-NAMES.md', 'THIRD_PARTY_NOTICES.md',
+  'lib/genui-usage.js', 'scripts/genui-usage.mjs', 'docs/usage.md',
   // ECharts ships as two bundles: core (common presets) + full (the rest).
   'lib/assets/echarts-core.js', 'lib/assets/echarts-full.js',
   // plugin_check 发布规范（issue #15）：tarball 必须携带可复现构建所需的

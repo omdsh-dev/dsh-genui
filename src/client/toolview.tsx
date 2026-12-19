@@ -66,7 +66,7 @@ export function GenuiToolView({ toolName, block, sessionId }: ToolCallViewProps)
     <div className={css.tool} data-genui-tool>
       <ErrorBoundary label={t('tool.card')}>
         {/* callId is stable across replay → tool-card interaction state is durable */}
-        <ExportableGenuiBlock spec={spec} sessionId={sessionId} stateKey={toolStateKey(sessionId, block.callId)} />
+        <ExportableGenuiBlock usageSurface="tool" spec={spec} sessionId={sessionId} stateKey={toolStateKey(sessionId, block.callId)} />
       </ErrorBoundary>
     </div>
   )

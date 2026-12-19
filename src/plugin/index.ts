@@ -9,6 +9,8 @@
  * @module @changfenhuang/dsh-genui
  */
 
+import { USAGE_PATH } from '../shared/usage.ts'
+import { createUsage } from './usage.ts'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
@@ -272,7 +274,9 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   // next model step without remounting the plugin.
   const live = () => resolveConfig(config)
   const fenceSectionEnabled = () => live().fenceSection !== false
-  installDshGoNative(ctx, fenceSectionEnabled)
+  const usage = createUsage(() => live().usageStats)
+  ctx.effect(() => () => usage.close(), 'dsh-genui: usage store')
+  installDshGoNative(ctx, fenceSectionEnabled, usage.count)
   const qrCfg = live()
   const qrStore = new QrScanTokenStore(qrCfg.qrScanTtlMs ?? DEFAULT_QR_SCAN_TTL_MS)
   const qrPublicOrigin = qrCfg.publicOrigin === '' ? undefined : normalizePublicOrigin(qrCfg.publicOrigin)
@@ -284,7 +288,15 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
       const agent = agents?.get?.(sessionId)
       return typeof agent?.id === 'string' ? agent.id : undefined
     },
-    deliver: (record: QrScanRecord): Promise<void> => deliverQrScanMessage(ctx, record),
+    deliver: async (record: QrScanRecord): Promise<void> => {
+      try {
+        await deliverQrScanMessage(ctx, record)
+        usage.count('qr.delivered')
+      } catch (error) {
+        usage.count('qr.failed')
+        throw error
+      }
+    },
   }
   const qrMintHandler = createQrMintHandler(qrDeps)
   const qrScanHandler = createQrScanHandler(qrDeps)
@@ -351,7 +363,7 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
       }),
     }
   })
-  installFenceFeedback(ctx, () => live().fenceFeedback, () => live().renderUiTool)
+  installFenceFeedback(ctx, () => live().fenceFeedback, () => live().renderUiTool, usage.count)
   let rebuildTools: (() => void) | undefined
   ctx.on('loader/volatile-update', () => { rebuildTools?.() })
   // Hosts without tool access keep the fence channel. The dependency fiber
@@ -363,8 +375,8 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
       // from the settings page adds or removes the model tool live.
       const sync = function* (): Generator<() => void, void, void> {
         const cfg = live()
-        if (cfg.renderUiTool) yield toolsCtx.tools.register(createRenderUiTool())
-        yield toolsCtx.tools.register(createValidateDshUiTool(cfg.fenceSection !== false))
+        if (cfg.renderUiTool) yield toolsCtx.tools.register(createRenderUiTool(usage.count))
+        yield toolsCtx.tools.register(createValidateDshUiTool(cfg.fenceSection !== false, usage.count))
       }
       let disposers: Array<() => void> = []
       const rebuild = (): void => {
@@ -392,6 +404,10 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
     webCtx.effect(
       () => webServer.register({ kind: 'prefix', path: ASSET_ROUTE_PATH, handler: (req: IncomingMessage, res: ServerResponse) => serveGenuiAsset(req, res) }),
       'dsh-genui: asset route',
+    )
+    webCtx.effect(
+      () => webServer.register({ kind: 'exact', path: USAGE_PATH, auth: 'required', handler: usage.handler }),
+      'dsh-genui: owner usage counters',
     )
     webCtx.effect(
       () => webServer.register({

@@ -6,6 +6,7 @@
  * @module @changfenhuang/dsh-genui/client/blocks/qrcode
  */
 import { useEffect, useState, type ReactNode } from 'react'
+import { track } from '../usage.ts'
 import { QRCodeSVG } from 'qrcode.react'
 import blockCss from '../GenuiBlock.module.css'
 import css from './qrcode.module.css'
@@ -58,9 +59,12 @@ export function QrcodeNode({ node }: { node: GenuiQrcode }): ReactNode {
       if (typeof body.url !== 'string' || body.url === '') throw new Error('qr mint returned no url')
       return body.url
     }).then((url) => {
-      if (!controller.signal.aborted) setMinted({ key: scanKey, state: { status: 'ready', url } })
+      if (controller.signal.aborted) return
+      track('qr.link_ready')
+      setMinted({ key: scanKey, state: { status: 'ready', url } })
     }).catch(() => {
       if (controller.signal.aborted) return
+      track('qr.link_failed')
       setMinted({ key: scanKey, state: { status: 'error' } })
     })
     return () => controller.abort()
