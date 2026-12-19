@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import './setup.ts'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GenuiBlock } from '../src/client/GenuiBlock.tsx'
 import { processGenuiSpec, repairGenuiSpec, validateGenuiSpec } from '../src/client/guard.ts'
@@ -46,6 +46,12 @@ describe('qrcode schema and repair', () => {
 })
 
 describe('qrcode rendering', () => {
+  it('keeps the rest of the card usable when UTF-8 exceeds QR capacity', () => {
+    render(<GenuiBlock spec={{ items: [{ type: 'qrcode', content: '字'.repeat(1200) }, { type: 'text', content: 'ok' }] }} />)
+    expect(screen.getByRole('alert').textContent).toContain('二维码容量')
+    expect(screen.getByText('ok')).toBeTruthy()
+  })
+
   it('renders a static QR code locally with its caption', () => {
     const fetchMock = mockMint()
     const spec = repairGenuiSpec({
@@ -65,6 +71,9 @@ describe('qrcode rendering', () => {
       items: [{ type: 'qrcode', content: 'fallback', caption: '扫码继续', scan: { message: '帮我总结', once: true } }],
     }
     const { container } = render(<GenuiBlock spec={spec} sessionId="session-1" />)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(screen.getByText('帮我总结')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '允许并生成扫码链接' }))
     expect(screen.getByText('正在生成扫码二维码…')).toBeTruthy()
     await waitFor(() => {
       expect(container.querySelector('svg[role="img"]')).not.toBeNull()
@@ -94,6 +103,7 @@ describe('qrcode rendering', () => {
       items: [{ type: 'qrcode', content: 'https://example.com', scan: { message: 'hi' } }],
     }
     const { container } = render(<GenuiBlock spec={spec} sessionId="session-1" />)
+    fireEvent.click(screen.getByRole('button', { name: '允许并生成扫码链接' }))
     await waitFor(() => {
       expect(screen.getByRole('alert').textContent).toContain('无法生成扫码链接')
     })

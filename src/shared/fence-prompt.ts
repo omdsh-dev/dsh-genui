@@ -85,7 +85,7 @@ const FIELD_EXAMPLES = [
   '- visual: html (self-contained HTML with inline CSS, SVG or JavaScript), optional title.',
   '- stat: label + value; keyvalue: pairs [{key,value}]; steps: steps [{title}]; file-tree: items [{name,type}] (file/dir).',
   '- schedule / gantt: axis {start,end} (optional on gantt; HH:mm, or YYYY-MM-DD / YYYY-MM-DD HH:mm on gantt), rows [{label,start,end,progress?,milestone?}] or [{group,items,axis?}].',
-  '- qrcode: content (text/URL), size?, caption?, alt?, scan?:{message, once?} — scan mints a one-time link that sends message into the current session.',
+  '- qrcode: content (text/URL), size?, caption?, alt?, scan?:{message, once?} — owner enables link, scanner confirms send.',
   '- button/choices 需要 action 才能回传。需要结构或字段诊断时，调用 validate_dsh_ui（若可用）。',
 ]
 

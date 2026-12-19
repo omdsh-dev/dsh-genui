@@ -36,7 +36,7 @@ async function call(
   }
   req.method = options.method ?? 'GET'
   req.url = options.url ?? '/'
-  req.headers = { host: 'dsh.example.com:3080', ...options.headers }
+  req.headers = { host: 'dsh.example.com:3080', 'content-type': 'application/json', ...options.headers }
   req.socket = {}
   const reply: Reply = { status: 0, headers: {}, body: '' }
   const res = {
@@ -123,16 +123,33 @@ describe('qr scan token lifecycle', () => {
     expect(store.size).toBe(0)
   })
 
+  it('does not consume the code on HEAD, a link preview or an unconfirmed POST', async () => {
+    const { mint, scan, deliver } = setup()
+    const { url } = await mintToken(mint, { sessionId: 's', message: 'PRIVATE' })
+    const preview = await call(scan, { url })
+    expect(preview.body).toContain('<form method="post">')
+    expect(preview.body).not.toContain('PRIVATE')
+    expect(preview.headers['referrer-policy']).toBe('no-referrer')
+    expect(await call(scan, { url, method: 'HEAD' })).toMatchObject({ status: 200, body: '' })
+    expect((await call(scan, { url, method: 'POST' })).status).toBe(403)
+    expect((await call(scan, { url, method: 'POST', headers: { 'sec-fetch-site': 'cross-site' }, body: 'confirm=send' })).status).toBe(403)
+    expect(deliver).not.toHaveBeenCalled()
+    const submit = () => call(scan, { url, method: 'POST', body: 'confirm=send' })
+    const results = await Promise.all([submit(), submit()])
+    expect(results.map(r => r.status).sort()).toEqual([200, 410])
+    expect(deliver).toHaveBeenCalledTimes(1)
+  })
+
   it('delivers one message on the first scan and refuses a second scan of a once token', async () => {
     const { mint, scan, deliver } = setup({ publicOrigin: 'https://dsh.example.com' })
     const { token } = await mintToken(mint, { sessionId: 'session-1', message: '继续' })
-    const first = await call(scan, { url: `/api/genui/qr/scan/${token}` })
+    const first = await call(scan, { url: `/api/genui/qr/scan/${token}`, method: 'POST', body: 'confirm=send' })
     expect(first.status).toBe(200)
     expect(first.headers['content-type']).toContain('text/html')
     expect(first.body).toContain('已完成，可关闭此页')
     expect(deliver).toHaveBeenCalledTimes(1)
     expect(deliver.mock.calls[0]?.[0]).toMatchObject({ sessionId: 'session-1', message: '继续', once: true })
-    const second = await call(scan, { url: `/api/genui/qr/scan/${token}` })
+    const second = await call(scan, { url: `/api/genui/qr/scan/${token}`, method: 'POST', body: 'confirm=send' })
     expect(second.status).toBe(410)
     expect(second.body).toContain('已经使用过')
     expect(deliver).toHaveBeenCalledTimes(1)
@@ -141,8 +158,8 @@ describe('qr scan token lifecycle', () => {
   it('allows repeated scans when once is false', async () => {
     const { mint, scan, deliver } = setup({ publicOrigin: 'https://dsh.example.com' })
     const { token } = await mintToken(mint, { sessionId: 'session-1', message: '继续', once: false })
-    expect((await call(scan, { url: `/api/genui/qr/scan/${token}` })).status).toBe(200)
-    expect((await call(scan, { url: `/api/genui/qr/scan/${token}` })).status).toBe(200)
+    expect((await call(scan, { url: `/api/genui/qr/scan/${token}`, method: 'POST', body: 'confirm=send' })).status).toBe(200)
+    expect((await call(scan, { url: `/api/genui/qr/scan/${token}`, method: 'POST', body: 'confirm=send' })).status).toBe(200)
     expect(deliver).toHaveBeenCalledTimes(2)
   })
 
@@ -151,7 +168,7 @@ describe('qr scan token lifecycle', () => {
     const { mint, scan, deliver } = setup({ publicOrigin: 'https://dsh.example.com', ttlMs: 5_000, now: () => now })
     const { token } = await mintToken(mint, { sessionId: 'session-1', message: 'hi' })
     now = 6_001
-    const expired = await call(scan, { url: `/api/genui/qr/scan/${token}` })
+    const expired = await call(scan, { url: `/api/genui/qr/scan/${token}`, method: 'POST', body: 'confirm=send' })
     expect(expired.status).toBe(410)
     expect(expired.body).toContain('已过期')
     expect(deliver).not.toHaveBeenCalled()
@@ -161,7 +178,7 @@ describe('qr scan token lifecycle', () => {
     expect(unknown.body).toContain('二维码无效')
     const malformed = await call(scan, { url: '/api/genui/qr/scan/short' })
     expect(malformed.status).toBe(404)
-    expect((await call(scan, { method: 'POST', url: '/api/genui/qr/scan/x' })).status).toBe(405)
+    expect((await call(scan, { method: 'PUT', url: '/api/genui/qr/scan/x' })).status).toBe(405)
   })
 
   it('releases a once token when delivery fails so the scan can be retried', async () => {
@@ -170,10 +187,10 @@ describe('qr scan token lifecycle', () => {
       .mockResolvedValueOnce(undefined)
     const { mint, scan } = setup({ publicOrigin: 'https://dsh.example.com', deliver })
     const { token } = await mintToken(mint, { sessionId: 'session-1', message: 'hi' })
-    const failed = await call(scan, { url: `/api/genui/qr/scan/${token}` })
+    const failed = await call(scan, { url: `/api/genui/qr/scan/${token}`, method: 'POST', body: 'confirm=send' })
     expect(failed.status).toBe(500)
     expect(failed.body).toContain('发送失败')
-    const retried = await call(scan, { url: `/api/genui/qr/scan/${token}` })
+    const retried = await call(scan, { url: `/api/genui/qr/scan/${token}`, method: 'POST', body: 'confirm=send' })
     expect(retried.status).toBe(200)
     expect(deliver).toHaveBeenCalledTimes(2)
   })

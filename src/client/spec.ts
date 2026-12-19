@@ -410,7 +410,7 @@ export interface GenuiImage {
   caption?: string
 }
 
-/** Scan trigger: the QR encodes a session-bound URL that sends `message` when opened. */
+/** Scan trigger: the QR encodes a session-bound URL that sends `message` after confirmation. */
 export interface GenuiQrcodeScan {
   /** Message delivered as a user message to the session that rendered the code. */
   message: string

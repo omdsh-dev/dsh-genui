@@ -54,3 +54,18 @@
 .error {
   color: var(--dsw-alias-state-error-primary, #d94848);
 }
+
+.message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+.approve {
+  border: 1px solid var(--dsl-g-border, currentColor);
+  border-radius: var(--dsl-g-radius-control, 8px);
+  padding: 6px 12px;
+  color: var(--dsl-g-accent, inherit);
+  background: var(--dsl-g-surface, transparent);
+  cursor: pointer;
+}
