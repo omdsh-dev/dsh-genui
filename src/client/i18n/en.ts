@@ -499,7 +499,9 @@ export const EN = {
   // --------------------------------------------------------- settings
   'settings.nav': 'GenUI',
   'usage.title': 'Local usage statistics',
-  'usage.hint': 'Save to start. Only daily counts go to this DSH host. No conversation text, field values or personal identifiers. Counts are kept for 30 days. Turn off to stop recording, or clear stored counts below.',
+  'usage.share': 'Share usage statistics with the developers',
+  'usage.shareHint': 'Requires local statistics. After saving, new daily counts, a random installation ID, platform and plugin version are sent automatically and retained for 90 days. No chats, form values or local history are sent. Turn off to stop sharing.',
+  'usage.hint': 'Save to start. This host stores daily counts locally. No conversation text, field values or personal identifiers. Counts are kept for 30 days. Turn off to stop recording, or clear stored counts below.',
   'usage.view': 'View counts',
   'usage.refresh': 'Refresh counts',
   'usage.csv': 'Export CSV',

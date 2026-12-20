@@ -274,7 +274,7 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   // next model step without remounting the plugin.
   const live = () => resolveConfig(config)
   const fenceSectionEnabled = () => live().fenceSection !== false
-  const usage = createUsage(() => live().usageStats)
+  const usage = createUsage(() => live().usageStats, undefined, Date.now, () => live().usageReporting)
   ctx.effect(() => () => usage.close(), 'dsh-genui: usage store')
   installDshGoNative(ctx, fenceSectionEnabled, usage.count)
   const qrCfg = live()

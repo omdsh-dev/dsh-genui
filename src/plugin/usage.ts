@@ -1,4 +1,5 @@
 /** Local, opt-in daily counters. No browser or conversation identity on disk. */
+import { reporter, type postReport } from './usage-report.ts'
 import { existsSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -21,12 +22,16 @@ function parseBatch(body: unknown) {
 
 export function createUsage(enabled: () => boolean,
   file = join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'genui', 'usage.sqlite'),
-  now = Date.now) {
+  now = Date.now, reporting: () => boolean = () => false, send?: typeof postReport) {
   let db: DatabaseSync | undefined
   let pruned = ''
   let timer: ReturnType<typeof setTimeout> | undefined
   const pending = new Map<string, number>()
   let dropped = 0
+  const shared = new Map<string, number>()
+  const sharing = () => enabled() && reporting()
+  const reports = reporter(sharing, open, now, send)
+  if (existsSync(file)) reports.schedule()
 
   function open(): DatabaseSync {
     if (!db) {
@@ -40,6 +45,11 @@ export function createUsage(enabled: () => boolean,
           CREATE TABLE IF NOT EXISTS daily (
             day TEXT NOT NULL, metric TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(day,metric)
           );
+          CREATE TABLE IF NOT EXISTS report_identity (slot INTEGER PRIMARY KEY, id TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS report_counts (
+            day TEXT NOT NULL, version TEXT NOT NULL, metric TEXT NOT NULL, count INTEGER NOT NULL,
+            sent INTEGER NOT NULL, PRIMARY KEY(day,version,metric)
+          );
           CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, day TEXT NOT NULL);
         `)
         db = handle
@@ -52,6 +62,7 @@ export function createUsage(enabled: () => boolean,
     if (pruned !== today) {
       db.prepare('DELETE FROM daily WHERE day < ?').run(date(now() - (RETENTION_DAYS - 1) * DAY))
       db.prepare('DELETE FROM receipts WHERE day < ?').run(date(now() - DAY))
+      db.prepare('DELETE FROM report_counts WHERE day < ?').run(date(now() - 3 * DAY))
       pruned = today
     }
     return db
@@ -66,6 +77,7 @@ export function createUsage(enabled: () => boolean,
       if (fresh) {
         const add = handle.prepare('INSERT INTO daily VALUES (?, ?, ?) ON CONFLICT(day,metric) DO UPDATE SET count=count+excluded.count')
         for (const [metric, value] of entries) add.run(day, metric, value)
+        reports.record(handle, day, id ? entries : [...shared])
       }
       handle.exec('COMMIT')
     } catch (error) {
@@ -84,11 +96,13 @@ export function createUsage(enabled: () => boolean,
       for (const count of pending.values()) dropped += count
     } finally {
       pending.clear()
+      shared.clear()
     }
   }
 
   const count: CountHost = (metric, amount = 1) => {
     if (!enabled() || !HOST_METRICS.includes(metric) || !Number.isSafeInteger(amount) || amount < 1) return
+    if (sharing()) shared.set(metric, (shared.get(metric) ?? 0) + amount)
     pending.set(metric, (pending.get(metric) ?? 0) + amount)
     timer ??= setTimeout(flush, 1000)
     timer.unref?.()
@@ -103,7 +117,10 @@ export function createUsage(enabled: () => boolean,
     try {
       const params = new URL(req.url ?? '/', 'http://localhost').searchParams
       if (req.method === 'GET') {
-        if (params.has('status')) return reply(200, { enabled: enabled() })
+        if (params.has('status')) {
+          if (!sharing()) reports.cancel()
+          return reply(200, { enabled: enabled() })
+        }
         const days = Number(params.get('days') ?? RETENTION_DAYS)
         if (!Number.isInteger(days) || days < 1 || days > RETENTION_DAYS) return reply(400, { error: 'invalid-days' })
         flush()
@@ -121,7 +138,9 @@ export function createUsage(enabled: () => boolean,
       }
       if (req.method === 'DELETE') {
         if (req.headers['x-genui-confirm'] !== 'clear') return reply(400, { error: 'confirmation-required' })
-        if (db || existsSync(file)) open().exec('DELETE FROM daily')
+        reports.cancel()
+        if (db || existsSync(file)) open().exec('DELETE FROM daily; DELETE FROM report_counts; DELETE FROM report_identity')
+        shared.clear()
         pending.clear()
         dropped = 0
         return reply(200, { cleared: true })
@@ -148,5 +167,5 @@ export function createUsage(enabled: () => boolean,
     }
   }
 
-  return { count, handler, close() { flush(); db?.close(); db = undefined } }
+  return { count, handler, close() { flush(); reports.close(); db?.close(); db = undefined } }
 }
