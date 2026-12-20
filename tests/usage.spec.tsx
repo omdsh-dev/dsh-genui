@@ -197,3 +197,46 @@ describe('browser to SQLite', () => {
     expect(await rows()).toEqual(['client.start', 'panel.expand'].map(metric => ({ day: '2026-01-01', metric, count: 1 })))
   })
 })
+
+describe('developer reporting', () => {
+  afterEach(() => vi.useRealTimers())
+  it('shares only authorized counters, preserves a retry across restarts and deduplicates receipts', async () => {
+    vi.useFakeTimers()
+    store.close()
+    let share = resolveConfig({ usageStats: true }).usageReporting
+    const send = vi.fn(async (_body: string, _signal: AbortSignal) => {}).mockRejectedValueOnce(new Error('offline'))
+    const start = () => createUsage(() => enabled, file, () => now, () => share, send)
+    store = start()
+    await request(USAGE_PATH, post({ 'card.tool': 8 }))
+    store.count('assistant.message')
+    share = true
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(send).not.toHaveBeenCalled()
+    const batch = post({ 'card.inline': 3, 'component.button': 2 }, { id: 'b'.repeat(32) })
+    expect((await request(USAGE_PATH, batch)).status).toBe(200)
+    await request(USAGE_PATH, batch)
+    store.count('assistant.with_fence')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(send).toHaveBeenCalledTimes(1)
+    const first = JSON.parse(send.mock.calls[0]![0])
+    expect(first).toEqual({ v: 1, day: '2026-01-01', install_id: expect.stringMatching(/^[a-f0-9-]{36}$/),
+      version: expect.stringMatching(/^\d+\.\d+\.\d+/), os: expect.stringMatching(/^(win|mac|linux|other)$/),
+      counts: { 'assistant.with_fence': 1, 'card.inline': 3, 'component.button': 2 } })
+    store.close()
+    store = start()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(JSON.parse(send.mock.calls[1]![0])).toEqual(first)
+    store.count('assistant.fences')
+    await vi.advanceTimersByTimeAsync(1200)
+    share = false
+    await vi.advanceTimersByTimeAsync(360000)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect((await request(USAGE_PATH, { method: 'DELETE', headers: { 'x-genui-confirm': 'clear' } })).status).toBe(200)
+    share = true
+    store.count('assistant.message')
+    await vi.advanceTimersByTimeAsync(5000)
+    const last = JSON.parse(send.mock.calls[2]![0])
+    expect(last.install_id).not.toBe(first.install_id)
+    expect(last.counts).toEqual({ 'assistant.message': 1 })
+  })
+})

@@ -9,6 +9,8 @@
 
 declare module 'node:http' {
   export interface IncomingMessage {
+    statusCode?: number
+    resume(): this
     method?: string
     url?: string
     headers: Record<string, string | string[] | undefined>

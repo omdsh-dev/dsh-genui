@@ -53,8 +53,10 @@ export interface GenuiPluginConfig {
    */
   fenceFeedback?: boolean
 
-  /** Opt in to local daily aggregate counts. No third-party destination. */
+  /** Opt in to local daily aggregate counts. */
   usageStats?: boolean
+  /** Additional owner consent to share new counts with GenUI maintainers. */
+  usageReporting?: boolean
 
   /**
    * 是否注册 render_ui 模型工具。默认开启，设置为 false 时关闭；不影响 validate_dsh_ui 和 dsh-ui 围栏渲染。
@@ -97,6 +99,7 @@ export interface ResolvedGenuiConfig {
   readonly renderUiTool: boolean
   readonly fenceFeedback: boolean
   readonly usageStats: boolean
+  readonly usageReporting: boolean
   readonly customPrompt: string
   readonly promptMode: PromptMode
   readonly mermaidHeightMode: MermaidHeightMode
@@ -111,6 +114,7 @@ export interface ResolvedGenuiConfig {
 export const Config = z.object({
   fenceSection: z.union([z.const('full'), z.const('minimal'), z.const('strict'), z.const(false)]).default(DEFAULT_FENCE_SECTION).volatile(),
   renderUiTool: z.boolean().default(true).volatile(),
+  usageReporting: z.boolean().default(false).volatile(),
   usageStats: z.boolean().default(false).volatile(),
   fenceFeedback: z.boolean().default(true).volatile(),
   customPrompt: z.string().max(MAX_CUSTOM_PROMPT_CHARS).default('').volatile(),
@@ -170,6 +174,7 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
   return {
     fenceSection,
     renderUiTool: readField(source.renderUiTool, true) !== false,
+    usageReporting: readField(source.usageReporting, false) === true,
     usageStats: readField(source.usageStats, false) === true,
     fenceFeedback: readField(source.fenceFeedback, true) !== false,
     customPrompt,
@@ -189,6 +194,7 @@ export const DEFAULT_GENUI_CONFIG: ResolvedGenuiConfig = {
   renderUiTool: true,
   fenceFeedback: true,
   usageStats: false,
+  usageReporting: false,
   customPrompt: '',
   promptMode: DEFAULT_PROMPT_MODE,
   mermaidHeightMode: DEFAULT_MERMAID_HEIGHT_MODE,
