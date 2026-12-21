@@ -299,3 +299,26 @@
   padding: 6px 4px;
   color: var(--dsw-alias-brand-primary, inherit);
 }
+
+.usageNotice {
+  box-sizing: border-box;
+  position: fixed;
+  z-index: 10000;
+  right: 16px;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  width: min(400px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  border: 1px solid var(--dsw-alias-border-l2, #8884);
+  border-radius: 14px;
+  padding: 18px;
+  color: var(--dsw-alias-label-primary, CanvasText);
+  background: var(--dsw-alias-bg-layer-1, Canvas);
+  box-shadow: 0 8px 32px #0002;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.usageNotice strong { font-size: 15px; }
+.usageNotice p { margin: 6px 0 14px; color: var(--dsw-alias-label-secondary, inherit); }
+.usageNotice .footer { justify-content: flex-end; }

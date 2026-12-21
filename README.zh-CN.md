@@ -319,7 +319,7 @@ CI 用正式打包后的插件在 `0.2.3-alpha.3` 与 `0.2.3-alpha.4` 上验收�
 
 ### 进阶配置项
 
-在 **设置 → GenUI → 本机使用统计** 开启后，主人可查看近 30 天的卡片、组件、交互、回退和发送结果，导出 JSON 或 CSV。本机统计与向开发者共享均默认关闭。另行开启共享后才会自动发送新增的每日分类计数、随机安装标识、系统类型和插件版本，保留 90 天。详见[取数、口径和可选的跨实例汇总](docs/usage.md)。
+从 0.20 起，使用统计**默认开启**。主人首次打开页面或升级时会看到一次说明，可当场关闭，也可到 **设置 → GenUI → 向开发者发送使用统计** 随时关闭，立即生效。保留旧版明确关闭或仅本机统计的选择。仅发送每日分类计数、随机安装标识、系统类型和插件版本，开发者保留 90 天。不发送对话、表单值或文件。可查看、导出或清除近 30 天的本机统计。详见[取数与隐私说明](docs/usage.md)。
 
 若需自定义插件行为，可在用户 profile 的 `cordis.patch.yml` 中调整：
 
@@ -327,8 +327,6 @@ CI 用正式打包后的插件在 `0.2.3-alpha.3` 与 `0.2.3-alpha.4` 上验收�
 - id: genui
   name: '@changfenhuang/dsh-genui'
   config:
-    usageStats: false
-    usageReporting: false
     renderUiTool: false   # 关闭额外注入的 render_ui 工具调用，仅保留正文 dsh-ui 围栏与 panel
     fenceFeedback: false  # 关闭模型生成失败时的同回合自动 steer 纠错
     fenceSection: full    # 可选 full（默认）、minimal、strict 或 false

@@ -36,6 +36,7 @@ import {
 } from '../shared/mermaid-size.ts'
 import { bindMermaidSizeConfig } from './mermaid-config.ts'
 import { track } from './usage.ts'
+import { UsageControl } from './usage-notice.tsx'
 import { UsageSummary } from './UsageSummary.tsx'
 import styles from './settings.module.css'
 
@@ -62,8 +63,6 @@ export interface GenuiSettingsValue {
   fenceSection: FenceSection
   renderUiTool: boolean
   fenceFeedback: boolean
-  usageStats: boolean
-  usageReporting: boolean
   customPrompt: string
   promptMode: PromptMode
   mermaidHeightMode: MermaidHeightMode
@@ -82,8 +81,6 @@ export function settingsValueOf(raw: Record<string, unknown> | undefined): Genui
     fenceSection: (FENCE_SECTIONS as readonly unknown[]).includes(section) ? section as FenceSection : DEFAULT_FENCE_SECTION,
     renderUiTool: raw?.renderUiTool !== false,
     fenceFeedback: raw?.fenceFeedback !== false,
-    usageStats: raw?.usageStats === true,
-    usageReporting: raw?.usageReporting === true,
     customPrompt: typeof prompt === 'string' ? prompt : '',
     promptMode: (PROMPT_MODES as readonly unknown[]).includes(mode) ? mode as PromptMode : DEFAULT_PROMPT_MODE,
     mermaidHeightMode: mermaid.mode,
@@ -103,7 +100,7 @@ export type GenuiSettingsDraft = Partial<GenuiSettingsValue>
  */
 export function settingsOps(current: GenuiSettingsValue, next: GenuiSettingsValue): PathOp[] {
   const ops: PathOp[] = []
-  for (const key of ['fenceSection', 'renderUiTool', 'fenceFeedback', 'usageStats', 'usageReporting', 'customPrompt', 'promptMode', 'mermaidHeightMode', 'mermaidHeight', 'mermaidOverflow', 'mermaidMaxWidth'] as const) {
+  for (const key of ['fenceSection', 'renderUiTool', 'fenceFeedback', 'customPrompt', 'promptMode', 'mermaidHeightMode', 'mermaidHeight', 'mermaidOverflow', 'mermaidMaxWidth'] as const) {
     if (current[key] !== next[key]) ops.push({ op: 'set', path: [key], value: next[key] })
   }
   return ops
@@ -159,7 +156,7 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
 
   const edit = <K extends keyof GenuiSettingsValue>(key: K, next: GenuiSettingsValue[K]): void => {
     setState({ phase: 'idle' })
-    setDraft({ ...draft, [key]: next, ...(key === 'usageStats' && !next ? { usageReporting: false } : {}) })
+    setDraft({ ...draft, [key]: next })
   }
 
   const save = (): void => {
@@ -169,7 +166,6 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
     void form.mutate(ops, snapshot.revision).then((ok) => {
       track(ok ? 'settings.saved' : 'settings.failed')
       if (ok) {
-        if (value.usageStats !== saved.usageStats || value.usageReporting !== saved.usageReporting) window.dispatchEvent(new Event('genui:usage-changed'))
         setDraft(undefined)
         setState({ phase: 'saved' })
       } else {
@@ -416,25 +412,7 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
       </section>
 
       <section className={styles.section} aria-labelledby="genui-usage-title">
-        <div className={styles.row}>
-          <label className={styles.rowText} htmlFor="genui-usage">
-            <span id="genui-usage-title" className={styles.sectionTitle}>{t('usage.title')}</span>
-            <span className={styles.hint}>{t('usage.hint')}</span>
-          </label>
-          <input type="checkbox" role="switch" className={styles.switch} id="genui-usage"
-            checked={value.usageStats} aria-checked={value.usageStats} disabled={disabled}
-            onChange={event => edit('usageStats', event.target.checked)} />
-        </div>
-        <div className={styles.row}>
-          <label className={styles.rowText} htmlFor="genui-reporting">
-            <span className={styles.sectionTitle}>{t('usage.share')}</span>
-            <span className={styles.hint}>{t('usage.shareHint')}</span>
-          </label>
-          <input type="checkbox" role="switch" className={styles.switch} id="genui-reporting"
-            checked={value.usageStats && value.usageReporting} aria-checked={value.usageStats && value.usageReporting}
-            disabled={disabled || !value.usageStats}
-            onChange={event => edit('usageReporting', event.target.checked)} />
-        </div>
+        <UsageControl disabled={!ready || !writable} />
         {ready && <UsageSummary writable={writable} />}
       </section>
 

@@ -1,11 +1,12 @@
-/** Local, opt-in daily counters. No browser or conversation identity on disk. */
+/** Local daily counters and the owner’s installation-wide preference. No browser or conversation identity on disk. */
+import type { ResolvedGenuiConfig } from './config.ts'
 import { reporter, type postReport } from './usage-report.ts'
 import { existsSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { DatabaseSync } from 'node:sqlite'
-import { CLIENT_METRICS, HOST_METRICS, RETENTION_DAYS, usageCsv, type CountHost, type UsageRow } from '../shared/usage.ts'
+import { CLIENT_METRICS, HOST_METRICS, RETENTION_DAYS, usageCsv, type CountHost, type UsageRow, type UsageStatus } from '../shared/usage.ts'
 
 const DAY = 86_400_000
 const date = (time: number) => new Date(time).toISOString().slice(0, 10)
@@ -20,16 +21,45 @@ function parseBatch(body: unknown) {
   return { id, entries: entries as [string, number][] }
 }
 
-export function createUsage(enabled: () => boolean,
+interface UsageOptions {
+  mode: () => ResolvedGenuiConfig['usageMode']
+  blocked?: boolean
+  file?: string
+  now?: () => number
+  send?: typeof postReport
+}
+
+export function createUsage({ mode, blocked = false, now = Date.now, send,
   file = join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'genui', 'usage.sqlite'),
-  now = Date.now, reporting: () => boolean = () => false, send?: typeof postReport) {
+}: UsageOptions) {
   let db: DatabaseSync | undefined
   let pruned = ''
   let timer: ReturnType<typeof setTimeout> | undefined
   const pending = new Map<string, number>()
   let dropped = 0
   const shared = new Map<string, number>()
-  const sharing = () => enabled() && reporting()
+  // The first visible owner page records the notice before automatic reporting starts.
+  // Read the same preference on every flush, including in other DSH profiles.
+  function status(): UsageStatus {
+    const previous = mode()
+    const handle = db || (existsSync(file) ? open() : undefined)
+    const pref = handle?.prepare('SELECT choice FROM usage_preference WHERE slot=1').get()
+    const current = pref?.choice ?? previous
+    const sharing = !blocked && (current === 'on' || current === 'default')
+    const notice = !pref && !blocked
+    const upgrade = notice && (previous !== 'default' || !!handle?.prepare('SELECT 1 FROM daily LIMIT 1').get())
+    return { enabled: sharing || current === 'local' || current === 'on', sharing, notice, upgrade, locked: blocked }
+  }
+  const enabled = () => {
+    const state = status()
+    return state.enabled && (!state.notice || mode() !== 'default')
+  }
+  function sharing() {
+    try {
+      const state = status()
+      return state.sharing && !state.notice
+    } catch { return false }
+  }
   const reports = reporter(sharing, open, now, send)
   if (existsSync(file)) reports.schedule()
 
@@ -42,6 +72,7 @@ export function createUsage(enabled: () => boolean,
       const handle = new sqlite.DatabaseSync(file)
       try {
         handle.exec(`
+          CREATE TABLE IF NOT EXISTS usage_preference (slot INTEGER PRIMARY KEY, choice TEXT);
           CREATE TABLE IF NOT EXISTS daily (
             day TEXT NOT NULL, metric TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(day,metric)
           );
@@ -101,7 +132,8 @@ export function createUsage(enabled: () => boolean,
   }
 
   const count: CountHost = (metric, amount = 1) => {
-    if (!enabled() || !HOST_METRICS.includes(metric) || !Number.isSafeInteger(amount) || amount < 1) return
+    if (!HOST_METRICS.includes(metric) || !Number.isSafeInteger(amount) || amount < 1) return
+    try { if (!enabled()) return } catch { dropped += amount; return }
     if (sharing()) shared.set(metric, (shared.get(metric) ?? 0) + amount)
     pending.set(metric, (pending.get(metric) ?? 0) + amount)
     timer ??= setTimeout(flush, 1000)
@@ -119,7 +151,7 @@ export function createUsage(enabled: () => boolean,
       if (req.method === 'GET') {
         if (params.has('status')) {
           if (!sharing()) reports.cancel()
-          return reply(200, { enabled: enabled() })
+          return reply(200, status())
         }
         const days = Number(params.get('days') ?? RETENTION_DAYS)
         if (!Number.isInteger(days) || days < 1 || days > RETENTION_DAYS) return reply(400, { error: 'invalid-days' })
@@ -146,6 +178,38 @@ export function createUsage(enabled: () => boolean,
         return reply(200, { cleared: true })
       }
       if (req.method !== 'POST') return reply(405, { error: 'method-not-allowed' })
+      if (params.has('preference')) {
+        const action = req.headers['x-genui-usage']
+        if (action !== 'seen' && action !== 'upgrade' && action !== 'off' && action !== 'on') {
+          return reply(400, { error: 'invalid-preference' })
+        }
+        if (blocked) return reply(403, { error: 'blocked' })
+        const handle = open()
+        if (action === 'seen' || action === 'upgrade') {
+          const upgrade = status().upgrade || action === 'upgrade'
+          // A late acknowledgement from another tab cannot overwrite an explicit choice.
+          const fresh = handle.prepare('INSERT OR IGNORE INTO usage_preference VALUES (1,NULL)').run().changes
+          if (fresh && sharing()) {
+            reports.deferFirstUpload()
+            count(upgrade ? 'onboarding.upgrade' : 'onboarding.first_seen')
+            reports.schedule()
+          }
+        } else {
+          reports.cancel()
+          shared.clear()
+          pending.clear()
+          handle.exec('BEGIN IMMEDIATE')
+          try {
+            handle.prepare('INSERT OR REPLACE INTO usage_preference VALUES (1,?)').run(action)
+            if (action === 'off') handle.exec('DELETE FROM report_counts WHERE sent=0; UPDATE report_counts SET count=sent')
+            handle.exec('COMMIT')
+          } catch (error) {
+            handle.exec('ROLLBACK')
+            throw error
+          }
+        }
+        return reply(200, status())
+      }
       if (!enabled()) return reply(403, { error: 'disabled' })
       if (req.headers['content-type'] !== 'application/json') return reply(415, { error: 'expected-json' })
       const chunks: Buffer[] = []

@@ -22,7 +22,7 @@ function validate(rows) {
 
 function readLocal() {
   const file = join(env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'genui', 'usage.sqlite')
-  if (!existsSync(file)) throw new Error('No local usage database. Check DSH_HOME, enable usageStats and record an event first.')
+  if (!existsSync(file)) throw new Error('No local usage database. Check DSH_HOME, enable usage statistics and record an event first.')
   const db = new DatabaseSync(file, { readOnly: true })
   try {
     const rows = db.prepare('SELECT day,metric,count FROM daily WHERE day BETWEEN ? AND ? ORDER BY day,metric').all(from(), day(0))

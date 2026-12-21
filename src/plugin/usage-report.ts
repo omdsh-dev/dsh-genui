@@ -92,5 +92,7 @@ export function reporter(consent: () => boolean, open: () => DatabaseSync, now: 
     inflight?.abort()
     inflight = undefined
   }
-  return { record, schedule, cancel, close() { closed = true; cancel() } }
+  // Give the owner the first normal batching interval to opt out from the notice.
+  function deferFirstUpload() { nextSend = now() + interval }
+  return { record, schedule, cancel, deferFirstUpload, close() { closed = true; cancel() } }
 }

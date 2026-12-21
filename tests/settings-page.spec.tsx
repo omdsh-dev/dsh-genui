@@ -85,7 +85,7 @@ describe('GenUI settings page', () => {
     fireEvent.change(screen.getByLabelText('自定义提示词文本'), { target: { value: 'Prefer mermaid.' } })
     expect(save.disabled).toBe(false)
     await act(async () => { fireEvent.click(save) })
-    await waitFor(() => expect(screen.getByRole('status')).toBeTruthy())
+    expect((await screen.findByText('已保存并生效')).getAttribute('role')).toBe('status')
     expect(form.writes).toHaveLength(1)
     expect(form.writes[0]!.expectedRevision).toBe(7)
     expect(form.writes[0]!.ops).toEqual([
@@ -93,7 +93,6 @@ describe('GenUI settings page', () => {
       { op: 'set', path: ['renderUiTool'], value: false },
       { op: 'set', path: ['customPrompt'], value: 'Prefer mermaid.' },
     ])
-    expect(screen.getByText('已保存并生效')).toBeTruthy()
     expect((document.querySelector('[data-tier="strict"] input') as HTMLInputElement).checked).toBe(true)
   })
 
@@ -165,9 +164,9 @@ describe('GenUI settings page', () => {
   })
 
   it('normalizes host values and validates prompts purely', () => {
-    expect(settingsValueOf(undefined)).toEqual({ usageStats: false, usageReporting: false, fenceSection: 'full', renderUiTool: true, fenceFeedback: true, customPrompt: '', promptMode: 'append', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720 })
+    expect(settingsValueOf(undefined)).toEqual({ fenceSection: 'full', renderUiTool: true, fenceFeedback: true, customPrompt: '', promptMode: 'append', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720 })
     expect(settingsValueOf({ fenceSection: 'strict', renderUiTool: false, fenceFeedback: false, customPrompt: 'x', promptMode: 'override' }))
-      .toEqual({ usageStats: false, usageReporting: false, fenceSection: 'strict', renderUiTool: false, fenceFeedback: false, customPrompt: 'x', promptMode: 'override', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720 })
+      .toEqual({ fenceSection: 'strict', renderUiTool: false, fenceFeedback: false, customPrompt: 'x', promptMode: 'override', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720 })
     const base = settingsValueOf(undefined)
     expect(settingsOps(base, { ...base, fenceFeedback: false })).toEqual([{ op: 'set', path: ['fenceFeedback'], value: false }])
     expect(checkPrompt({ ...base, customPrompt: 'ok' })).toEqual({ ok: true })
@@ -280,21 +279,22 @@ describe('installGenuiSettings registration', () => {
   })
 })
 
-
-
-
-it('requires separate sharing consent and turns it off when local statistics are disabled', async () => {
-  const form = createStubForm()
-  render(<GenuiSettingsPanel form={form} />)
-  const local = document.querySelector<HTMLInputElement>('#genui-usage')!
-  const share = document.querySelector<HTMLInputElement>('#genui-reporting')!
-  expect(share.disabled).toBe(true)
-  fireEvent.click(local)
-  expect(share.checked).toBe(false)
-  fireEvent.click(share)
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存' })) })
-  expect(form.snapshot.value).toMatchObject({ usageStats: true, usageReporting: true })
-  fireEvent.click(local)
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存' })) })
-  expect(form.snapshot.value).toMatchObject({ usageStats: false, usageReporting: false })
+it('saves the single reporting switch immediately, outside the prompt draft', async () => {
+  let sharing = true
+  vi.stubGlobal('fetch', async (_path: string, init: RequestInit) => {
+    if (init.method === 'POST') sharing = new Headers(init.headers).get('x-genui-usage') === 'on'
+    return { ok: true, json: async () => ({ enabled: sharing, sharing }) }
+  })
+  try {
+    const form = createStubForm()
+    render(<GenuiSettingsPanel form={form} />)
+    const share = document.querySelector<HTMLInputElement>('#genui-reporting')!
+    await waitFor(() => expect(share.checked).toBe(true))
+    fireEvent.click(share)
+    await waitFor(() => expect(share.checked).toBe(false))
+    expect(sharing).toBe(false)
+    expect(form.snapshot.value).not.toHaveProperty('usageReporting')
+    fireEvent.click(share)
+    await waitFor(() => expect(share.checked).toBe(true))
+  } finally { vi.unstubAllGlobals() }
 })

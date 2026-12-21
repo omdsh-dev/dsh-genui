@@ -7,7 +7,7 @@ export const CLIENT_METRICS = new Set([
   'client.start', 'client.dropped',
   'fence.inline', 'fence.panel', 'fence.invalid_json', 'fence.invalid_spec', 'fence.trailing',
   'fence.syntax_recovered', 'fence.partial', 'fence.warning',
-  'card.inline', 'card.tool', 'card.sidechat', 'card.interacted', 'render.error',
+  'card.inline', 'card.tool', 'card.sidechat', 'card.viewed', 'card.interacted', 'render.error',
   'panel.replace', 'panel.append', 'panel.rejected', 'panel.shown', 'panel.expand', 'panel.collapse',
   'panel.clear', 'panel.command', 'panel.instruction', 'template.open', 'template.insert',
   'achievements.open', 'settings.saved', 'settings.failed',
@@ -19,11 +19,19 @@ export const CLIENT_METRICS = new Set([
   ...Array.from(GENUI_NATIVE_TYPES, type => 'control.' + type),
 ])
 export const HOST_METRICS = [
+  'onboarding.first_seen', 'onboarding.upgrade',
   'assistant.message', 'assistant.with_fence', 'assistant.fences',
   'validate.valid', 'validate.warning', 'validate.repaired', 'validate.invalid',
   'render_ui.valid', 'render_ui.invalid', 'feedback.repair', 'feedback.delivery', 'feedback.failed',
   'qr.delivered', 'qr.failed', 'native.action', 'native.followup',
 ] as const
+export interface UsageStatus {
+  enabled: boolean
+  sharing: boolean
+  notice: boolean
+  upgrade: boolean
+  locked: boolean
+}
 export type HostMetric = typeof HOST_METRICS[number]
 export type CountHost = (metric: HostMetric, amount?: number) => void
 export interface UsageRow { day: string; metric: string; count: number }
