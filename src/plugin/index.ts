@@ -10,6 +10,7 @@
  */
 
 import { USAGE_PATH } from '../shared/usage.ts'
+import { distribution } from './usage-source.ts'
 import { createUsage } from './usage.ts'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -276,6 +277,7 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   const fenceSectionEnabled = () => live().fenceSection !== false
   const usage = createUsage({
     mode: () => live().usageMode,
+    origin: () => distribution((ctx.get('profileContext') as { dir?: string } | undefined)?.dir),
     blocked: process.env.DO_NOT_TRACK === '1' || !!process.env.VITEST || /^(1|true)$/i.test(process.env.CI ?? ''),
   })
   ctx.effect(() => () => usage.close(), 'dsh-genui: usage store')

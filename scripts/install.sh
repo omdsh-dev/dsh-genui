@@ -131,6 +131,23 @@ fi
 # ── 安装 ───────────────────────────────────────────────────────────────────
 echo "安装中（从 npm 拉取公开包并安装依赖）..."
 dsh plugin --profile "$PROFILE" add "$PACKAGE_SPEC"
+# Keep only the package version as local evidence of this installation route.
+# No network reporting by the installer. Never follow an existing marker symlink.
+node - "$DSH_HOME/profiles/$PROFILE" <<'NODE' || warn "无法标记安装方式，插件仍可正常使用。"
+const fs = require('node:fs')
+const path = require('node:path')
+const profile = process.argv[2]
+const pkg = path.join(profile, 'node_modules', '@changfenhuang', 'dsh-genui', 'package.json')
+if (fs.existsSync(pkg)) {
+  const { version } = JSON.parse(fs.readFileSync(pkg, 'utf8'))
+  if (/^\d+\.\d+\.\d+$/.test(version)) {
+    const file = path.join(profile, '.genui-script-version')
+    const temp = file + '.' + require('node:crypto').randomUUID()
+    fs.writeFileSync(temp, version + '\n', { flag: 'wx', mode: 0o600 })
+    try { fs.renameSync(temp, file) } finally { fs.rmSync(temp, { force: true }) }
+  }
+}
+NODE
 sync_skill
 
 echo

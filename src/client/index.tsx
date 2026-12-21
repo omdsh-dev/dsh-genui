@@ -97,11 +97,11 @@ function panelActionSend(ctx: Context, sessionId: SessionId): GenuiPanelInjected
   return {
     sessionId,
     sendGenuiAction: (action, payload) => {
-      if (conversation === undefined) return trackSend('panel')
+      if (conversation === undefined) return trackSend('panel', undefined, payload.type === 'submit')
       const payloadText = Object.keys(payload).length === 0
         ? ''
         : t('action.payload', { json: JSON.stringify(payload) })
-      trackSend('panel', () => conversation.send(t('action.panel', { action, payload: payloadText })))
+      trackSend('panel', () => conversation.send(t('action.panel', { action, payload: payloadText })), payload.type === 'submit')
     },
     insertTemplate: (text) => {
       // Same insert channel as dsh-memory's organizeMemory: the standard
@@ -137,11 +137,11 @@ function sendPanelInstruction(ctx: Context, sessionId: SessionId, instruction: s
 function sendInlineGenuiAction(ctx: Context, sessionId: SessionId, action: string, payload: Record<string, unknown>): void {
   const scoped = ctx.sessions.scope(sessionId)
   const conversation = scoped?.get('conversation') as IConversation | undefined
-  if (conversation === undefined) return trackSend('inline')
+  if (conversation === undefined) return trackSend('inline', undefined, payload.type === 'submit')
   const payloadText = Object.keys(payload).length === 0
     ? ''
     : t('action.payload', { json: JSON.stringify(payload) })
-  trackSend('inline', () => conversation.send(t('action.inline', { action, payload: payloadText })))
+  trackSend('inline', () => conversation.send(t('action.inline', { action, payload: payloadText })), payload.type === 'submit')
 }
 
 /** Cordis client entry: install the fence renderer on boot, the keyed

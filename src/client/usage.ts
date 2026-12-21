@@ -33,34 +33,101 @@ export function trackCard(surface: 'inline' | 'tool' | 'sidechat', key: string, 
   for (const type of kinds) track('component.' + type)
 }
 
-export function viewed(key: string) {
-  if (!document.hidden && firstObservation('viewed', key)) track('card.viewed')
+const controls = 'button,a[href],input:not([type=hidden]),select,textarea,summary,[contenteditable=true],[role=button],[role=checkbox],[role=slider],[role=tab],[role=switch],[role=radio],[role=option]'
+const usable = (el: Element) => !el.closest('[data-genui-export],[hidden],[inert],[aria-hidden=true],[aria-disabled=true],:disabled') &&
+  !['hidden', 'collapse'].includes(getComputedStyle(el).visibility) && getComputedStyle(el).pointerEvents !== 'none'
+
+// Only a hashed card key is retained in page memory. Each observation is
+// matched on the same card and UTC day, not by joining unrelated daily totals.
+function effect(key: string, streamed: boolean, kind: 'visible' | 'actionable' | 'used' | 'result') {
+  if (!record || document.hidden) return
+  const scope = Math.floor(Date.now() / 86_400_000) + ':' + key
+  if (firstObservation('viewed', key)) track('card.viewed')
+  if (firstObservation('visible', scope)) {
+    track('effect.visible')
+    if (streamed) track('effect.streamed')
+  }
+  if ((kind === 'actionable' || kind === 'used') && firstObservation('actionable', scope)) track('effect.actionable')
+  if (kind === 'used') {
+    if (firstObservation('used', scope)) track('effect.used')
+    if (firstObservation('interacted', key)) track('card.interacted')
+  }
+  if (kind === 'result' && firstObservation('result', scope)) track('effect.result')
 }
 
-export function observeCard(node: Element, key: string) {
+export function interactCard(node: Element, target: Element, key: string, streamed: boolean) {
+  if (!record) return
+  const control = target.closest(controls)
+  if (control && node.contains(control) && usable(control)) effect(key, streamed, 'used')
+}
+
+export function cardResult(key: string, streamed: boolean) {
+  effect(key, streamed, 'result')
+}
+
+export function observeCard(node: Element, key: string, streamed = false) {
   if (typeof IntersectionObserver === 'undefined') return
-  let visible = false
-  const check = () => { if (visible) viewed(key) }
+  const visible = new Set<Element>()
+  const watched = new Set<Element>()
+  let done = false
+  const check = () => {
+    if (done || !record || document.hidden) return
+    if (visible.has(node) && getComputedStyle(node).visibility === 'visible') effect(key, streamed, 'visible')
+    for (const el of visible) {
+      if (el !== node && node.contains(el) && usable(el)) {
+        effect(key, streamed, 'actionable')
+        break
+      }
+    }
+  }
   const observer = new IntersectionObserver(entries => {
-    visible = entries.some(entry => entry.isIntersecting && entry.intersectionRatio > 0)
+    for (const entry of entries) {
+      if (entry.isIntersecting && entry.intersectionRatio > 0) visible.add(entry.target)
+      else visible.delete(entry.target)
+    }
     check()
   })
+  const refresh = () => {
+    if (done) return
+    for (const el of watched) {
+      if (node.contains(el) && el.matches(controls)) continue
+      observer.unobserve(el)
+      watched.delete(el)
+      visible.delete(el)
+    }
+    for (const el of node.querySelectorAll(controls)) {
+      if (watched.has(el) || el.closest('[data-genui-export]')) continue
+      watched.add(el)
+      observer.observe(el)
+    }
+    check()
+  }
+  const changes = new MutationObserver(refresh)
   observer.observe(node)
+  refresh()
+  changes.observe(node, { childList: true, subtree: true, attributes: true,
+    attributeFilter: ['disabled', 'hidden', 'aria-disabled', 'aria-hidden', 'inert', 'role', 'href', 'type'] })
   document.addEventListener('visibilitychange', check)
   return () => {
+    done = true
     observer.disconnect()
+    changes.disconnect()
     document.removeEventListener('visibilitychange', check)
   }
 }
 
-export function trackSend(surface: 'inline' | 'sidechat' | 'panel', send?: () => Promise<void>): void {
+export function trackSend(surface: 'inline' | 'sidechat' | 'panel', send?: () => Promise<void>, form = false): void {
   track('action.' + surface)
-  if (!send) return track('action.unavailable')
+  const result = (kind: 'sent' | 'failed' | 'unavailable') => {
+    track('action.' + kind)
+    if (form) track('outcome.form_' + kind)
+  }
+  if (!send) return result('unavailable')
   const start = Date.now()
-  const failed = () => track('action.failed')
+  const failed = () => result('failed')
   try {
     void send().then(() => {
-      track('action.sent')
+      result('sent')
       const ms = Date.now() - start
       track(ms < 250 ? 'action.lt250ms' : ms < 1000 ? 'action.lt1s' : ms < 5000 ? 'action.lt5s' : 'action.gte5s')
     }, failed)

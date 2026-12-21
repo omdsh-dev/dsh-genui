@@ -36,7 +36,11 @@ export function UsageSummary({ writable }: { writable: boolean }) {
   const values = [
     [t('usage.cards'), count('card.inline', 'card.tool', 'card.sidechat')],
     [t('usage.viewed'), count('card.viewed')],
-    [t('usage.interacted'), count('card.interacted')],
+    [t('usage.actionable'), count('effect.actionable')],
+    [t('usage.used'), count('effect.used')],
+    [t('usage.copySuccess'), count('outcome.copy', 'outcome.table_copy')],
+    [t('usage.finished'), count('outcome.quiz', 'outcome.graded')],
+    [t('usage.formSent'), count('outcome.form_sent')],
     [t('usage.fallback'), count('fence.invalid_json', 'fence.invalid_spec', 'fence.trailing')],
     [t('usage.sent'), count('action.sent')],
     [t('usage.failures'), count('action.failed', 'action.unavailable')],

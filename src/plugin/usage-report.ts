@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { Agent, request } from 'node:https'
 import type { DatabaseSync } from 'node:sqlite'
-import { CLIENT_METRICS, HOST_METRICS } from '../shared/usage.ts'
+import { CLIENT_METRICS, HOST_METRICS, type HostMetric } from '../shared/usage.ts'
 
 const endpoint = 'https://cczh-usage.taekchef.workers.dev/v1/genui/days'
 const allowed = new Set([...CLIENT_METRICS, ...HOST_METRICS])
@@ -28,7 +28,8 @@ export function postReport(body: string, signal: AbortSignal): Promise<void> {
   })
 }
 
-export function reporter(consent: () => boolean, open: () => DatabaseSync, now: () => number, send = postReport) {
+export function reporter(consent: () => boolean, open: () => DatabaseSync, now: () => number, send = postReport, origin?: () => HostMetric[]) {
+  let source: HostMetric[] | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let inflight: AbortController | undefined
   let closed = false
@@ -45,6 +46,31 @@ export function reporter(consent: () => boolean, open: () => DatabaseSync, now: 
   function record(db: DatabaseSync, day: string, entries: [string, number][]) {
     if (!consent() || !entries.length) return
     db.prepare('INSERT OR IGNORE INTO report_identity VALUES (1, ?)').run(randomUUID())
+    if (origin) {
+      // A profile can change during a day. Preserve distinct methods as
+      // flags, never multiply by launches or retry attempts.
+      if (!source) {
+        try { source = origin() } catch { source = ['distribution.unknown'] }
+      }
+      const flag = db.prepare('INSERT OR IGNORE INTO report_counts VALUES (?,?,?,1,0)')
+      for (const key of source) {
+        if (allowed.has(key) && (key.startsWith('distribution.') || key === 'entry.script')) flag.run(day, version, key)
+      }
+      const old = db.prepare('SELECT version FROM shared_release WHERE slot=1').get()?.version
+      if (old !== version) {
+        const previous = typeof old === 'string' ? old : db.prepare(
+          'SELECT version FROM report_counts WHERE version<>? ORDER BY day DESC LIMIT 1',
+        ).get(version)?.version
+        const ids = (v: string) => v.split('.').map(Number)
+        const earlier = typeof previous === 'string' ? ids(previous) : []
+        const current = ids(version)
+        const part = current.findIndex((v, i) => v !== earlier[i])
+        if (earlier.length === 3 && part >= 0 && current[part]! > earlier[part]!) flag.run(day, version, 'version.upgrade')
+        if (!earlier.length || (part >= 0 && current[part]! > earlier[part]!)) {
+          db.prepare('INSERT OR REPLACE INTO shared_release VALUES (1, ?)').run(version)
+        }
+      }
+    }
     const add = db.prepare(`INSERT INTO report_counts VALUES (?,?,?,?,0)
       ON CONFLICT(day,version,metric) DO UPDATE SET count=count+excluded.count`)
     for (const [metric, count] of entries) {
