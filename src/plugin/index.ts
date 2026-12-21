@@ -45,6 +45,7 @@ import {
   composeReferenceText,
 } from '../shared/fence-prompt.ts'
 import { Config, resolveConfig, type GenuiPluginConfig } from './config.ts'
+import { DEFAULT_SKILL_MODE, type SkillMode } from '../shared/skill-mode.ts'
 import {
   DEFAULT_QR_SCAN_TTL_MS,
   QR_MINT_ROUTE_PATH,
@@ -191,12 +192,13 @@ function frontmatterField(front: string, key: string): string | undefined {
   return line?.[1]?.replace(/^['"]|['"]$/gu, '')
 }
 
-/** 获取随插件发布的 GenUI Skill 路径。 */
-function bundledSkillPath(): string {
+/** 获取随插件发布的 GenUI Skill 路径；compact 与完整版位于同一资源目录。 */
+function bundledSkillPath(mode: SkillMode = DEFAULT_SKILL_MODE): string {
   const moduleDirectory = dirname(fileURLToPath(new URL(import.meta.url)))
+  const filename = mode === 'compact' ? 'SKILL.compact.md' : 'SKILL.md'
   return basename(moduleDirectory) === 'plugin'
-    ? resolve(moduleDirectory, '../../SKILL.md')
-    : resolve(moduleDirectory, '../SKILL.md')
+    ? resolve(moduleDirectory, '../../', filename)
+    : resolve(moduleDirectory, '../', filename)
 }
 
 /** 从 Skill 中提取组件字段和结构说明，供没有 Skill 工具的模型使用。 */
@@ -233,37 +235,50 @@ function isSkillLoader(tool: ToolDefinition | undefined): boolean {
     && output.properties.content.type === 'string'
 }
 
-/** Register through the provider path so source=bundled also gets bundled precedence. */
-function bundledSkillProvider(): SkillProvider {
-  const path = bundledSkillPath()
-  const raw = readFileSync(path, 'utf8')
-  const end = raw.indexOf('\n---\n', 4)
-  if (!raw.startsWith('---\n') || end < 0) throw new Error('genui SKILL.md has invalid frontmatter')
-  const description = frontmatterField(raw.slice(4, end), 'description')
-  if (description === undefined) throw new Error('genui SKILL.md frontmatter has no description')
+/**
+ * Register through the provider path so source=bundled also gets bundled precedence.
+ * Resolve the variant per read: the registry caches list() results, while get()
+ * still runs for each loaded skill, so changing skillMode takes effect without a remount.
+ */
+function bundledSkillProvider(skillMode: () => SkillMode = () => DEFAULT_SKILL_MODE): SkillProvider {
+  const read = () => {
+    const path = bundledSkillPath(skillMode())
+    const raw = readFileSync(path, 'utf8')
+    const end = raw.indexOf('\n---\n', 4)
+    if (!raw.startsWith('---\n') || end < 0) throw new Error('genui SKILL.md has invalid frontmatter')
+    const description = frontmatterField(raw.slice(4, end), 'description')
+    if (description === undefined) throw new Error('genui SKILL.md frontmatter has no description')
+    return { path, raw, end, description }
+  }
   return {
     name: BUNDLED_SKILL_PROVIDER,
-    list: () => Promise.resolve([{
-      name: 'genui',
-      description,
-      invocation: BUNDLED_SKILL_INVOCATION,
-      source: 'bundled',
-      provider: BUNDLED_SKILL_PROVIDER,
-      path,
-      resourceBase: { kind: 'directory', path: dirname(path) },
-      rank: BUNDLED_SKILL_RANK,
-      locator: path,
-    }]),
-    get: () => Promise.resolve({
-      name: 'genui',
-      description,
-      invocation: BUNDLED_SKILL_INVOCATION,
-      source: 'bundled',
-      provider: BUNDLED_SKILL_PROVIDER,
-      path,
-      resourceBase: { kind: 'directory', path: dirname(path) },
-      content: raw.slice(end + 5),
-    }),
+    list: () => {
+      const { path, description } = read()
+      return Promise.resolve([{
+        name: 'genui',
+        description,
+        invocation: BUNDLED_SKILL_INVOCATION,
+        source: 'bundled',
+        provider: BUNDLED_SKILL_PROVIDER,
+        path,
+        resourceBase: { kind: 'directory', path: dirname(path) },
+        rank: BUNDLED_SKILL_RANK,
+        locator: path,
+      }])
+    },
+    get: () => {
+      const { path, raw, end, description } = read()
+      return Promise.resolve({
+        name: 'genui',
+        description,
+        invocation: BUNDLED_SKILL_INVOCATION,
+        source: 'bundled',
+        provider: BUNDLED_SKILL_PROVIDER,
+        path,
+        resourceBase: { kind: 'directory', path: dirname(path) },
+        content: raw.slice(end + 5),
+      })
+    },
   }
 }
 
@@ -345,7 +360,15 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
         const skill = await skills.get('genui', lookup)
         if (skill?.invocation.modelInvocable) {
           skillAvailable = true
-          referenceUpdate = componentReference(bundledRaw ??= readFileSync(bundledSkillPath(), 'utf8'), skill.content)
+          // Compact is a deliberate bundled variant that points back to the full
+          // reference on demand. Do not treat its shorter catalog as a stale
+          // user skill and re-inject the complete bundled reference every turn.
+          const bundledCompact = cfg.skillMode === 'compact'
+            && skill.source === 'bundled'
+            && skill.provider === BUNDLED_SKILL_PROVIDER
+          if (!bundledCompact) {
+            referenceUpdate = componentReference(bundledRaw ??= readFileSync(bundledSkillPath(), 'utf8'), skill.content)
+          }
         }
       }
     }
@@ -397,7 +420,7 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   })
 
   ctx.inject(['skills'], (skillCtx) => {
-    skillCtx.skills.registerProvider(() => bundledSkillProvider())
+    skillCtx.skills.registerProvider(() => bundledSkillProvider(() => live().skillMode))
   })
 
   // webServer.register returns a raw disposer, so an explicit effect binds the

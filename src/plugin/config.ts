@@ -41,6 +41,7 @@ import {
   type MermaidOverflowMode,
 } from '../shared/mermaid-size.ts'
 import { DEFAULT_QR_SCAN_TTL_MS } from './qr-scan.ts'
+import { DEFAULT_SKILL_MODE, SKILL_MODES, type SkillMode } from '../shared/skill-mode.ts'
 
 /**
  * Plugin config as passed by the host or written in `cordis.patch.yml`.
@@ -69,6 +70,12 @@ export interface GenuiPluginConfig {
    */
   fenceSection?: FenceSection
 
+  /**
+   * 内置 genui Skill 的正文版本：full（默认，完整参考）或 compact（常用组件速查，
+   * 低频组件和 Computed 仍需按需读取完整 SKILL.md）。
+   */
+  skillMode?: SkillMode
+
   /** 追加/覆盖 genui:fence 提示段的自定义提示词文本（上限 1200 字符）。 */
   customPrompt?: string
 
@@ -96,6 +103,7 @@ export interface GenuiPluginConfig {
 /** Fully resolved configuration in effect for one read. */
 export interface ResolvedGenuiConfig {
   readonly fenceSection: FenceSection
+  readonly skillMode: SkillMode
   readonly renderUiTool: boolean
   readonly fenceFeedback: boolean
   readonly usageMode: 'default' | 'off' | 'local' | 'on'
@@ -112,6 +120,7 @@ export interface ResolvedGenuiConfig {
 /** Schemastery schema for the plugin row, exported as `Config` for the host. */
 export const Config = z.object({
   fenceSection: z.union([z.const('full'), z.const('minimal'), z.const('strict'), z.const(false)]).default(DEFAULT_FENCE_SECTION).volatile(),
+  skillMode: z.union([z.const('full'), z.const('compact')]).default(DEFAULT_SKILL_MODE).volatile(),
   renderUiTool: z.boolean().default(true).volatile(),
   usageReporting: z.boolean().volatile(),
   usageStats: z.boolean().volatile(),
@@ -156,6 +165,10 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
   const fenceSection = (FENCE_SECTIONS as readonly unknown[]).includes(rawSection)
     ? rawSection as FenceSection
     : DEFAULT_FENCE_SECTION
+  const rawSkillMode = readField(source.skillMode, DEFAULT_SKILL_MODE)
+  const skillMode = (SKILL_MODES as readonly unknown[]).includes(rawSkillMode)
+    ? rawSkillMode as SkillMode
+    : DEFAULT_SKILL_MODE
   const rawMode = readField(source.promptMode, DEFAULT_PROMPT_MODE)
   const promptMode = (PROMPT_MODES as readonly unknown[]).includes(rawMode)
     ? rawMode as PromptMode
@@ -174,6 +187,7 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
   const qrScanTtlMs = typeof rawTtl === 'number' && Number.isFinite(rawTtl) && rawTtl > 0 ? rawTtl : DEFAULT_QR_SCAN_TTL_MS
   return {
     fenceSection,
+    skillMode,
     renderUiTool: readField(source.renderUiTool, true) !== false,
     // An unset field in the pre-0.20 schema is distinct from an explicit opt-out.
     usageMode: local === true ? (share === true ? 'on' : 'local')
@@ -193,6 +207,7 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
 /** Default values used by the settings page before the host answers. */
 export const DEFAULT_GENUI_CONFIG: ResolvedGenuiConfig = {
   fenceSection: DEFAULT_FENCE_SECTION,
+  skillMode: DEFAULT_SKILL_MODE,
   renderUiTool: true,
   fenceFeedback: true,
   usageMode: 'default',

@@ -35,6 +35,7 @@ import {
   type MermaidOverflowMode,
 } from '../shared/mermaid-size.ts'
 import { bindMermaidSizeConfig } from './mermaid-config.ts'
+import { DEFAULT_SKILL_MODE, SKILL_MODES, type SkillMode } from '../shared/skill-mode.ts'
 import { track } from './usage.ts'
 import { UsageControl } from './usage-notice.tsx'
 import { UsageSummary } from './UsageSummary.tsx'
@@ -61,6 +62,7 @@ export type PathOp =
 /** The editable fields, resolved for rendering. */
 export interface GenuiSettingsValue {
   fenceSection: FenceSection
+  skillMode: SkillMode
   renderUiTool: boolean
   fenceFeedback: boolean
   customPrompt: string
@@ -74,11 +76,13 @@ export interface GenuiSettingsValue {
 /** Normalize a raw host value into the page's draft shape. */
 export function settingsValueOf(raw: Record<string, unknown> | undefined): GenuiSettingsValue {
   const section = raw?.fenceSection
+  const skillMode = raw?.skillMode
   const mode = raw?.promptMode
   const prompt = raw?.customPrompt
   const mermaid = normalizeMermaidSize(raw)
   return {
     fenceSection: (FENCE_SECTIONS as readonly unknown[]).includes(section) ? section as FenceSection : DEFAULT_FENCE_SECTION,
+    skillMode: (SKILL_MODES as readonly unknown[]).includes(skillMode) ? skillMode as SkillMode : DEFAULT_SKILL_MODE,
     renderUiTool: raw?.renderUiTool !== false,
     fenceFeedback: raw?.fenceFeedback !== false,
     customPrompt: typeof prompt === 'string' ? prompt : '',
@@ -100,7 +104,7 @@ export type GenuiSettingsDraft = Partial<GenuiSettingsValue>
  */
 export function settingsOps(current: GenuiSettingsValue, next: GenuiSettingsValue): PathOp[] {
   const ops: PathOp[] = []
-  for (const key of ['fenceSection', 'renderUiTool', 'fenceFeedback', 'customPrompt', 'promptMode', 'mermaidHeightMode', 'mermaidHeight', 'mermaidOverflow', 'mermaidMaxWidth'] as const) {
+  for (const key of ['fenceSection', 'skillMode', 'renderUiTool', 'fenceFeedback', 'customPrompt', 'promptMode', 'mermaidHeightMode', 'mermaidHeight', 'mermaidOverflow', 'mermaidMaxWidth'] as const) {
     if (current[key] !== next[key]) ops.push({ op: 'set', path: [key], value: next[key] })
   }
   return ops
@@ -220,6 +224,36 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
                 checked={value.fenceSection === option.value}
                 disabled={disabled}
                 onChange={() => edit('fenceSection', option.value)}
+              />
+              <span className={styles.tierText}>
+                <span className={styles.tierLabel}>{option.label}</span>
+                <span className={styles.tierDesc}>{option.desc}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </section>
+
+      <section className={styles.section} aria-labelledby="genui-settings-skill-mode">
+        <h3 id="genui-settings-skill-mode" className={styles.sectionTitle}>{t('settings.skillModeTitle')}</h3>
+        <p className={styles.hint}>{t('settings.skillModeHint')}</p>
+        <div className={styles.tiers} role="radiogroup" aria-labelledby="genui-settings-skill-mode">
+          {([
+            { value: 'full' as const, label: t('settings.skillMode.full'), desc: t('settings.skillMode.fullDesc') },
+            { value: 'compact' as const, label: t('settings.skillMode.compact'), desc: t('settings.skillMode.compactDesc') },
+          ]).map(option => (
+            <label
+              key={option.value}
+              className={`${styles.tier} ${value.skillMode === option.value ? styles.tierActive : ''}`}
+              data-skill-mode={option.value}
+            >
+              <input
+                type="radio"
+                name="genui-skill-mode"
+                value={option.value}
+                checked={value.skillMode === option.value}
+                disabled={disabled}
+                onChange={() => edit('skillMode', option.value)}
               />
               <span className={styles.tierText}>
                 <span className={styles.tierLabel}>{option.label}</span>
