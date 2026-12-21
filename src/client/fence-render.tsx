@@ -26,6 +26,7 @@ export interface GenuiFenceSource {
 
 /** Context a fence renderer receives beside the raw source and React key. */
 export interface GenuiFenceContext {
+  readonly streamed?: boolean
   /** Owning session route; absent outside a session-scoped render. */
   readonly sessionId?: string
   /** Present only for settled/interrupted renders with a stable identity. */
@@ -206,7 +207,7 @@ function renderInlineFence(key: Key, context: GenuiFenceContext | undefined, spe
     // tells the user something was wrong — only an unrecoverable body keeps
     // the red diagnostic.
     <ErrorBoundary key={JSON.stringify([sessionId, key])} label={t('err.boundary.fence')}>
-      <ExportableGenuiBlock usageSurface="inline" spec={spec} sessionId={context?.source ? sessionId : undefined} animateEntrance={context?.source === undefined} stateKey={stateKey} exportEnabled={context?.source !== undefined} />
+      <ExportableGenuiBlock usageSurface="inline" streamed={context?.streamed === true} spec={spec} sessionId={context?.source ? sessionId : undefined} animateEntrance={context?.source === undefined} stateKey={stateKey} exportEnabled={context?.source !== undefined} />
     </ErrorBoundary>
   )
 }

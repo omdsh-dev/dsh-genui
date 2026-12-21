@@ -1140,6 +1140,7 @@ export function installDomFenceRenderer(
   /** Render context for a block: session always; the stable source identity
    * only once settled — streaming renders are identity-less (no panel
    * publish, no durable state), matching inline fence behavior. */
+  const streamedBlocks = new WeakSet<Element>()
   function contextOf(row: Element, block: Element, settled: boolean, preserveSessionIdentity = false): { key: Key; context: GenuiFenceContext } {
     if (settled && row.getAttribute('data-chat-anchor-key') === null) {
       // Safari / fallback render path: the host omitted the row anchor (the
@@ -1152,7 +1153,9 @@ export function installDomFenceRenderer(
     const anchorKey = row.getAttribute('data-chat-anchor-key') ?? 'unknown'
     const key = `dom:${anchorKey}:${fenceIndex}` as Key
     const sessionId = sessionIdForRender(preserveSessionIdentity)
+    if (!settled) streamedBlocks.add(block)
     const context: GenuiFenceContext = {
+      ...(streamedBlocks.has(block) ? { streamed: true } : {}),
       ...(sessionId === undefined ? {} : { sessionId }),
       ...(settled ? { source: { id: key as string, order: [anchorSeqOf(row, documentRowIndex), 0, fenceIndex] as const } } : {}),
     }
@@ -1265,7 +1268,7 @@ export function installDomFenceRenderer(
   function sendActionForBlock(block: Element, action: string, payload: Record<string, unknown>): void {
     const sessionId = sessionIdOf()
     if (sessionId === undefined) {
-      trackSend('inline')
+      trackSend('inline', undefined, payload.type === 'submit')
       warnOnce(block, `cannot resolve the viewed session; action "${action}" was not sent`)
       return
     }

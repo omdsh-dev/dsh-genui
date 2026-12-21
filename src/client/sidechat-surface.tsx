@@ -172,7 +172,7 @@ export function mountSidechatSurface(surface: SidechatSurface): () => void {
           <GenuiActionContext.Provider value={(action, payload) => {
             if (!active || surface.root.getAttribute('data-genui-surface') !== surface.source
               || mounts.get(block)?.root !== ownedRoot || !surface.root.contains(block)) return
-            trackSend('sidechat', () => surface.sendPrompt(`[genui-action] ${action} ${JSON.stringify(payload)}`))
+            trackSend('sidechat', () => surface.sendPrompt(`[genui-action] ${action} ${JSON.stringify(payload)}`), payload.type === 'submit')
           }}>
             <ErrorBoundary key={stateKey} label="sidechat dsh-ui fence">
               <ExportableGenuiBlock usageSurface="sidechat" spec={spec} stateKey={stateKey}

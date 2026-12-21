@@ -1,3 +1,4 @@
+import { useCardResult } from '../card-result.ts'
 /**
  * Advanced family: callout/steps/keyvalue, plot/diff/json/code, tabs and
  * accordion containers (recursing through renderNode), copy, mermaid,
@@ -272,6 +273,7 @@ function firstCopyLines(text: string, lines: number): string {
 export const CopyNode = memo(function CopyNode({ node, path }: { node: GenuiCopy; path?: string }) {
   const t = useT()
   const [copied, setCopied] = useState(false)
+  const outcome = useCardResult()
   const [localExpanded, setLocalExpanded] = useState(false)
   const previewState = useContext(CopyPreviewContext)
   const expanded = path === undefined || previewState === undefined ? localExpanded : previewState.expanded.has(path)
@@ -283,6 +285,7 @@ export const CopyNode = memo(function CopyNode({ node, path }: { node: GenuiCopy
         className={`${css.copyChip} ${copied ? css.copyChipDone : ''}`}
         onClick={() => {
           void writeCopyText(node.text).then((ok) => {
+            outcome(ok ? 'copy' : 'copy_failed')
             if (ok) {
               setCopied(true)
               setTimeout(() => setCopied(false), 1500)
@@ -641,6 +644,7 @@ export const QuizNode = memo(function QuizNode({ node, onAction }: {
   onAction?: GenuiBlockProps['onAction']
 }) {
   const t = useT()
+  const outcome = useCardResult()
   const [selected, setSelected] = useState<number | null>(null)
   // `id` is the documented reset signal: when the model swaps the quiz in
   // place (same tree position, new question), the component instance is
@@ -674,6 +678,7 @@ export const QuizNode = memo(function QuizNode({ node, onAction }: {
               disabled={answered}
               onClick={() => {
                 setSelected(i)
+                outcome('quiz')
                 if (action !== undefined && onAction !== undefined) {
                   onAction(action, {
                     type: 'quiz',

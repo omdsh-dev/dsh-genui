@@ -350,3 +350,65 @@ describe('developer reporting', () => {
     expect(last.counts).toEqual({ 'assistant.message': 1 })
   })
 })
+
+describe('card outcomes and distribution', () => {
+  it('joins real control exposure, first use and local quiz completion without transmitting answers', async () => {
+    const fetch = vi.fn((url, init) => request(url, init))
+    vi.stubGlobal('fetch', fetch)
+    const observations: Array<(entries: unknown[]) => void> = []
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(cb: (entries: unknown[]) => void) { observations.push(cb) }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+    dispose = installUsage()
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    const context = { streamed: true, sessionId: 'PRIVATE', source: { id: 'PRIVATE', order: [1, 0, 0] as const } }
+    const spec = { items: [{ type: 'quiz', question: 'PRIVATE?', options: [{ label: 'PRIVATE_YES', correct: true }, { label: 'NO' }] }] }
+    render(<>{renderResolvedFenceNode(JSON.stringify(spec), 'first', context)}</>)
+    const button = screen.getByRole('button', { name: /PRIVATE_YES/ })
+    const show = (target: Element) => observations.at(-1)!([{ target, isIntersecting: true, intersectionRatio: 1 }])
+    show(button.closest('[data-genui-artifact]')!)
+    show(document.querySelector('[data-genui-export] button')!)
+    button.disabled = true
+    show(button)
+    await flushUsage()
+    expect(await rows()).not.toContainEqual(expect.objectContaining({ metric: 'effect.actionable' }))
+    button.disabled = false
+    show(button)
+    show(button)
+    fireEvent.click(button)
+    trackSend('inline', async () => {}, true)
+    trackSend('panel', undefined, true)
+    trackSend('inline', async () => { throw Error('PRIVATE') }, true)
+    await Promise.resolve()
+    await flushUsage()
+    const data = await rows()
+    expect(Object.fromEntries(data.map(r => [r.metric, r.count]))).toMatchObject({
+      'effect.visible': 1, 'effect.actionable': 1, 'effect.used': 1, 'effect.result': 1,
+      'effect.streamed': 1, 'outcome.quiz': 1, 'outcome.form_sent': 1, 'outcome.form_failed': 1, 'outcome.form_unavailable': 1,
+    })
+    expect(JSON.stringify(fetch.mock.calls)).not.toContain('PRIVATE')
+  })
+
+  it('observes a distribution only when sharing, once per installation day and version', async () => {
+    vi.useFakeTimers()
+    store.close()
+    const send = vi.fn(async (_body: string, _signal: AbortSignal) => {})
+    const origin = vi.fn(() => ['distribution.registry', 'entry.script'] as const)
+    store = createUsage({ mode: () => 'default', file, send, origin: () => [...origin()] })
+    expect(origin).not.toHaveBeenCalled()
+    await preference('seen')
+    expect((await request(USAGE_PATH, post({ 'distribution.registry': 1 }))).status).toBe(400)
+    await request(USAGE_PATH, post({ 'client.start': 1 }))
+    store.count('assistant.message')
+    await vi.advanceTimersByTimeAsync(300001)
+    expect(origin).toHaveBeenCalledOnce()
+    expect(JSON.parse(send.mock.calls[0]![0]).counts).toMatchObject({ 'distribution.registry': 1, 'entry.script': 1 })
+    await preference('off')
+    store.count('assistant.message')
+    await vi.advanceTimersByTimeAsync(600000)
+    expect(send).toHaveBeenCalledOnce()
+  })
+})

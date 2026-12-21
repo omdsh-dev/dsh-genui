@@ -24,6 +24,14 @@ node lib/genui-usage.js json > genui-usage.json
 
 CSV 表头为 `day,metric,count`，如 `2026-01-02,card.inline,3`。JSON 为 `{ "version": 1, "rows": [{ "day": "2026-01-02", "metric": "card.inline", "count": 3 }] }`。主人 API 另有 `days`、`enabled`、`dropped`，最后一项为本次进程已知的宿主写入失败计数。CLI 只读已落库数据。空行集可能是未打开、没有活动、没有权限采集或数据不完整。
 
+## 0.21 起的安装来源与使用结果
+
+安装来源只在允许共享时核对。插件比对当前 DSH 配置中自己的依赖和实际加载包，分类为包仓库、GitHub、其他 Git、远程压缩包、本地路径或未知。只发送固定的 `distribution.*` 标记。包仓库可能使用镜像，市场与命令行也可能得到同一个包，不能由此猜测入口。仓库的 `scripts/install.sh` 安装成功后在当前配置目录写入只含版本号的 `.genui-script-version`。版本、时间和包来源一致时额外标记 `entry.script`，安装脚本本身没有统计请求。清除本机使用历史会重置已观察版本，不删除安装凭据。开启共享后观察到的版本前进计为 `version.upgrade`，可以和首次提示识别的升级重叠。
+
+客户端按页面内同一卡片和 UTC 日期去重。前台显示过计 `effect.visible`，同一位置先观察到流式生成的另计 `effect.streamed`。其余来源未确认，可能包含历史对话。可操作控件出现在可见区域或被实际操作计 `effect.actionable`，首次操作计 `effect.used`。排除禁用或隐藏的控件、空白和导出菜单。视口统计依赖浏览器的可见性观察能力。加载、切换页面和断网都可能影响汇总。跨日按实际写入日汇总，不做跨页面或跨设备的卡片关联。
+
+成功复制文本或表格、导出文件、回答测验或完成本地批改的卡片计 `effect.result`。文件导出只表示发起下载，不保证落盘。分类次数为 `outcome.copy`、`outcome.table_copy`、`outcome.copy_failed`、`outcome.quiz`、`outcome.graded` 与原有导出计数。表单发送单列 `outcome.form_sent`、`outcome.form_failed`、`outcome.form_unavailable`，分别表示应用接受、失败或没有发送入口。仅记录结果类型，不记录复制内容、表单字段、测验答案、对错、卡片标识、依赖说明、路径或仓库地址。以上行为不能证明用户满意或后续任务完成。
+
 ## 如何解释计数
 
 同一时间窗先按指标求和再计算比率。分母为零时显示“暂无数据”。宿主按收到的实时事件计数，浏览器按实际加载与交互计数，两个口径不能直接相除推算端到端转化。

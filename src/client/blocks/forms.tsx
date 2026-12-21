@@ -1,3 +1,4 @@
+import { useCardResult } from '../card-result.ts'
 /**
  * Form family: radio aggregation + submit grading, switch, slider, IME-safe
  * input/select/textarea. All state flows through the shared AnswersState.
@@ -87,6 +88,7 @@ export function SubmitNode({ node, onAction, answers }: {
   onAction?: GenuiBlockProps['onAction']
   answers?: AnswersState | undefined
 }) {
+  const outcome = useCardResult()
   const t = useT()
   // Values under a false `when` condition are invisible to the reader, so they
   // are invisible to the submit too: excluded from the payload and from the
@@ -200,6 +202,7 @@ export function SubmitNode({ node, onAction, answers }: {
           if (shouldGradeLocally) {
             // Local grading: immediate in-place result, no model round trip.
             answers?.setLocked(true)
+            if (answers) outcome('graded')
           } else if (node.action !== undefined && onAction !== undefined) {
             // `ready` already guarantees this branch, but the narrow keeps
             // the optional-action type honest.
