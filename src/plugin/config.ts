@@ -53,9 +53,9 @@ export interface GenuiPluginConfig {
    */
   fenceFeedback?: boolean
 
-  /** Opt in to local daily aggregate counts. */
+  /** Previous local counting preference, if explicitly configured. */
   usageStats?: boolean
-  /** Additional owner consent to share new counts with GenUI maintainers. */
+  /** Previous sharing preference, if explicitly configured. */
   usageReporting?: boolean
 
   /**
@@ -98,8 +98,7 @@ export interface ResolvedGenuiConfig {
   readonly fenceSection: FenceSection
   readonly renderUiTool: boolean
   readonly fenceFeedback: boolean
-  readonly usageStats: boolean
-  readonly usageReporting: boolean
+  readonly usageMode: 'default' | 'off' | 'local' | 'on'
   readonly customPrompt: string
   readonly promptMode: PromptMode
   readonly mermaidHeightMode: MermaidHeightMode
@@ -114,8 +113,8 @@ export interface ResolvedGenuiConfig {
 export const Config = z.object({
   fenceSection: z.union([z.const('full'), z.const('minimal'), z.const('strict'), z.const(false)]).default(DEFAULT_FENCE_SECTION).volatile(),
   renderUiTool: z.boolean().default(true).volatile(),
-  usageReporting: z.boolean().default(false).volatile(),
-  usageStats: z.boolean().default(false).volatile(),
+  usageReporting: z.boolean().volatile(),
+  usageStats: z.boolean().volatile(),
   fenceFeedback: z.boolean().default(true).volatile(),
   customPrompt: z.string().max(MAX_CUSTOM_PROMPT_CHARS).default('').volatile(),
   promptMode: z.union([z.const('append'), z.const('override')]).default(DEFAULT_PROMPT_MODE).volatile(),
@@ -151,6 +150,8 @@ function readField(value: unknown, fallback: unknown): unknown {
  */
 export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknown>): ResolvedGenuiConfig {
   const source = (config ?? {}) as Record<string, unknown>
+  const local = readField(source.usageStats, undefined)
+  const share = readField(source.usageReporting, undefined)
   const rawSection = readField(source.fenceSection, DEFAULT_FENCE_SECTION)
   const fenceSection = (FENCE_SECTIONS as readonly unknown[]).includes(rawSection)
     ? rawSection as FenceSection
@@ -174,8 +175,9 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
   return {
     fenceSection,
     renderUiTool: readField(source.renderUiTool, true) !== false,
-    usageReporting: readField(source.usageReporting, false) === true,
-    usageStats: readField(source.usageStats, false) === true,
+    // An unset field in the pre-0.20 schema is distinct from an explicit opt-out.
+    usageMode: local === true ? (share === true ? 'on' : 'local')
+      : local === undefined && share === undefined ? 'default' : 'off',
     fenceFeedback: readField(source.fenceFeedback, true) !== false,
     customPrompt,
     promptMode,
@@ -193,8 +195,7 @@ export const DEFAULT_GENUI_CONFIG: ResolvedGenuiConfig = {
   fenceSection: DEFAULT_FENCE_SECTION,
   renderUiTool: true,
   fenceFeedback: true,
-  usageStats: false,
-  usageReporting: false,
+  usageMode: 'default',
   customPrompt: '',
   promptMode: DEFAULT_PROMPT_MODE,
   mermaidHeightMode: DEFAULT_MERMAID_HEIGHT_MODE,

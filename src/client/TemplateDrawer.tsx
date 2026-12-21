@@ -15,6 +15,7 @@ import { panelStateKey } from './interaction-store.ts'
 import { buildAchievementsSpec } from './achievements.ts'
 import { getAchievementSnapshot, subscribeAchievements } from './achievement-store.ts'
 import { useSyncExternalStore } from 'react'
+import { UsageControl } from './usage-notice.tsx'
 import css from './TemplateDrawer.module.css'
 
 export interface TemplateDrawerProps {
@@ -91,6 +92,7 @@ export function TemplateDrawer({ onUse, tab }: TemplateDrawerProps) {
           <ErrorBoundary label={t('tpl.boundary.achievements')}>
             <GenuiBlock spec={achievementSpec} stateKey={panelStateKey('genui-achievements', JSON.stringify(achievementSpec))} />
           </ErrorBoundary>
+          <UsageControl disabled={false} drawer />
         </div>
       ) : (
         <>

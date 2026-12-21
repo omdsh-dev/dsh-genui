@@ -126,6 +126,7 @@ const DSH_HOME = await mkdtemp(join(tmpdir(), 'dsh-genui-e2e-host-'))
 const env = SMOKE
   ? { ...gallerySmokeEnvironment(process.env, DSH_HOME), HOME: join(DSH_HOME, 'tool-home') }
   : { ...process.env, DSH_HOME }
+env.DO_NOT_TRACK = '1'
 const smokeCwd = join(DSH_HOME, 'smoke-workspace')
 const webLog = join(DSH_HOME, 'dsh-web.log')
 const artifactsDir = process.cwd()
@@ -355,7 +356,8 @@ try {
           const res = await fetch('/api/genui/usage?status')
           return res.ok ? res.json() : res.status
         })
-        assert.deepEqual(status, { enabled: true }, 'The owner must be able to read the opted-in status')
+        assert.equal(status.enabled, true, 'The owner can read local counts')
+        assert.equal(status.sharing, false, 'Smoke profiles never report to the developer')
       }
       const root = await galleryConversation.openConversation({ page, dismissCredentialsOverlay })
       await root.getByRole('cell', { name: 'Exact host replay rendered', exact: true }).waitFor({ state: 'visible', timeout: 15000 })

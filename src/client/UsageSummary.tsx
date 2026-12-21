@@ -35,6 +35,7 @@ export function UsageSummary({ writable }: { writable: boolean }) {
   const top = [...totals].filter(([k]) => k.startsWith('component.')).sort((a, b) => b[1] - a[1]).slice(0, 5)
   const values = [
     [t('usage.cards'), count('card.inline', 'card.tool', 'card.sidechat')],
+    [t('usage.viewed'), count('card.viewed')],
     [t('usage.interacted'), count('card.interacted')],
     [t('usage.fallback'), count('fence.invalid_json', 'fence.invalid_spec', 'fence.trailing')],
     [t('usage.sent'), count('action.sent')],

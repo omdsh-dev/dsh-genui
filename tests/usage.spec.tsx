@@ -12,6 +12,8 @@ import { resolveConfig } from '../src/plugin/config.ts'
 import { installUsage, flushUsage, track, trackSend } from '../src/client/usage.ts'
 import { GenuiActionContext } from '../src/client/action-context.ts'
 import { renderResolvedFenceNode } from '../src/client/fence-render.tsx'
+import { TemplateDrawer } from '../src/client/TemplateDrawer.tsx'
+import { showUsageNotice } from '../src/client/usage-notice.tsx'
 import { UsageSummary } from '../src/client/UsageSummary.tsx'
 import { USAGE_PATH } from '../src/shared/usage.ts'
 
@@ -27,7 +29,7 @@ beforeEach(() => {
   file = join(dir, 'usage.sqlite')
   enabled = true
   now = Date.UTC(2026, 0, 1)
-  store = createUsage(() => enabled, file, () => now)
+  store = createUsage({ mode: () => enabled ? 'local' : 'off', file, now: () => now, blocked: true })
 })
 afterEach(() => {
   cleanup()
@@ -57,6 +59,10 @@ const post = (counts: unknown, extra = {}) => ({
   method: 'POST', headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ counts, id: 'a'.repeat(32), ...extra }),
 })
+const preference = (action: string, kind = 'owner') => request(USAGE_PATH + '?preference', {
+  method: 'POST', headers: { 'x-genui-usage': action },
+}, kind)
+const status = async () => (await request(USAGE_PATH + '?status')).json()
 const rows = async () => (await (await request()).json()).rows
 const raw = JSON.stringify({ title: 'PRIVATE', items: [{ type: 'card', items: [
   { type: 'text', content: 'PRIVATE' }, { type: 'text', content: 'PRIVATE-2' },
@@ -64,11 +70,10 @@ const raw = JSON.stringify({ title: 'PRIVATE', items: [{ type: 'card', items: [
 ] }] })
 
 describe('owner usage store', () => {
-  it('defaults off, refuses non-owners and never writes on a disabled event', async () => {
-    enabled = resolveConfig().usageStats
-    expect(enabled).toBe(false)
+  it('preserves opt-outs, refuses non-owners and never writes on a disabled event', async () => {
+    enabled = false
     store.count('assistant.message')
-    expect((await request(USAGE_PATH + '?status')).body).toBe('{"enabled":false}')
+    expect((await (await request(USAGE_PATH + '?status')).json()).enabled).toBe(false)
     expect((await request(USAGE_PATH, post({ 'client.start': 1 }))).status).toBe(403)
     for (const method of ['GET', 'POST', 'DELETE']) expect((await request(USAGE_PATH, { method }, 'guest')).status).toBe(403)
     expect(await rows()).toEqual([])
@@ -92,7 +97,7 @@ describe('owner usage store', () => {
     const batch = post({ 'card.tool': 3 })
     expect((await request(USAGE_PATH, batch)).status).toBe(200)
     store.close()
-    store = createUsage(() => enabled, file, () => now)
+    store = createUsage({ mode: () => enabled ? 'local' : 'off', file, now: () => now, blocked: true })
     await request(USAGE_PATH, batch)
     expect(await rows()).toEqual([{ day: '2026-01-01', metric: 'card.tool', count: 3 }])
     now += 29 * 86400000
@@ -107,7 +112,7 @@ describe('owner usage store', () => {
   })
 
   it('keeps tool execution available and signals failed writes when storage is unavailable', async () => {
-    store = createUsage(() => true, join(file, 'usage.sqlite'))
+    store = createUsage({ mode: () => 'local', file: join(file, 'usage.sqlite'), blocked: true })
     // A file in the directory position forces a failure even on privileged CI runners.
     const { writeFileSync } = await import('node:fs')
     writeFileSync(file, '')
@@ -142,6 +147,11 @@ describe('browser to SQLite', () => {
     const view = render(card())
     view.rerender(card())
     const button = screen.getByRole('button', { name: 'Send' })
+    fireEvent.click(button.closest('[data-genui-artifact]')!)
+    const menu = document.querySelector('[data-genui-export] button')!
+    fireEvent.click(menu)
+    await flushUsage()
+    expect(await rows()).not.toContainEqual(expect.objectContaining({ metric: 'card.interacted' }))
     fireEvent.click(button)
     fireEvent.click(button)
     track('PRIVATE')
@@ -154,7 +164,7 @@ describe('browser to SQLite', () => {
     expect(counts).toMatchObject({
       'client.start': 1, 'fence.inline': 1, 'fence.invalid_json': 1, 'card.inline': 1,
       'component.card': 1, 'component.text': 1, 'component.button': 1,
-      'card.interacted': 1, 'action.sent': 2, 'action.failed': 1, 'action.unavailable': 1,
+      'card.viewed': 1, 'card.interacted': 1, 'action.sent': 2, 'action.failed': 1, 'action.unavailable': 1,
     })
     expect(JSON.stringify(fetch.mock.calls)).not.toContain('PRIVATE')
     expect(JSON.stringify(data)).not.toContain('PRIVATE')
@@ -200,13 +210,113 @@ describe('browser to SQLite', () => {
 
 describe('developer reporting', () => {
   afterEach(() => vi.useRealTimers())
+  it('keeps explicit old choices and distinguishes unset volatile fields', () => {
+    expect(resolveConfig().usageMode).toBe('default')
+    expect(resolveConfig({ usageStats: { get: () => undefined } }).usageMode).toBe('default')
+    expect(resolveConfig({ usageStats: false }).usageMode).toBe('off')
+    expect(resolveConfig({ usageReporting: false }).usageMode).toBe('off')
+    expect(resolveConfig({ usageStats: true }).usageMode).toBe('local')
+    expect(resolveConfig({ usageStats: true, usageReporting: false }).usageMode).toBe('local')
+    expect(resolveConfig({ usageStats: true, usageReporting: true }).usageMode).toBe('on')
+  })
+
+  it('sends new daily counts on the normal interval without an extra consent step', async () => {
+    vi.useFakeTimers()
+    store.close()
+    const send = vi.fn(async (_body: string, _signal: AbortSignal) => {})
+    store = createUsage({ mode: () => 'default', file, send })
+    await preference('seen')
+    await request(USAGE_PATH, post({ 'client.start': 1, 'card.viewed': 2 }))
+    await vi.advanceTimersByTimeAsync(299999)
+    expect(send).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(send).toHaveBeenCalledOnce()
+    expect(JSON.parse(send.mock.calls[0]![0]).counts).toEqual({
+      'onboarding.first_seen': 1, 'client.start': 1, 'card.viewed': 2,
+    })
+  })
+
+  it('honours a previous local-only choice without sending old or new counts', async () => {
+    vi.useFakeTimers()
+    store.close()
+    const send = vi.fn(async () => {})
+    store = createUsage({ mode: () => 'local', file, send })
+    store.count('assistant.message')
+    expect(await status()).toMatchObject({ notice: true, upgrade: true, sharing: false, enabled: true })
+    await preference('upgrade')
+    await request(USAGE_PATH, post({ 'client.start': 1 }))
+    await vi.advanceTimersByTimeAsync(360000)
+    expect(send).not.toHaveBeenCalled()
+    expect(await rows()).toHaveLength(2)
+  })
+
+  it('shows the upgrade notice once, stops immediately and never restores an old queue', async () => {
+    vi.useFakeTimers()
+    store.close()
+    const send = vi.fn(async (_body: string, _signal: AbortSignal) => {})
+    const start = () => createUsage({ mode: () => 'default', file, now: () => now, send })
+    store = start()
+    expect(await status()).toMatchObject({ enabled: true, sharing: true, notice: true })
+    store.count('assistant.fences')
+    expect((await request(USAGE_PATH, post({ 'card.inline': 7 }))).status).toBe(403)
+    expect((await preference('off', 'guest')).status).toBe(403)
+    expect((await preference('other')).status).toBe(400)
+    await preference('upgrade')
+    await preference('seen')
+    await request(USAGE_PATH, post({ 'card.inline': 4 }))
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(send).not.toHaveBeenCalled()
+    expect(await rows()).toContainEqual(expect.objectContaining({ metric: 'onboarding.upgrade', count: 1 }))
+    await preference('off')
+    await preference('seen')
+    store.close()
+    store = start()
+    expect(await status()).toMatchObject({ enabled: false, sharing: false, notice: false })
+    await vi.advanceTimersByTimeAsync(360000)
+    expect(send).not.toHaveBeenCalled()
+    await preference('on')
+    store.count('native.action')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(JSON.parse(send.mock.calls[0]![0]).counts).toEqual({ 'native.action': 1 })
+    await request(USAGE_PATH, { method: 'DELETE', headers: { 'x-genui-confirm': 'clear' } })
+    expect((await status()).notice).toBe(false)
+  })
+
+  it('starts automatically after displaying the visible notice and lets an owner opt out in one click', async () => {
+    store.close()
+    store = createUsage({ mode: () => 'default', file, send: vi.fn() })
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => request(url, init))
+    dispose = installUsage(showUsageNotice)
+    track('card.inline')
+    await waitFor(async () => expect((await status()).notice).toBe(false))
+    await flushUsage()
+    expect(await rows()).toContainEqual(expect.objectContaining({ metric: 'card.inline', count: 1 }))
+    fireEvent.click(screen.getByRole('button', { name: '关闭统计' }))
+    await waitFor(async () => expect((await status()).sharing).toBe(false))
+    expect(screen.queryByText('知道了')).toBeNull()
+  })
+
+  it('lets a host without configForms turn reporting off after dismissing the notice', async () => {
+    store.close()
+    store = createUsage({ mode: () => 'default', file, send: vi.fn() })
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => request(url, init))
+    await preference('seen')
+    render(<TemplateDrawer tab="achievements" onUse={() => {}} />)
+    const toggle = await screen.findByRole('switch', { name: /向开发者发送使用统计/ })
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
+    expect(await status()).toMatchObject({ notice: false, enabled: false, sharing: false })
+  })
+
   it('shares only authorized counters, preserves a retry across restarts and deduplicates receipts', async () => {
     vi.useFakeTimers()
     store.close()
-    let share = resolveConfig({ usageStats: true }).usageReporting
+    let share = false
     const send = vi.fn(async (_body: string, _signal: AbortSignal) => {}).mockRejectedValueOnce(new Error('offline'))
-    const start = () => createUsage(() => enabled, file, () => now, () => share, send)
+    const start = () => createUsage({ mode: () => share ? 'on' : 'local', file, now: () => now, send })
     store = start()
+    await preference('seen')
     await request(USAGE_PATH, post({ 'card.tool': 8 }))
     store.count('assistant.message')
     share = true

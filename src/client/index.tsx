@@ -31,6 +31,7 @@ import { mountAchievementToasts } from './achievement-toast.tsx'
 import { bridgeHostLocale, t } from './i18n/index.ts'
 import type { InputTriggerServiceContract } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import { assetUrl } from './asset-loader.ts'
+import { showUsageNotice } from './usage-notice.tsx'
 import { installUsage, trackSend } from './usage.ts'
 import { installGenuiSettings } from './settings.tsx'
 
@@ -166,7 +167,7 @@ export function apply(ctx: Context): () => void {
   // Armed before the renderer so a fence mounted during install is not missed.
   const disposers: Array<() => void> = [
     localeDispose,
-    installUsage(),
+    installUsage(showUsageNotice),
     prefetchOnFirstFence(),
     installDomFenceRenderer(ctx, (sessionId, action, payload) => sendInlineGenuiAction(ctx, sessionId, action, payload), fileLinkAvailability),
   ]

@@ -1,4 +1,4 @@
-import { firstObservation, track, trackCard } from '../usage.ts'
+import { firstObservation, observeCard, track, trackCard, viewed } from '../usage.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BlockInteractionState } from '../interaction-store.ts'
 import { useT } from '../i18n/index.ts'
@@ -117,14 +117,21 @@ export function ExportableGenuiBlock(props: ExportableGenuiBlockProps) {
   const getArtifact = useCallback(() => createGenuiArtifact(props.spec, stateRef.current), [props.spec])
   const { exportEnabled = true, usageSurface, ...blockProps } = props
   const { stateKey, spec } = props
+  const card = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (usageSurface && stateKey) trackCard(usageSurface, stateKey, spec)
+    if (!usageSurface || !stateKey || !card.current) return
+    trackCard(usageSurface, stateKey, spec)
+    return observeCard(card.current, stateKey)
   }, [usageSurface, stateKey, spec])
-  const interact = () => {
-    if (usageSurface && stateKey && firstObservation('interacted', stateKey)) track('card.interacted')
+  const interact = ({ target }: { target: EventTarget }) => {
+    if (!usageSurface || !stateKey || !(target instanceof Element) || target.closest('[data-genui-export]')) return
+    const control = target.closest('button, a[href], input, select, textarea, summary, [contenteditable=true], [role=button], [role=checkbox], [role=slider], [role=tab], [role=switch], [role=radio], [role=option]')
+    if (!control || !card.current?.contains(control) || control.matches(':disabled, [aria-disabled=true]')) return
+    viewed(stateKey)
+    if (firstObservation('interacted', stateKey)) track('card.interacted')
   }
   return (
-    <div data-genui-artifact onClickCapture={interact} onChangeCapture={interact}>
+    <div ref={card} data-genui-artifact onClickCapture={interact} onChangeCapture={interact}>
       <GenuiBlock {...blockProps} onStateSnapshot={captureState} />
       {exportEnabled && <ArtifactExportMenu getArtifact={getArtifact} />}
     </div>

@@ -1,5 +1,5 @@
-/** Enabled only by the DSH browser entry after the owner opts in. */
-import { CLIENT_METRICS, USAGE_PATH } from '../shared/usage.ts'
+/** Active only in the DSH browser entry. Only owner sessions can submit counts. */
+import { CLIENT_METRICS, USAGE_PATH, type UsageStatus } from '../shared/usage.ts'
 import { fingerprint } from './interaction-store.ts'
 import type { GenuiSpec } from './spec.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
@@ -33,6 +33,26 @@ export function trackCard(surface: 'inline' | 'tool' | 'sidechat', key: string, 
   for (const type of kinds) track('component.' + type)
 }
 
+export function viewed(key: string) {
+  if (!document.hidden && firstObservation('viewed', key)) track('card.viewed')
+}
+
+export function observeCard(node: Element, key: string) {
+  if (typeof IntersectionObserver === 'undefined') return
+  let visible = false
+  const check = () => { if (visible) viewed(key) }
+  const observer = new IntersectionObserver(entries => {
+    visible = entries.some(entry => entry.isIntersecting && entry.intersectionRatio > 0)
+    check()
+  })
+  observer.observe(node)
+  document.addEventListener('visibilitychange', check)
+  return () => {
+    observer.disconnect()
+    document.removeEventListener('visibilitychange', check)
+  }
+}
+
 export function trackSend(surface: 'inline' | 'sidechat' | 'panel', send?: () => Promise<void>): void {
   track('action.' + surface)
   if (!send) return track('action.unavailable')
@@ -55,8 +75,25 @@ export async function flushUsage(): Promise<void> {
   await flush?.()
 }
 
+export async function usageStatus(action?: 'seen' | 'upgrade' | 'off' | 'on'): Promise<UsageStatus> {
+  const response = await fetch(USAGE_PATH + (action ? '?preference' : '?status'), {
+    credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
+    ...(action ? { method: 'POST', headers: { 'x-genui-usage': action } } : {}),
+  })
+  if (!response.ok) throw new Error('Usage unavailable')
+  const state = await response.json()
+  if (typeof state?.enabled !== 'boolean') throw new Error('Invalid usage response')
+  if (action === 'off' || action === 'on') window.dispatchEvent(new Event('genui:usage-changed'))
+  return state
+}
+
 /** A single in-flight request and bounded pending counters. Retry the exact same batch. */
-export function installUsage() {
+export function installUsage(showNotice?: (status: UsageStatus) => () => void) {
+  let dismiss: (() => void) | undefined
+  let ready = false
+  let prior = false
+  // Check key presence only, before this page can create either store.
+  try { prior = 'dsh.genui.interaction' in localStorage || 'dsh.genui.achievements' in localStorage } catch { /* storage disabled */ }
   let pending: Counts = {}
   let batch: Batch | undefined
   let sending: Promise<void> | undefined
@@ -73,12 +110,13 @@ export function installUsage() {
   function add(metric: string) {
     if (lost) { pending['client.dropped'] = 1; lost = false }
     pending[metric] = Math.min(10000, (pending[metric] ?? 0) + 1)
-    schedule(1500)
+    if (ready) schedule(1500)
   }
   function disable() {
     clearTimeout(timer)
     timer = undefined
     if (record === add) record = undefined
+    ready = false
     seen.clear()
     lost = false
     pending = {}
@@ -89,7 +127,7 @@ export function installUsage() {
     if (sending) return sending.then(() => batch ? undefined : drain())
     clearTimeout(timer)
     timer = undefined
-    if (stopped || (!batch && !Object.keys(pending).length)) return Promise.resolve()
+    if (!ready || stopped || (!batch && !Object.keys(pending).length)) return Promise.resolve()
     const send = async () => {
       let current: Batch | undefined
       try {
@@ -131,13 +169,18 @@ export function installUsage() {
   async function refresh() {
     const current = ++generation
     try {
-      const response = await fetch(USAGE_PATH + '?status', {
-        credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
-      })
-      const enabled = response.ok && (await response.json()).enabled === true
+      let state = await usageStatus()
       if (stopped || current !== generation) return
-      if (!enabled) return disable()
-      if (record !== add) {
+      if (state.notice) {
+        if (document.hidden || !showNotice) return
+        state.upgrade ||= prior
+        dismiss ??= showNotice(state)
+        state = await usageStatus(state.upgrade ? 'upgrade' : 'seen')
+        if (stopped || current !== generation) return
+      }
+      if (!state.enabled) return disable()
+      if (!ready) {
+        ready = true
         record = add
         track('client.start')
       }
@@ -147,7 +190,9 @@ export function installUsage() {
   }
   const hide = () => { void drain() }
   const visibility = () => { if (document.hidden) hide(); else void refresh() }
-  const changed = () => { disable(); void refresh() }
+  const changed = () => { dismiss?.(); dismiss = undefined; disable(); void refresh() }
+  // Hold early mounts in memory until the owner status has been verified.
+  record = add
   flush = drain
   window.addEventListener('pagehide', hide)
   window.addEventListener('genui:usage-changed', changed)
@@ -156,6 +201,7 @@ export function installUsage() {
   return () => {
     hide()
     stopped = true
+    dismiss?.()
     disable()
     if (flush === drain) flush = undefined
     window.removeEventListener('pagehide', hide)

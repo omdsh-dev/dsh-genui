@@ -1,30 +1,21 @@
 # GenUI 使用统计与取数
 
-在一个 DSH 实例上先跑通下面的步骤。统计默认关闭，打开后仅向当前 DSH 写入分类计数。插件作者不会自动收到安装者的数据。跨实例分析需要各实例运营者另行配置并同意上传。
+## 默认开启与即时关闭
 
-## 可选的开发者统计
+从 0.20 起，主人首次在前台打开 GenUI 会看到一次说明，升级后也会提示。可当场点「关闭统计」，或在 **设置 → GenUI → 向开发者发送使用统计** 切换，立即生效。开关保存在本机，同一 DSH 数据目录共用。关闭后停止新增和发送，丢弃待发计数，重新开启只发送新增计数。清除本机历史不改变开关。
 
-在设置中开启「本机使用统计」，再单独勾选「向开发者共享使用统计」并保存。旧宿主在同一 GenUI 配置中显式设置 `usageStats: true` 和 `usageReporting: true`。两个选项默认均关闭。只有本机统计开启时，共享才生效。关闭本机统计的界面开关会同步取消共享，保存后生效。
+未配置的安装默认开启，在前台显示说明后开始。旧版明确关闭的继续关闭，仅开启本机统计的仍只存在本机，直到主人另行选择。启动宿主时设置环境变量 `DO_NOT_TRACK=1` 可禁用上报，自动测试环境也禁止上报。没有设置页的宿主也可在 **GenUI 面板 → 成就** 底部随时更改同一个开关。
 
 共享开启期间，宿主将新增的 UTC 日分类计数（见下方指标表）、随机生成的安装标识、操作系统类型和插件版本通过 HTTPS 自动发送到 `https://cczh-usage.taekchef.workers.dev/v1/genui/days`。不发送已有的本机历史、对话、表单值、网址、账号、会话标识或设备序列号。网络服务处理请求时会接触来源 IP，应用数据库不保存 IP。服务端转换随机标识以便去重，GenUI 的开发者可在运营后台查看汇总，保留 90 天。
 
-首次新增记录后自动发送，持续使用时每五分钟合并发送一次。断网后可补报最近三个 UTC 日及当天已授权的计数，按安装、版本和日期替换快照。关闭共享会停止发送，重新开启后可能重试先前已授权的待发计数。「清除统计」同时清除本机计数、待发快照和随机标识，不会撤回已经送达的汇总。自行部署的汇总服务和开发者共享互相独立。
+首次提示后等待一个批次，持续运行期间每五分钟合并发送一次，重启后可恢复待发批次。断网后可补报最近三个 UTC 日及当天已授权的计数，按安装、版本和日期替换快照。「清除统计」同时清除本机计数、待发快照和随机标识，不会撤回已经送达的汇总。自行部署的汇总服务和开发者共享互相独立。
 
 ## 从一次操作取数
 
-1. 在支持配置表单的宿主（DSH 0.3+）进入 **设置 → GenUI → 本机使用统计**，开启后保存。也可在 `$DSH_HOME/profiles/web/cordis.patch.yml` 的 `genui` 配置中增加 `usageStats: true`，重启该 profile。已有配置须合并保留，DSH 的后置补丁会替换整个 `config`。只在已安装 GenUI 的 profile 中配置。
-2. 用主人账户打开会话，生成一个包含按钮的 `dsh-ui` 围栏，点击会发送消息的按钮。等待几秒后，在设置中点 **查看统计** 或 **刷新统计**。检查挂载卡片、交互卡片、发送结果和常用组件。可导出 CSV、JSON，也可二次确认清除。关闭开关后停止新增，历史仍可查。
-3. 没有设置页时，在已登录的 DSH 同源浏览器打开 `/api/genui/usage?days=7` 或 `/api/genui/usage?days=7&format=csv`。查询 1 到 30 个 UTC 自然日，含今天，默认 30 天。看不到新数据时先查 `/api/genui/usage?status` 是否返回 `{"enabled":true}`，刷新会话页并核对 profile。403 表示缺少主人权限或写入时开关已关闭。503 时检查 Node SQLite 支持和数据目录权限。
+1. 在主人账户中打开会话，生成一个包含按钮的卡片，点击会发送消息的按钮。几秒后在设置中点 **查看统计** 或 **刷新统计**。可导出 CSV、JSON，也可二次确认清除。关闭开关后历史仍可查。
+2. 没有设置页时，在已登录的 DSH 同源浏览器打开 `/api/genui/usage?days=7` 或 `/api/genui/usage?days=7&format=csv`。查询 1 到 30 个 UTC 自然日，含今天，默认 30 天。`/api/genui/usage?status` 的 `enabled` 表示本机统计，`sharing` 表示开发者上报，`notice` 表示仍需在前台显示说明。403 表示缺少主人权限或开关关闭。503 时检查 Node SQLite 支持和目录权限。
 
-最小 profile 补丁如下。
-
-```yaml
-- id: genui
-  config:
-    usageStats: true
-```
-
-也能在 **运行 DSH 的机器** 上直接读库。使用 Node 22.19+，进入安装的 `@changfenhuang/dsh-genui` 包根目录，源码检出后先执行 `pnpm run build`。请用与宿主相同的系统账户与 `DSH_HOME`。数据库默认为 `~/.dsh/genui/usage.sqlite`，多个 profile 共享同一 `DSH_HOME` 会合并到同一份数据。首次成功写入前没有文件。
+也能在 **运行 DSH 的机器** 上直接读库。使用 Node 22.19+，进入安装的 `@changfenhuang/dsh-genui` 包根目录，源码检出后先执行 `pnpm run build`。请用与宿主相同的系统账户与 `DSH_HOME`。数据库默认为 `~/.dsh/genui/usage.sqlite`，多个 profile 共享同一 `DSH_HOME` 会合并到同一份数据。
 
 ```sh
 node lib/genui-usage.js csv > genui-usage.csv
@@ -41,14 +32,15 @@ CSV 表头为 `day,metric,count`，如 `2026-01-02,card.inline,3`。JSON 为 `{ 
 | --- | --- |
 | 助手多常使用围栏？ | `assistant.with_fence / assistant.message`。分母为顶层会话的实时非空助手正文消息，排除推理、子会话与恢复历史。每条消息可有多个围栏，总数见 `assistant.fences`。 |
 | 浏览器有多少围栏回退到代码？ | 令 F 为 `fence.invalid_json`、`fence.invalid_spec`、`fence.trailing` 之和。回退率为 F / (F + `fence.inline` + `fence.panel`)。只算有稳定来源的定稿或中断围栏。语法恢复 `fence.syntax_recovered`、部分渲染 `fence.partial` 与 `fence.warning` 可以重叠。 |
-| 哪些卡片和组件被使用？ | `card.inline`、`card.tool`、`card.sidechat` 统计首次挂载。每张卡每种 `component.<type>` 计一次，含嵌套与条件隐藏节点。首次点击或改值计 `card.interacted`，含导出菜单。挂载不保证进入视口。 |
+| 哪些卡片和组件被使用？ | `card.inline`、`card.tool`、`card.sidechat` 统计首次挂载。每张卡每种 `component.<type>` 计一次，含嵌套与条件隐藏节点。首次进入前台视口或实际操作计 `card.viewed`。首次点击或更改卡内控件计 `card.interacted`，排除空白和导出菜单。 |
+| 如何识别升级？ | 首次显示说明时，如发现旧版配置、本机计数或浏览器中已有 GenUI 存储键，计 `onboarding.upgrade`。否则计 `onboarding.first_seen`，仅表示首次观察，不能断定新安装。 |
 | 动作发送是否顺利？ | `action.sent / (action.sent + action.failed + action.unavailable)`。按 `action.inline`、`action.panel`、`action.sidechat` 看尝试入口。控件发出动作记 `control.<type>`，滑块防抖后计。发送完成只表示宿主发送调用兑现。成功耗时按 <250ms、250ms–<1s、1s–<5s、≥5s 分桶。 |
 | 校验和自动纠错有用吗？ | `validate.valid/warning/repaired/invalid` 是互斥的工具执行结果，repaired 表示给出了可修复的 JSON，仍需模型采纳。另看 `render_ui.valid/invalid` 与 `feedback.repair/delivery/failed`。工具重复展示不会增加调用数。 |
 | 哪些功能需要排查？ | `panel.*`、`template.*`、`achievements.open`、`settings.*`、`export.*`、`mermaid.*`、`render.error`、`qr.*`、`native.*`。例如二维码链接生成、确认后投递分开计数，未点击的扫码预览不会记投递。 |
 
-完整允许列表见 [src/shared/usage.ts](../src/shared/usage.ts)。不收集正文、表单值、代码、动作名、URL、错误文本、用户或会话 ID。浏览器每页最多记住 4096 个去重键，仅在内存中使用。重载、历史回放和缓存淘汰可再次计数。不能据此得到安装量、独立用户或留存。
+完整允许列表见 [src/shared/usage.ts](../src/shared/usage.ts)。不收集正文、表单值、代码、动作名、URL、错误文本、用户或会话 ID。浏览器每页最多记住 4096 个去重键，仅在内存中使用。重载、历史回放和缓存淘汰可再次计数。随机标识可用于估算上报安装的回访，无法代表独立用户和全部安装。
 
-浏览器在获得开关状态后开始计数，约 1.5 秒汇总一次，每批至多尝试 3 次，宿主按随机批号去重。批号保留今天与昨天用于防重复写，清除时保留短期回执。宿主事件约 1 秒落库。跨日按写入时间计，数据库下次访问时清理超出 30 天的数据。断网、提前关页、异常退出、只读目录、开关切换及加载早于授权都可能漏计。后续收到 `client.dropped` 或非零 `dropped` 时应标记数据不完整。清除前建议关闭统计并等其他标签页同步。
+浏览器在等待开关状态时仅在内存暂存分类计数，确认开启后才会提交，约 1.5 秒汇总一次，每批至多尝试 3 次，宿主按随机批号去重。批号保留今天与昨天用于防重复写，清除时保留短期回执。宿主事件约 1 秒落库。跨日按写入时间计，数据库下次访问时清理超出 30 天的数据。断网、提前关页、异常退出、只读目录、开关切换都可能漏计。后续收到 `client.dropped` 或非零 `dropped` 时应标记数据不完整。清除前建议关闭统计并等其他标签页同步。
 
 ## 可选的多实例汇总
 
