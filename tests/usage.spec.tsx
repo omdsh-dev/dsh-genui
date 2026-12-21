@@ -12,6 +12,7 @@ import { resolveConfig } from '../src/plugin/config.ts'
 import { installUsage, flushUsage, track, trackSend } from '../src/client/usage.ts'
 import { GenuiActionContext } from '../src/client/action-context.ts'
 import { renderResolvedFenceNode } from '../src/client/fence-render.tsx'
+import { TemplateDrawer } from '../src/client/TemplateDrawer.tsx'
 import { showUsageNotice } from '../src/client/usage-notice.tsx'
 import { UsageSummary } from '../src/client/UsageSummary.tsx'
 import { USAGE_PATH } from '../src/shared/usage.ts'
@@ -293,6 +294,19 @@ describe('developer reporting', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭统计' }))
     await waitFor(async () => expect((await status()).sharing).toBe(false))
     expect(screen.queryByText('知道了')).toBeNull()
+  })
+
+  it('lets a host without configForms turn reporting off after dismissing the notice', async () => {
+    store.close()
+    store = createUsage({ mode: () => 'default', file, send: vi.fn() })
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => request(url, init))
+    await preference('seen')
+    render(<TemplateDrawer tab="achievements" onUse={() => {}} />)
+    const toggle = await screen.findByRole('switch', { name: /向开发者发送使用统计/ })
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
+    expect(await status()).toMatchObject({ notice: false, enabled: false, sharing: false })
   })
 
   it('shares only authorized counters, preserves a retry across restarts and deduplicates receipts', async () => {

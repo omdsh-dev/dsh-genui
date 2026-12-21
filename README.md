@@ -318,7 +318,7 @@ CI checks prompt assembly and a real Web conversation with the packed plugin on 
 
 ### Advanced Profile Configurations
 
-Starting with 0.20, usage reporting is **on by default**. The first owner page shows a notice, including after an upgrade. Turn it off there or under **Settings → GenUI → Send usage statistics to GenUI developers**. Changes apply immediately. Existing explicit opt-outs and local-only choices are respected. GenUI sends daily counts, a random installation ID, OS family and plugin version for 90 days. It excludes chats, form values and files. Local counts are available for 30 days and can be exported or cleared. See the [data guide](docs/usage.md).
+Starting with 0.20, usage reporting is **on by default**. The first owner page shows a notice, including after an upgrade. Turn it off there or under **Settings → GenUI → Send usage statistics to GenUI developers**. The same switch is available under **GenUI panel → Achievements**, including on hosts without plugin settings. Changes apply immediately. Existing explicit opt-outs and local-only choices are respected. GenUI sends daily counts, a random installation ID, OS family and plugin version for 90 days. It excludes chats, form values and files. Local counts are available for 30 days and can be exported or cleared. See the [data guide](docs/usage.md).
 
 To customize plugin behaviors, add configurations under `cordis.patch.yml` in your profile:
 

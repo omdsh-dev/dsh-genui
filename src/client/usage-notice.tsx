@@ -44,7 +44,8 @@ export function showUsageNotice(state: UsageStatus) {
   return () => box.remove()
 }
 
-export function UsageControl({ disabled }: { disabled: boolean }) {
+export function UsageControl({ disabled, drawer = false }: { disabled: boolean; drawer?: boolean }) {
+  const id = drawer ? 'genui-panel-reporting' : 'genui-reporting'
   const t = useT()
   const [state, setState] = useState<UsageStatus>()
   const [busy, setBusy] = useState(false)
@@ -75,13 +76,15 @@ export function UsageControl({ disabled }: { disabled: boolean }) {
     } catch { setError(true) }
     finally { setBusy(false) }
   }
+  // Older hosts have no plugin settings page. Only show this secondary entry to owners.
+  if (drawer && !state) return null
   return <div className={styles.row}>
-    <label className={styles.rowText} htmlFor="genui-reporting">
-      <span id="genui-usage-title" className={styles.sectionTitle}>{t('usage.share')}</span>
+    <label className={styles.rowText} htmlFor={id}>
+      <span id={drawer ? undefined : 'genui-usage-title'} className={styles.sectionTitle}>{t('usage.share')}</span>
       <span className={styles.hint}>{t(state?.locked ? 'usage.locked' : state?.enabled && !state.sharing ? 'usage.local' : 'usage.shareHint')}</span>
       {error && <span role="status" className={styles.error}>{t('usage.error')}</span>}
     </label>
-    <input type="checkbox" role="switch" className={styles.switch} id="genui-reporting"
+    <input type="checkbox" role="switch" className={styles.switch} id={id}
       checked={!!state?.sharing} aria-checked={!!state?.sharing} disabled={disabled || busy || !state || state.locked}
       onChange={event => void change(event.target.checked)} />
   </div>
