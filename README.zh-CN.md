@@ -348,7 +348,9 @@ CI 用正式打包后的插件在 `0.2.3-alpha.3` 与 `0.2.3-alpha.4` 上验收�
 | `strict` | 流程、链路、架构、状态、对比取舍、方案、排查诊断、指标趋势等可图形化逻辑默认 MUST 出 `dsh-ui` 围栏，并给出内容类型 → 推荐组件映射；仅一句话事实、闲聊、用户明确要求纯文字等真正例外用纯文字，不设每条必须出卡或组件数量配额。 |
 | `false` | 不注册 `genui:fence` 提示段。 |
 
-`skillMode` 选择技能加载器读取的内置 `genui` 技能正文。`full`（默认）保留完整参考；`compact` 加载 [SKILL.compact.md](./SKILL.compact.md)，提供常用布局、数据展示、图表、表单和交互规则的速查；高级/低频组件、`Computed` 以及完整的 `visual`/`echart`/`mermaid` 约束会提示模型按需从技能的 `resourceBase` 读取完整 `SKILL.md`。精简版为 8,482 字符，完整版为 46,208 字符（均含 frontmatter）；代价是回答需要省略细节时多一次文件读取。`skillMode` 不改变围栏能渲染的内容，不改变 `genui:fence`，也不会改写用户安装的 `genui` 技能；DSH 0.3+ 下切换后在下一次技能读取时生效，无需重启。
+`skillMode` 选择技能加载器读取的内置 `genui` 技能正文。`full`（默认）保留完整参考；`compact` 加载 [SKILL.compact.md](./SKILL.compact.md)，提供常用布局、数据展示、图表、表单和交互规则的速查；高级/低频组件、`Computed` 以及完整的 `visual`/`echart`/`mermaid` 约束会提示模型按需从技能的 `resourceBase` 读取完整 `SKILL.md`。精简版为 8,482 字符，完整版为 46,208 字符（均含 frontmatter）；用到速查中省略的细节时，模型需要额外读取一次完整说明。`skillMode` 不改变围栏能渲染的内容，不改变 `genui:fence`，也不会改写用户安装的 `genui` 技能。DSH 0.3+ 下切换后在下一次技能读取时生效，无需重启。
+
+如果选择精简后仍读到完整版，请检查项目或个人技能目录中是否已有同名 `genui` 技能。它们优先于内置技能，包括 `scripts/install.sh` 同步到个人目录的副本。
 
 `customPrompt`（最多 1200 字符）默认（`promptMode: append`）追加在 `genui:fence` 段之后，设为 `override` 时整段替换该段；`fenceSection: false` 时自定义提示词不注入。GenUI 的 fence + reference 两段合计始终不超过 3400 字符预算：`append` 模式下超出的自定义文本会按剩余空间裁剪，设置页实时显示字数与当前档位余量并阻止超限保存。
 
