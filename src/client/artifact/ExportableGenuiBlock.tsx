@@ -1,4 +1,5 @@
-import { firstObservation, observeCard, track, trackCard, viewed } from '../usage.ts'
+import { CardResult, useCardResult, type LocalResult } from '../card-result.ts'
+import { cardResult, interactCard, observeCard, track, trackCard } from '../usage.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BlockInteractionState } from '../interaction-store.ts'
 import { useT } from '../i18n/index.ts'
@@ -31,6 +32,7 @@ function ArtifactExportMenu({ getArtifact }: ArtifactExportMenuProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
+  const result = useCardResult()
   const report = analyzeGenuiPortability(getArtifact().spec)
 
   useEffect(() => {
@@ -58,6 +60,7 @@ function ArtifactExportMenu({ getArtifact }: ArtifactExportMenuProps) {
       if (format === 'html') await downloadGenuiArtifactHtml(artifact)
       else downloadGenuiArtifactJson(artifact)
       track('export.' + format)
+      result('export')
     } catch (error) {
       track('export.' + format + '_failed')
       if (error instanceof GenuiExportError) {
@@ -105,6 +108,7 @@ function ArtifactExportMenu({ getArtifact }: ArtifactExportMenuProps) {
 
 export interface ExportableGenuiBlockProps extends GenuiBlockProps {
   usageSurface?: 'inline' | 'tool' | 'sidechat'
+  streamed?: boolean
   exportEnabled?: boolean
 }
 
@@ -115,25 +119,28 @@ export function ExportableGenuiBlock(props: ExportableGenuiBlockProps) {
     stateRef.current = state
   }, [])
   const getArtifact = useCallback(() => createGenuiArtifact(props.spec, stateRef.current), [props.spec])
-  const { exportEnabled = true, usageSurface, ...blockProps } = props
+  const { exportEnabled = true, usageSurface, streamed = false, ...blockProps } = props
   const { stateKey, spec } = props
   const card = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!usageSurface || !stateKey || !card.current) return
     trackCard(usageSurface, stateKey, spec)
-    return observeCard(card.current, stateKey)
-  }, [usageSurface, stateKey, spec])
+    return observeCard(card.current, stateKey, streamed)
+  }, [usageSurface, stateKey, spec, streamed])
+  const result = useCallback((kind: LocalResult) => {
+    if (!usageSurface || !stateKey) return
+    if (kind !== 'export') track('outcome.' + kind)
+    if (kind !== 'copy_failed') cardResult(stateKey, streamed)
+  }, [stateKey, usageSurface, streamed])
   const interact = ({ target }: { target: EventTarget }) => {
-    if (!usageSurface || !stateKey || !(target instanceof Element) || target.closest('[data-genui-export]')) return
-    const control = target.closest('button, a[href], input, select, textarea, summary, [contenteditable=true], [role=button], [role=checkbox], [role=slider], [role=tab], [role=switch], [role=radio], [role=option]')
-    if (!control || !card.current?.contains(control) || control.matches(':disabled, [aria-disabled=true]')) return
-    viewed(stateKey)
-    if (firstObservation('interacted', stateKey)) track('card.interacted')
+    if (usageSurface && stateKey && card.current && target instanceof Element) interactCard(card.current, target, stateKey, streamed)
   }
   return (
     <div ref={card} data-genui-artifact onClickCapture={interact} onChangeCapture={interact}>
-      <GenuiBlock {...blockProps} onStateSnapshot={captureState} />
-      {exportEnabled && <ArtifactExportMenu getArtifact={getArtifact} />}
+      <CardResult.Provider value={result}>
+        <GenuiBlock {...blockProps} onStateSnapshot={captureState} />
+        {exportEnabled && <ArtifactExportMenu getArtifact={getArtifact} />}
+      </CardResult.Provider>
     </div>
   )
 }

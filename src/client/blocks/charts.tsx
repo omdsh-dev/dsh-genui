@@ -1,3 +1,4 @@
+import { useCardResult } from '../card-result.ts'
 /**
  * Chart family: categorical palette, the sortable table, and the bars / line
  * / donut renderers. All local-first; no model round trips.
@@ -202,9 +203,11 @@ function CellRing({ cell }: { cell: TableCell }) {
 function TableExportChips({ columns, rows }: { columns: string[]; rows: Array<Array<TableCell>> }) {
   useT()
   const [copied, setCopied] = useState<'md' | 'csv' | null>(null)
+  const outcome = useCardResult()
   const copy = (kind: 'md' | 'csv'): void => {
     const text = kind === 'md' ? tableToMarkdown(columns, rows) : tableToCsv(rows)
     void writeClipboard(text).then(ok => {
+      outcome(ok ? 'table_copy' : 'copy_failed')
       if (!ok) return
       setCopied(kind)
       window.setTimeout(() => setCopied(null), 1200)

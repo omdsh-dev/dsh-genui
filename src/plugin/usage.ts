@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { DatabaseSync } from 'node:sqlite'
-import { CLIENT_METRICS, HOST_METRICS, RETENTION_DAYS, usageCsv, type CountHost, type UsageRow, type UsageStatus } from '../shared/usage.ts'
+import { CLIENT_METRICS, HOST_METRICS, RETENTION_DAYS, usageCsv, type HostMetric, type CountHost, type UsageRow, type UsageStatus } from '../shared/usage.ts'
 
 const DAY = 86_400_000
 const date = (time: number) => new Date(time).toISOString().slice(0, 10)
@@ -27,9 +27,10 @@ interface UsageOptions {
   file?: string
   now?: () => number
   send?: typeof postReport
+  origin?: () => HostMetric[]
 }
 
-export function createUsage({ mode, blocked = false, now = Date.now, send,
+export function createUsage({ mode, blocked = false, now = Date.now, send, origin,
   file = join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'genui', 'usage.sqlite'),
 }: UsageOptions) {
   let db: DatabaseSync | undefined
@@ -60,7 +61,7 @@ export function createUsage({ mode, blocked = false, now = Date.now, send,
       return state.sharing && !state.notice
     } catch { return false }
   }
-  const reports = reporter(sharing, open, now, send)
+  const reports = reporter(sharing, open, now, send, origin)
   if (existsSync(file)) reports.schedule()
 
   function open(): DatabaseSync {
@@ -81,6 +82,7 @@ export function createUsage({ mode, blocked = false, now = Date.now, send,
             day TEXT NOT NULL, version TEXT NOT NULL, metric TEXT NOT NULL, count INTEGER NOT NULL,
             sent INTEGER NOT NULL, PRIMARY KEY(day,version,metric)
           );
+          CREATE TABLE IF NOT EXISTS shared_release (slot INTEGER PRIMARY KEY, version TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, day TEXT NOT NULL);
         `)
         db = handle
@@ -171,7 +173,7 @@ export function createUsage({ mode, blocked = false, now = Date.now, send,
       if (req.method === 'DELETE') {
         if (req.headers['x-genui-confirm'] !== 'clear') return reply(400, { error: 'confirmation-required' })
         reports.cancel()
-        if (db || existsSync(file)) open().exec('DELETE FROM daily; DELETE FROM report_counts; DELETE FROM report_identity')
+        if (db || existsSync(file)) open().exec('DELETE FROM daily; DELETE FROM report_counts; DELETE FROM report_identity; DELETE FROM shared_release')
         shared.clear()
         pending.clear()
         dropped = 0
@@ -201,7 +203,7 @@ export function createUsage({ mode, blocked = false, now = Date.now, send,
           handle.exec('BEGIN IMMEDIATE')
           try {
             handle.prepare('INSERT OR REPLACE INTO usage_preference VALUES (1,?)').run(action)
-            if (action === 'off') handle.exec('DELETE FROM report_counts WHERE sent=0; UPDATE report_counts SET count=sent')
+            if (action === 'off') handle.exec('DELETE FROM shared_release; DELETE FROM report_counts WHERE sent=0; UPDATE report_counts SET count=sent')
             handle.exec('COMMIT')
           } catch (error) {
             handle.exec('ROLLBACK')

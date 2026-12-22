@@ -4,6 +4,9 @@ import { GENUI_NATIVE_TYPES } from '../client/genui-runtime/schema.ts'
 export const USAGE_PATH = '/api/genui/usage'
 export const RETENTION_DAYS = 30
 export const CLIENT_METRICS = new Set([
+  'effect.visible', 'effect.streamed', 'effect.actionable', 'effect.used', 'effect.result',
+  'outcome.copy', 'outcome.table_copy', 'outcome.copy_failed', 'outcome.quiz', 'outcome.graded',
+  'outcome.form_sent', 'outcome.form_failed', 'outcome.form_unavailable',
   'client.start', 'client.dropped',
   'fence.inline', 'fence.panel', 'fence.invalid_json', 'fence.invalid_spec', 'fence.trailing',
   'fence.syntax_recovered', 'fence.partial', 'fence.warning',
@@ -19,6 +22,8 @@ export const CLIENT_METRICS = new Set([
   ...Array.from(GENUI_NATIVE_TYPES, type => 'control.' + type),
 ])
 export const HOST_METRICS = [
+  'distribution.registry', 'distribution.github', 'distribution.git', 'distribution.archive',
+  'distribution.local', 'distribution.unknown', 'entry.script', 'version.upgrade',
   'onboarding.first_seen', 'onboarding.upgrade',
   'assistant.message', 'assistant.with_fence', 'assistant.fences',
   'validate.valid', 'validate.warning', 'validate.repaired', 'validate.invalid',
