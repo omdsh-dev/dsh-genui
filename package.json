@@ -36,6 +36,7 @@
     "lib/types/plugin/index.d.ts",
     "lib/types/client/index.d.ts",
     "SKILL.md",
+    "SKILL.compact.md",
     "docs/copy-preview.md",
     "docs/gallery.md",
     "docs/dsh-go.md",

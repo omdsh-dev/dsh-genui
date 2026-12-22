@@ -331,6 +331,7 @@ To customize plugin behaviors, add configurations under `cordis.patch.yml` in yo
     renderUiTool: false   # Disable registering the render_ui tool card (fences and panel remain active)
     fenceFeedback: false  # Disable automatic same-turn steer correction on malformed fences
     fenceSection: full    # full (default), minimal, strict, or false
+    skillMode: full       # full (default) or compact (common-component quick reference; read the full SKILL.md on demand)
     customPrompt: ''      # Optional extra prompt text (max 1200 chars), editable in the settings page
     promptMode: append    # append (default) adds customPrompt after the built-in section; override replaces it
 ```
@@ -345,6 +346,10 @@ On DSH 0.3+ the same fields are editable from **Settings → GenUI** (host `sett
 | `minimal` | Keeps only the fence example and the requirement to load the GenUI skill; user instructions determine usage preference. |
 | `strict` | Logic that can be shown graphically (flows, chains, architecture, state, comparisons/trade-offs, plans, troubleshooting, metric trends) MUST default to a `dsh-ui` fence, with a content-type → component map. Prose is reserved for true exceptions (one-line facts, small talk, explicit prose requests). No per-answer card or component quota. |
 | `false` | Omits the `genui:fence` section. |
+
+`skillMode` chooses the bundled `genui` skill body loaded through the skill loader. `full` (default) keeps the complete reference. `compact` loads [SKILL.compact.md](./SKILL.compact.md), a quick reference for common layouts, data displays, charts, forms and interaction rules; advanced/low-frequency components, `Computed`, and the full `visual`/`echart`/`mermaid` constraints direct the model to read the complete `SKILL.md` from the skill's `resourceBase` when needed. The compact file is 8,482 characters versus 46,208 for the full reference (both include frontmatter); the trade-off is one extra file read when a response needs the omitted details. `skillMode` does not change what fences can render, does not alter `genui:fence`, and does not rewrite a user-installed `genui` skill. Both values apply on the next skill read without restarting DSH 0.3+.
+
+If Compact still loads the full guide, check your project and personal skill directories. A `genui` skill in either location takes precedence over the bundled one, including copies created by `scripts/install.sh`.
 
 `customPrompt` (max 1200 characters) appends to the `genui:fence` section by default (`promptMode: append`) or replaces it (`promptMode: override`). When `fenceSection: false` the custom prompt is not injected. The combined GenUI fence + reference sections always stay within the 3400-character budget: text that would overflow in `append` mode is clipped to the remaining room, and the settings page shows a live counter plus the remaining capacity, blocking saves that exceed either limit.
 

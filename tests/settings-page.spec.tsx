@@ -96,6 +96,20 @@ describe('GenUI settings page', () => {
     expect((document.querySelector('[data-tier="strict"] input') as HTMLInputElement).checked).toBe(true)
   })
 
+  it('selects and saves the compact skill mode without changing fence tier', async () => {
+    const form = createStubForm()
+    render(<GenuiSettingsPanel form={form} />)
+    const full = document.querySelector('[data-skill-mode="full"] input') as HTMLInputElement
+    const compact = document.querySelector('[data-skill-mode="compact"] input') as HTMLInputElement
+    expect(full.checked).toBe(true)
+    expect(compact.checked).toBe(false)
+    fireEvent.click(compact)
+    expect(compact.checked).toBe(true)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存' })) })
+    await waitFor(() => expect(form.writes).toHaveLength(1))
+    expect(form.writes[0]!.ops).toEqual([{ op: 'set', path: ['skillMode'], value: 'compact' }])
+  })
+
   it('shows a live character counter and blocks saving over the tier capacity', async () => {
     const form = createStubForm({ fenceSection: 'strict' })
     render(<GenuiSettingsPanel form={form} />)
@@ -164,10 +178,12 @@ describe('GenUI settings page', () => {
   })
 
   it('normalizes host values and validates prompts purely', () => {
-    expect(settingsValueOf(undefined)).toEqual({ fenceSection: 'full', renderUiTool: true, fenceFeedback: true, customPrompt: '', promptMode: 'append', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720 })
+    expect(settingsValueOf(undefined)).toEqual({ fenceSection: 'full', skillMode: 'full', renderUiTool: true, fenceFeedback: true, customPrompt: '', promptMode: 'append', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720 })
     expect(settingsValueOf({ fenceSection: 'strict', renderUiTool: false, fenceFeedback: false, customPrompt: 'x', promptMode: 'override' }))
-      .toEqual({ fenceSection: 'strict', renderUiTool: false, fenceFeedback: false, customPrompt: 'x', promptMode: 'override', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720 })
+      .toEqual({ fenceSection: 'strict', skillMode: 'full', renderUiTool: false, fenceFeedback: false, customPrompt: 'x', promptMode: 'override', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720 })
     const base = settingsValueOf(undefined)
+    expect(settingsValueOf({ skillMode: 'compact' }).skillMode).toBe('compact')
+    expect(settingsValueOf({ skillMode: 'bogus' }).skillMode).toBe('full')
     expect(settingsOps(base, { ...base, fenceFeedback: false })).toEqual([{ op: 'set', path: ['fenceFeedback'], value: false }])
     expect(checkPrompt({ ...base, customPrompt: 'ok' })).toEqual({ ok: true })
     expect(checkPrompt({ ...base, fenceSection: false, customPrompt: 'x'.repeat(5000) })).toEqual({ ok: false, reason: 'too-long', length: 5000, capacity: MAX_CUSTOM_PROMPT_CHARS })

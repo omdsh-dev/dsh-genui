@@ -40,7 +40,7 @@ if (needsNativeExecutor(toolExports, version, () =>
 const checkRoot = await mkdtemp(join(tmpdir(), 'dsh-genui-host-api-'))
 
 try {
-  for (const name of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'tsconfig.json', 'tsdown.config.ts', 'vitest.config.ts', 'SKILL.md']) {
+  for (const name of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'tsconfig.json', 'tsdown.config.ts', 'vitest.config.ts', 'SKILL.md', 'SKILL.compact.md']) {
     await cp(join(repoRoot, name), join(checkRoot, name))
   }
   await cp(join(repoRoot, 'src'), join(checkRoot, 'src'), { recursive: true })

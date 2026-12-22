@@ -99,6 +99,18 @@ describe('genui:fence section', () => {
     }
   })
 
+  it('loads the compact bundled skill without re-injecting the full component reference', async () => {
+    const compact = await assemble({ skillMode: 'compact' })
+    const reference = compact.sections.find(section => section.name === 'genui:reference')
+    expect(reference?.text).toBe('')
+    expect(compact.sections.find(section => section.name === 'genui:fence')?.text).toContain('call the skill tool')
+
+    // A user skill still shadows the bundled compact reference, so incomplete
+    // user guidance keeps receiving the compatibility update.
+    const stale = await assemble({ skillMode: 'compact' }, true, 'Old skill')
+    expect(stale.sections.find(section => section.name === 'genui:reference')?.text).not.toBe('')
+  })
+
   it.each(['append', 'override'] as const)('keeps the entire %s prompt when an older skill needs more than 3400 characters of updates', async promptMode => {
     const options = { fenceSection: 'strict', renderUiTool: true, promptMode } as const
     const customPrompt = '先画图'.padEnd(customPromptCapacity(options) - 2, '图') + '🌍'
