@@ -389,7 +389,7 @@ export const ZH: Record<keyof typeof EN, string> = {
 
   // ------------------------------------------------------ action prompt
   'action.inline': '[genui-action] {action}。用户刚刚在界面中触发了动作 "{action}"，请根据组件数据执行相应操作，并用 dsh-ui 输出更新后的界面。{payload}',
-  'action.panel': '[genui-action] {action}。用户刚刚在面板中触发了动作 "{action}"，请根据组件数据执行相应操作，只输出一个 panel:true 的 dsh-ui 围栏来更新面板，回复文本至多一行 10 字以内的确认（如"已刷新"），不要解释、不要普通围栏。{payload}',
+  'action.panel': '[genui-action] {action}。用户刚刚在面板中触发了动作 "{action}"，请根据组件数据执行相应操作，只输出一个 panel:true 的 dsh-ui 围栏来更新面板（更新局部内容优先用 patch:true），回复文本至多一行 10 字以内的确认（如"已刷新"），不要解释、不要普通围栏。{payload}',
   'action.payload': ' 组件数据: {json}',
 
   // ------------------------------------------------------------- 图示

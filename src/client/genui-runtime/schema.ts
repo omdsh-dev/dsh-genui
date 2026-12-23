@@ -165,7 +165,7 @@ const recordSchema = (
 ): ComponentRecordSchema => ({ required, fields, enums, nested, aliases })
 
 const nodeFields = {
-  type: 'string', span: 'number', when: 'object', enableWhen: 'object', disabledReason: 'string',
+  type: 'string', id: 'string', span: 'number', when: 'object', enableWhen: 'object', disabledReason: 'string',
 } as const
 
 const clockRangeFields = { start: 'string', end: 'string' } as const
@@ -341,6 +341,8 @@ export const GENUI_SPEC_SCHEMA = schema(['items'], {
   gap: 'number',
   panel: 'boolean',
   append: 'boolean',
+  patch: 'boolean',
+  removeIds: 'array',
   computed: 'array',
   items: 'nodes',
 }, {}, { nested: { computed: computedFieldSchema } })

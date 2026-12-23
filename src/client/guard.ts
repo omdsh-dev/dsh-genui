@@ -274,11 +274,13 @@ function repairNode(value: unknown, ctx: RepairCtx, depth: number): GenuiNode | 
   const node = repairNodeFields(value, ctx, depth)
   if (node === null) return null
   const raw = obj(value)
+  const id = !('id' in node) || node.id === undefined ? str(raw?.id, 80) : undefined
   const span = int(raw?.span, 2, 12)
   const when = repairWhen(raw?.when)
   const enableWhen = repairWhen(raw?.enableWhen)
   const disabledReason = str(raw?.disabledReason, 200)
   const extras = {
+    ...(id === undefined ? {} : { id }),
     ...(span === undefined ? {} : { span }),
     ...(when === undefined ? {} : { when }),
     ...(enableWhen === undefined ? {} : { enableWhen }),
@@ -1677,6 +1679,20 @@ function repairComputedRef(value: unknown): GenuiComputedRef | undefined {
  * dropping/clamping/truncating. Idempotent: repairing a repaired spec is a
  * no-op.
  */
+function repairRemoveIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const entry of value) {
+    if (out.length >= GENUI_LIMITS.maxNodes) break
+    const id = str(entry, 80)
+    if (id === undefined || seen.has(id)) continue
+    seen.add(id)
+    out.push(id)
+  }
+  return out.length > 0 ? out : undefined
+}
+
 function repairCanonicalGenuiSpec(
   value: unknown,
   ctx: RepairCtx = {
@@ -1702,6 +1718,8 @@ function repairCanonicalGenuiSpec(
     ...opt('gap', num(v.gap, 0, 96)),
     ...opt('panel', v.panel === true ? true : undefined),
     ...opt('append', v.append === true ? true : undefined),
+    ...opt('patch', v.patch === true ? true : undefined),
+    ...opt('removeIds', repairRemoveIds(v.removeIds)),
     ...opt('computed', repairComputedFields(v.computed)),
     items: repairItems(v.items, ctx, 0),
   }
@@ -1899,16 +1917,16 @@ export function validateGenuiChartSemantics(value: unknown): string[] {
   return errors
 }
 
-/** 延后围栏中的追加项引用检查，由面板按顺序合并后执行。 */
+/** 延后围栏中的追加/局部更新项引用检查，由面板按顺序合并后执行。 */
 interface GenuiValidationOptions {
   deferPanelReferences?: boolean
   /** The store already knows the operation mode independently of fence routing. */
-  panelOperation?: 'replace' | 'append'
+  panelOperation?: 'replace' | 'append' | 'patch'
 }
 
 function deferPanelReferences(spec: GenuiSpec, options: GenuiValidationOptions): boolean {
-  return options.panelOperation === 'append'
-    || (options.deferPanelReferences === true && spec.panel === true && spec.append === true)
+  return options.panelOperation === 'append' || options.panelOperation === 'patch'
+    || (options.deferPanelReferences === true && spec.panel === true && (spec.append === true || spec.patch === true))
 }
 
 /**
@@ -1974,6 +1992,16 @@ export function validateCanonicalGenuiSpec(value: unknown, options: GenuiValidat
   if (!Array.isArray(v.items)) return { ok: false, errors: ['spec.items must be an array'] }
   validateSchemaFieldKinds(v, 'spec', GENUI_SPEC_SCHEMA, errors, ['items'])
   validateNestedRecordSchemas(v, 'spec', GENUI_SPEC_SCHEMA, errors)
+  if (Array.isArray(v.removeIds)) {
+    if (v.removeIds.length > GENUI_LIMITS.maxNodes) {
+      errors.push(`spec.removeIds exceeds ${GENUI_LIMITS.maxNodes} entries`)
+    }
+    for (const [index, entry] of v.removeIds.slice(0, GENUI_LIMITS.maxNodes).entries()) {
+      if (typeof entry !== 'string' || entry.trim() === '') {
+        errors.push(`spec.removeIds[${index}] must be a non-empty string`)
+      }
+    }
+  }
   if (Array.isArray(v.computed)) {
     if (v.computed.length > GENUI_LIMITS.maxComputedFields) {
       errors.push(`spec.computed exceeds ${GENUI_LIMITS.maxComputedFields} fields`)
@@ -2075,6 +2103,8 @@ export function validateGenuiSpec(value: unknown): GenuiValidation {
 export interface GenuiProcessResult {
   /** Preserve the panel-delta validation mode when retrying partial repair. */
   deferPanelReferences?: boolean
+  /** Preserve explicit panel operation mode when retrying partial repair. */
+  panelOperation?: 'replace' | 'append' | 'patch'
   /** Canonical alias-normalized input value. */
   value: unknown
   /** Alias-normalized value, provided as an explicit descriptive alias. */
@@ -2176,6 +2206,7 @@ export function processGenuiSpec(value: unknown, options: GenuiValidationOptions
   }
   return {
     ...(options.deferPanelReferences === true ? { deferPanelReferences: true } : {}),
+    ...(options.panelOperation === undefined ? {} : { panelOperation: options.panelOperation }),
     value: normalized.value,
     normalized: normalized.value,
     repaired,
@@ -2315,8 +2346,13 @@ export function partialRepairGenuiSpec(processed: GenuiProcessResult): GenuiSpec
     indexes.sort((a, b) => b - a)
     for (const index of indexes) array.splice(index, 1)
   }
-  const retry = processGenuiSpec(pruned, { deferPanelReferences: processed.deferPanelReferences === true })
-  if (!isRenderableProcess(retry) || retry.renderedNativeCount === 0) return null
+  const retry = processGenuiSpec(pruned, {
+    ...(processed.deferPanelReferences === true ? { deferPanelReferences: true } : {}),
+    ...(processed.panelOperation === undefined ? {} : { panelOperation: processed.panelOperation }),
+  })
+  const hasPatchRemovals = (processed.panelOperation === 'patch' || retry.spec?.patch === true)
+    && (retry.spec?.removeIds?.length ?? 0) > 0
+  if (!isRenderableProcess(retry) || (retry.renderedNativeCount === 0 && !hasPatchRemovals)) return null
   return retry.spec
 }
 
@@ -2521,6 +2557,7 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
   }
   const isStr = (name: string): void => { if (v[name] !== undefined && typeof v[name] !== 'string') errors.push(`${at}: '${name}' must be a string`) }
   const isNum = (name: string): void => { if (v[name] !== undefined && (typeof v[name] !== 'number' || !Number.isFinite(v[name]))) errors.push(`${at}: '${name}' must be a finite number`) }
+  if (typeof v.id === 'string' && v.id.trim() === '') errors.push(`${at}: 'id' must be a non-empty string`)
   switch (type) {
     case 'text':
       if (typeof v.content !== 'string' && typeof v.text !== 'string') {

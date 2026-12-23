@@ -873,31 +873,63 @@ function chatSourceOf(ctx: Context, sessionId: SessionId): { getSnapshot: () => 
 }
 
 /**
- * messageSeq estimate from the row's anchor key.
- *
- * The host's context key is `<kindLen>:<kind><id>` (e.g.
- * `14:assistant-step3:0`); the id of an assistant step is `<turn>:<step>` —
- * the ONLY per-message monotonic counter the host exposes in the DOM. Turn
- * and step strictly increase with message order, so a turn-based seq keeps
- * growing across page reloads: the panel store's persisted replay barrier
- * (hydration: replays at/below the persisted max seq are dead) depends on
- * this monotonicity. Without it every assistant step yields the SAME
- * constant (the kind-length prefix), so after a refresh the barrier equals
- * that constant and silently rejects every new panel fence (issue #4).
- *
- * Fallback (non-assistant rows, anchor-less Safari rows): the row's
- * document-order index among chat rows — monotonic within the current
- * render window, degraded across reloads.
+ * Resolve the host's real message `seq` for a chat row from `ChatSnapshot` so
+ * the DOM fence channel shares the exact monotonic `SessionSeq` scale as the
+ * `render_ui` toolview (`block.seq`).
  */
-function anchorSeqOf(row: Element, documentRowIndex: (row: Element) => number): number {
-  const key = row.getAttribute('data-chat-anchor-key') ?? ''
-  const turnStep = /assistant-step(\d+):(\d+)$/.exec(key)
-  if (turnStep !== null) {
-    const turn = Number(turnStep[1])
-    const step = Number(turnStep[2])
-    if (Number.isFinite(turn) && Number.isFinite(step)) return turn * 1000 + step
+function resolveChatRowSeq(row: Element, chat: ChatSnapshot | undefined): number | undefined {
+  if (chat === undefined || chat.nodes === undefined) return undefined
+  const extractSeq = (node: { readonly kind?: string; readonly anchorSeq?: number; readonly data?: unknown } | undefined): number | undefined => {
+    if (node === undefined) return undefined
+    if (node.kind === 'assistant-step') {
+      const finalSeq = (node as ChatNode<'assistant-step'>).data?.finalNode?.seq
+      if (typeof finalSeq === 'number' && Number.isSafeInteger(finalSeq)) return finalSeq
+    }
+    if (typeof node.anchorSeq === 'number' && Number.isSafeInteger(node.anchorSeq)) return node.anchorSeq
+    return undefined
   }
-  return documentRowIndex(row)
+  const nodeKey = row.getAttribute('data-chat-node-key')
+  if (nodeKey) {
+    const seq = extractSeq(chat.nodes.get(nodeKey))
+    if (seq !== undefined) return seq
+  }
+  if (typeof chat.nodes.values === 'function') {
+    const anchorKey = row.getAttribute('data-chat-anchor-key') ?? ''
+    const turnStep = /assistant-step(\d+):(\d+)$/.exec(anchorKey)
+    if (turnStep !== null) {
+      const turn = Number(turnStep[1])
+      const step = Number(turnStep[2])
+      for (const node of chat.nodes.values()) {
+        if (node.kind === 'assistant-step') {
+          const data = (node as ChatNode<'assistant-step'>).data
+          if (data?.turn === turn && data?.step === step) {
+            const seq = extractSeq(node)
+            if (seq !== undefined) return seq
+          }
+        }
+      }
+    }
+  }
+  return undefined
+}
+
+/**
+ * Resolve the sortable message sequence for a DOM row.
+ *
+ * Prefers the host's real `SessionSeq` from `ChatSnapshot` so DOM fences and
+ * `render_ui` tool results share one comparable numeric scale. When the host
+ * snapshot is unavailable, falls back to the row's document-order index
+ * instead of an inflated `turn * 1000 + step` multiplier so the persisted
+ * replay barrier can never lock out subsequent `render_ui` updates.
+ */
+function anchorSeqOf(
+  row: Element,
+  documentRowIndex: (row: Element) => number,
+  chat?: ChatSnapshot,
+): { seq: number; degraded: boolean } {
+  const chatSeq = resolveChatRowSeq(row, chat)
+  if (chatSeq !== undefined) return { seq: chatSeq, degraded: false }
+  return { seq: documentRowIndex(row), degraded: true }
 }
 
 /**
@@ -1154,10 +1186,19 @@ export function installDomFenceRenderer(
     const key = `dom:${anchorKey}:${fenceIndex}` as Key
     const sessionId = sessionIdForRender(preserveSessionIdentity)
     if (!settled) streamedBlocks.add(block)
+    let source: GenuiFenceContext['source']
+    if (settled) {
+      const chat = sessionId === undefined ? undefined : chatSourceOf(ctx, sessionId)?.getSnapshot()
+      const resolved = anchorSeqOf(row, documentRowIndex, chat)
+      if (resolved.degraded && sessionId !== undefined && uiConversationOf(ctx) !== undefined && row.getAttribute('data-chat-anchor-key') !== null) {
+        warnOnce(block, 'ChatSnapshot unavailable for dsh-ui row seq; falling back to document row index order')
+      }
+      source = { id: key as string, order: [resolved.seq, 0, fenceIndex] as const }
+    }
     const context: GenuiFenceContext = {
       ...(streamedBlocks.has(block) ? { streamed: true } : {}),
       ...(sessionId === undefined ? {} : { sessionId }),
-      ...(settled ? { source: { id: key as string, order: [anchorSeqOf(row, documentRowIndex), 0, fenceIndex] as const } } : {}),
+      ...(source === undefined ? {} : { source }),
     }
     return { key, context }
   }

@@ -156,13 +156,14 @@ function FencePanelPublisher({ sessionId, sourceId, order, spec, raw }: {
   const error = useSyncExternalStore(subscribePanel, () => getPanelOperationError(sessionId, sourceId))
   useT()
   useEffect(() => {
+    const mode = spec.patch === true ? 'patch' : spec.append === true ? 'append' : 'replace'
     const status: PanelOperationStatus = applyPanelOperation(sessionId, {
       sourceId,
       order,
-      mode: spec.append === true ? 'append' : 'replace',
+      mode,
       spec,
     })
-    if (status === 'accepted') track(spec.append ? 'panel.append' : 'panel.replace')
+    if (status === 'accepted') track(mode === 'patch' ? 'panel.patch' : mode === 'append' ? 'panel.append' : 'panel.replace')
     if (status === 'invalid' || status === 'overflow') track('panel.rejected')
     if (status === 'overflow') diagnosePanelBudget(sessionId, sourceId)
   }, [sessionId, sourceId, order, spec])
@@ -241,7 +242,7 @@ export function renderResolvedFenceNode(raw: string, key: Key, context?: GenuiFe
     // complete body (a settled-but-malformed append never merges partial
     // content).
     if (context !== undefined && context.sessionId !== undefined && context.source !== undefined) {
-      if (spec.append === true && !isCompleteJson(raw)) return <Fragment key={key} />
+      if ((spec.append === true || spec.patch === true) && !isCompleteJson(raw)) return <Fragment key={key} />
       return (
         <FencePanelPublisher
           key={key}
@@ -266,7 +267,7 @@ export function renderGenuiFence(raw: string, key: Key, context?: GenuiFenceCont
   if (spec === null) return <FenceFallback key={key} fenceKey={key} raw={raw} />
   if (spec.panel === true) {
     if (context !== undefined && context.sessionId !== undefined && context.source !== undefined) {
-      if (spec.append === true && !isCompleteJson(raw)) return null
+      if ((spec.append === true || spec.patch === true) && !isCompleteJson(raw)) return null
       return (
         <FencePanelPublisher
           key={key}

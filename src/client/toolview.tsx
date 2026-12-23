@@ -16,7 +16,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { ExportableGenuiBlock } from './artifact/ExportableGenuiBlock.tsx'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
-import { isRenderableProcess, processGenuiSpec } from './guard.ts'
+import { partialRepairGenuiSpec, processGenuiSpec } from './guard.ts'
 import { toolStateKey } from './interaction-store.ts'
 import { applyPanelOperation } from './panel-store.ts'
 import css from './GenuiBlock.module.css'
@@ -37,7 +37,7 @@ export function GenuiToolView({ toolName, block, sessionId }: ToolCallViewProps)
   const spec = useMemo(() => {
     if (meta === undefined) return null
     const processed = processGenuiSpec(meta)
-    return isRenderableProcess(processed) ? processed.spec : null
+    return partialRepairGenuiSpec(processed)
   }, [meta])
   useEffect(() => {
     // Publish the settled spec to the session panel (dock) as a REPLACE op

@@ -34,6 +34,8 @@ export interface GenuiWhen {
 }
 
 export interface GenuiLayoutHints {
+  /** Optional stable node identifier for in-place panel `patch` updates. */
+  id?: string
   span?: number
   /** Render this node only while the condition holds (see {@link GenuiWhen}). */
   when?: GenuiWhen
@@ -162,6 +164,13 @@ export interface GenuiSpec {
    * Applies only when the fence body is fully complete, so a streaming
    * partial parse never double-merges. */
   append?: boolean
+  /** Panel PATCH flag (meaningful only with `panel: true`): update matching
+   * nodes in place by `id`, append unmatched items to the tail, remove nodes
+   * listed in `removeIds`, and upsert `computed` fields while preserving the
+   * panel's interaction state identity. */
+  patch?: boolean
+  /** Node IDs to remove from the existing panel when `patch: true`. */
+  removeIds?: string[]
   /** 根据输入字段及其他 Computed 字段计算的公式列表。 */
   computed?: GenuiComputed[]
   /** Root component list. */
@@ -1406,7 +1415,7 @@ export function isComponentRoot(value: unknown): boolean {
  */
 export function wrapSingleComponentRoot(value: unknown): GenuiSpec | null {
   if (typeof value !== 'object' || value === null) return null
-  const v = value as { type?: unknown; title?: unknown; panel?: unknown; append?: unknown }
+  const v = value as { type?: unknown; title?: unknown; panel?: unknown; append?: unknown; patch?: unknown }
   if (typeof v.type !== 'string' || v.type === '') return null
   const definition = GENUI_NATIVE_TYPES.has(v.type) ? COMPONENT_SCHEMAS[v.type] : undefined
   const title = typeof v.title === 'string' && definition !== undefined && !('title' in definition.fields)
@@ -1421,6 +1430,7 @@ export function wrapSingleComponentRoot(value: unknown): GenuiSpec | null {
     ...(title !== undefined ? { title } : {}),
     ...(v.panel === true ? { panel: true } : {}),
     ...(v.append === true ? { append: true } : {}),
+    ...(v.patch === true ? { patch: true } : {}),
   }
 }
 

@@ -21,12 +21,12 @@
  *
  */
 import type { GenuiSpec } from './spec.ts'
-import { countGenuiNodes, isRenderableProcess, processGenuiSpec } from './guard.ts'
+import { countGenuiNodes, partialRepairGenuiSpec, processGenuiSpec, type GenuiProcessResult } from './guard.ts'
 import { obj } from './genui-runtime/value-utils.ts'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
 import { fingerprint } from './interaction-store.ts'
-import { mergePanelSpecs } from '../shared/panel-merge.ts'
-export { mergePanelSpecs } from '../shared/panel-merge.ts'
+import { mergePanelSpecs, patchPanelSpecs } from '../shared/panel-merge.ts'
+export { mergePanelSpecs, patchPanelSpecs } from '../shared/panel-merge.ts'
 
 /** Panel scale limits — adjustable defaults (design doc: scale limits are
  *  configurable, not law). Folds read the CURRENT limits, so tuning applies
@@ -34,17 +34,19 @@ export { mergePanelSpecs } from '../shared/panel-merge.ts'
 export const PANEL_LIMITS = {
   /** Max nodes in the folded panel snapshot. */
   maxNodes: 200,
-  /** Max append operations kept after the latest replace. */
+  /** Max append/patch operations kept after the latest replace. */
   maxAppends: 200,
 } as const
 
 type PanelLimits = { maxNodes: number; maxAppends: number }
 
 let limits: PanelLimits = { ...PANEL_LIMITS }
+let limitsVersion = 0
 
 /** Override the panel limits (operator tuning / tests). Applied at the next fold. */
 export function setPanelLimits(next: Partial<PanelLimits>): void {
   limits = { ...limits, ...next }
+  limitsVersion += 1
 }
 
 /** Three-part stable order: [messageSeq, textBlockIndex, fenceIndex]. */
@@ -55,7 +57,7 @@ export interface PanelOperation {
   /** Stable source identity (fence source id or `['render_ui', callId]`). */
   sourceId: string
   order: PanelOrder
-  mode: 'replace' | 'append'
+  mode: 'replace' | 'append' | 'patch'
   spec: GenuiSpec
 }
 
@@ -63,13 +65,21 @@ export interface PanelOperation {
 interface FoldResult {
   snapshot: GenuiSpec | null
   stateIdentity: string | null
-  /** 按顺序保存的操作，也包含等待更早基项的追加操作。 */
+  /** 按顺序保存的操作，也包含等待更早基项的追加/补丁操作。 */
   kept: PanelOperation[]
   invalid: Map<string, string>
-  /** First append rejected by the budget, or null. */
+  /** First incremental/over-budget op rejected by the budget, or null. */
   overflow: PanelOperation | null
   /** Highest message seq among the candidate ops. */
   maxSeenSeq: number
+  /** Incremental op count after the latest replace/base. */
+  appendCount: number
+  /** Order of the last op in `kept`, or null when `kept` is empty. */
+  lastOrder: PanelOrder | null
+  /** True when a valid replace superseded any hydrated baseline. */
+  clearedHydratedBase: boolean
+  /** Limits version used to produce this fold. */
+  limitsVersion: number
 }
 
 interface SessionPanelState {
@@ -84,8 +94,11 @@ interface SessionPanelState {
    * without breaking genuine out-of-order first arrivals. */
   seen: Map<string, PanelOrder>
   overflow: PanelOperation | null
-  /** Local /panel override base; null = cleared. */
+  /** Explicit local `/panel` override base; null = no explicit user override. */
   local: GenuiSpec | null
+  /** Memory-only hydrated baseline restored from localStorage snapshot; never
+   * written back to persisted `local` and cleared once a new replace succeeds. */
+  hydratedBase: GenuiSpec | null
   /** Replays at/below this seq are dead (blocked by the local override). */
   localBarrier: number
   /** Replays at/below this seq are dead (persisted-session hydration barrier;
@@ -93,13 +106,32 @@ interface SessionPanelState {
   replayBarrier: number
   maxSeenSeq: number
   snapshot: GenuiSpec | null
+  appendCount: number
+  lastOrder: PanelOrder | null
+  foldedLimitsVersion: number
 }
 
 const sessions = new Map<string, SessionPanelState>()
 const listeners = new Set<() => void>()
 
 function emptyState(): SessionPanelState {
-  return { baseIdentity: null, stateIdentity: null, ops: new Map(), invalid: new Map(), seen: new Map(), overflow: null, local: null, localBarrier: -1, replayBarrier: -1, maxSeenSeq: -1, snapshot: null }
+  return {
+    baseIdentity: null,
+    stateIdentity: null,
+    ops: new Map(),
+    invalid: new Map(),
+    seen: new Map(),
+    overflow: null,
+    local: null,
+    hydratedBase: null,
+    localBarrier: -1,
+    replayBarrier: -1,
+    maxSeenSeq: -1,
+    snapshot: null,
+    appendCount: 0,
+    lastOrder: null,
+    foldedLimitsVersion: limitsVersion,
+  }
 }
 
 /* ---------------- localStorage persistence ---------------- */
@@ -173,23 +205,31 @@ function stateOf(sessionId: string): SessionPanelState {
   try {
     const stored = readPanelStorage().sessions[sessionId]
     if (stored !== undefined && obj(stored) !== undefined) {
+      const storedLocalBarrier = storedSeq(stored.localBarrier)
+      const maxSeenSeq = storedSeq(stored.maxSeenSeq)
       const snapshot = stored.snapshot === null ? null : checkedPanelSpec(stored.snapshot)
-      const local = stored.local == null ? null : checkedPanelSpec(stored.local)
+      const rawLocal = stored.local == null ? null : checkedPanelSpec(stored.local)
+      // Backward compatibility for legacy records where hydration copied an
+      // ordinary model snapshot into `stored.local` without a localBarrier.
+      const pollutedLegacyLocal = rawLocal !== null
+        && storedLocalBarrier === -1
+        && maxSeenSeq >= 0
+        && (snapshot === null || samePanelSpec(rawLocal, snapshot))
+      const local = pollutedLegacyLocal ? null : rawLocal
       // An invalid snapshot must not keep a barrier that prevents valid history
-      // from rebuilding it. An explicit user clear does keep its barrier.
+      // from rebuilding it. An explicit user clear/override does keep its barrier.
       if (snapshot === null && stored.snapshot !== null) {
         console.warn('[genui] Invalid saved panel ignored; valid history can rebuild this session.')
         if (local !== null) {
           state.local = state.snapshot = local
           state.baseIdentity = state.stateIdentity = fingerprint(JSON.stringify(local))
-          state.localBarrier = state.replayBarrier = state.maxSeenSeq = storedSeq(stored.localBarrier)
+          state.localBarrier = state.replayBarrier = state.maxSeenSeq = storedLocalBarrier
         }
         sessions.set(sessionId, state)
         return state
       }
       const stateIdentity = snapshot === null ? null : typeof stored.stateIdentity === 'string'
         ? stored.stateIdentity : fingerprint(JSON.stringify(snapshot))
-      const maxSeenSeq = storedSeq(stored.maxSeenSeq)
       const restoredState: SessionPanelState = {
         baseIdentity: stateIdentity,
         stateIdentity,
@@ -197,11 +237,15 @@ function stateOf(sessionId: string): SessionPanelState {
         invalid: new Map(),
         seen: new Map(),
         overflow: null,
-        local: snapshot,
-        localBarrier: storedSeq(stored.localBarrier),
+        local,
+        hydratedBase: snapshot,
+        localBarrier: storedLocalBarrier,
         replayBarrier: maxSeenSeq,
         maxSeenSeq,
         snapshot,
+        appendCount: 0,
+        lastOrder: null,
+        foldedLimitsVersion: limitsVersion,
       }
       const pending = stored.pending
       if (obj(pending) !== undefined && Array.isArray(pending?.ops)
@@ -209,26 +253,35 @@ function stateOf(sessionId: string): SessionPanelState {
         && (pending.overflow === null || isStoredOperation(pending.overflow))
         && Number.isSafeInteger(pending.replayBarrier) && pending.replayBarrier >= -1
         && (pending.baseIdentity === null || typeof pending.baseIdentity === 'string')
-        && (stored.local == null || local !== null)) {
+        && (stored.local == null || rawLocal !== null)) {
         const pendingState: SessionPanelState = {
-          ...restoredState, local, baseIdentity: pending.baseIdentity,
+          ...restoredState,
+          local,
+          hydratedBase: null,
+          baseIdentity: pending.baseIdentity,
           ops: new Map(pending.ops.map(op => [op.sourceId, op])),
           seen: new Map(pending.ops.map(op => [op.sourceId, op.order])),
-          replayBarrier: pending.replayBarrier, overflow: pending.overflow,
+          replayBarrier: pending.replayBarrier,
+          overflow: pending.overflow,
         }
         const restored = fold(pendingState, null)!
         // Shape-valid but incomplete history must not erase a valid snapshot.
         if (samePanelSpec(restored.snapshot, snapshot)) {
           Object.assign(restoredState, pendingState, {
-            snapshot: restored.snapshot, stateIdentity: restored.stateIdentity,
-            invalid: restored.invalid, ops: new Map(restored.kept.map(op => [op.sourceId, op])),
+            snapshot: restored.snapshot,
+            stateIdentity: restored.stateIdentity,
+            invalid: restored.invalid,
+            ops: new Map(restored.kept.map(op => [op.sourceId, op])),
             overflow: restored.overflow,
+            appendCount: restored.appendCount,
+            lastOrder: restored.lastOrder,
+            foldedLimitsVersion: restored.limitsVersion,
           })
           if (restoredState.overflow !== null) restoredState.seen.set(restoredState.overflow.sourceId, restoredState.overflow.order)
         }
       }
       // Commit only a completely constructed state. Malformed pending data
-      // falls back to the valid snapshot as the next append's base.
+      // falls back to the valid snapshot as the next append/patch's base.
       state = restoredState
     }
   } catch {
@@ -247,16 +300,44 @@ function canonicalPanelSpec(original: unknown, canonical: GenuiSpec): GenuiSpec 
   return samePanelSpec(original, canonical) ? original as GenuiSpec : canonical
 }
 
+/** Structural deep equality aligned with JSON.stringify semantics (omits
+ *  object keys whose value is `undefined`, order-independent on objects). */
 function samePanelSpec(a: unknown, b: unknown): boolean {
-  const sortedKeys = (_key: string, value: unknown) => obj(value) === undefined ? value
-    : Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
-  return JSON.stringify(a, sortedKeys) === JSON.stringify(b, sortedKeys)
+  if (a === b) return true
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+  const aArr = Array.isArray(a)
+  const bArr = Array.isArray(b)
+  if (aArr || bArr) {
+    if (!aArr || !bArr || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+      if (!samePanelSpec(a[i], b[i])) return false
+    }
+    return true
+  }
+  const objA = a as Record<string, unknown>
+  const objB = b as Record<string, unknown>
+  let countA = 0
+  for (const key in objA) {
+    if (!Object.hasOwn(objA, key)) continue
+    const valA = objA[key]
+    if (valA === undefined) continue
+    countA += 1
+    if (!Object.hasOwn(objB, key)) return false
+    const valB = objB[key]
+    if (valB === undefined || !samePanelSpec(valA, valB)) return false
+  }
+  let countB = 0
+  for (const key in objB) {
+    if (Object.hasOwn(objB, key) && objB[key] !== undefined) countB += 1
+  }
+  return countA === countB
 }
 
 function checkedPanelSpec(value: unknown): GenuiSpec | null {
   const processed = processGenuiSpec(value)
-  return processed.errors.length === 0 && processed.spec !== null && !exceedsPanelBudget(processed.spec)
-    ? canonicalPanelSpec(value, processed.spec) : null
+  const repaired = partialRepairGenuiSpec(processed)
+  return repaired !== null && !exceedsPanelBudget(repaired)
+    ? canonicalPanelSpec(value, repaired) : null
 }
 
 function isStoredOperation(value: unknown): value is PanelOperation {
@@ -264,8 +345,33 @@ function isStoredOperation(value: unknown): value is PanelOperation {
   if (op === undefined || typeof op.sourceId !== 'string' || op.sourceId === ''
     || !Array.isArray(op.order) || op.order.length !== 3
     || !op.order.every(n => typeof n === 'number' && Number.isSafeInteger(n))
-    || (op.mode !== 'replace' && op.mode !== 'append')) return false
-  return isRenderableProcess(processGenuiSpec(op.spec, { panelOperation: op.mode }))
+    || (op.mode !== 'replace' && op.mode !== 'append' && op.mode !== 'patch')) return false
+  return partialRepairGenuiSpec(processGenuiSpec(op.spec, { panelOperation: op.mode })) !== null
+}
+
+interface CheckedOperation {
+  validation: GenuiProcessResult
+  repaired: GenuiSpec | null
+}
+
+const opValidationCache = new WeakMap<PanelOperation, CheckedOperation>()
+
+function checkOperation(op: PanelOperation): CheckedOperation {
+  const cached = opValidationCache.get(op)
+  if (cached !== undefined) return cached
+  const validation = processGenuiSpec(op.spec, { panelOperation: op.mode })
+  const repaired = partialRepairGenuiSpec(validation)
+  const entry: CheckedOperation = { validation, repaired }
+  opValidationCache.set(op, entry)
+  return entry
+}
+
+function isIncrementalMode(mode: PanelOperation['mode']): boolean {
+  return mode === 'append' || mode === 'patch'
+}
+
+function applyIncrementalSpec(prev: GenuiSpec | null, next: GenuiSpec, mode: 'append' | 'patch'): GenuiSpec {
+  return mode === 'patch' ? patchPanelSpecs(prev, next) : mergePanelSpecs(prev, next)
 }
 
 function compareOrder(a: PanelOrder, b: PanelOrder): number {
@@ -279,7 +385,7 @@ function compareOrder(a: PanelOrder, b: PanelOrder): number {
 /**
  * Deterministic candidate fold. Returns null when the candidate changes
  * nothing (idempotent replay, replay blocked by the local barrier, or an
- * append later than the overflow barrier); otherwise the state to commit.
+ * append/patch later than the overflow barrier); otherwise the state to commit.
  * Never mutates the session state.
  */
 function fold(state: SessionPanelState, extra: PanelOperation | null): FoldResult | null {
@@ -287,43 +393,151 @@ function fold(state: SessionPanelState, extra: PanelOperation | null): FoldResul
     if (extra.order[0] <= state.localBarrier || extra.order[0] <= state.replayBarrier) return null // old replay under a barrier
     if (state.seen.has(extra.sourceId)) return null // idempotent replay (kept OR previously consumed)
     if (state.overflow !== null && state.overflow.sourceId === extra.sourceId) return null
-    if (extra.mode === 'append' && state.overflow !== null && compareOrder(extra.order, state.overflow.order) > 0) {
+    if (isIncrementalMode(extra.mode) && state.overflow !== null && compareOrder(extra.order, state.overflow.order) > 0) {
       // Later than the overflow barrier: rejected without touching the fold.
       return null
     }
+    // O(N) incremental tail fast path when limits have not changed, no overflow
+    // barrier is active, and the incoming op strictly follows all folded ops.
+    if (state.foldedLimitsVersion === limitsVersion
+      && state.overflow === null
+      && (state.lastOrder === null || compareOrder(extra.order, state.lastOrder) > 0)) {
+      const { validation, repaired } = checkOperation(extra)
+      const maxSeenSeq = Math.max(state.maxSeenSeq, extra.order[0])
+      if (repaired === null) {
+        const invalid = new Map(state.invalid)
+        invalid.set(extra.sourceId, validation.errors.join('；') || 'invalid panel spec')
+        return {
+          snapshot: state.snapshot,
+          stateIdentity: state.stateIdentity,
+          kept: [...state.ops.values()],
+          invalid,
+          overflow: null,
+          maxSeenSeq,
+          appendCount: state.appendCount,
+          lastOrder: state.lastOrder,
+          clearedHydratedBase: false,
+          limitsVersion,
+        }
+      }
+      const canonical = canonicalPanelSpec(extra.spec, repaired)
+      if (extra.mode === 'replace') {
+        if (exceedsPanelBudget(canonical)) {
+          return {
+            snapshot: state.snapshot,
+            stateIdentity: state.stateIdentity,
+            kept: [...state.ops.values()],
+            invalid: new Map(state.invalid),
+            overflow: extra,
+            maxSeenSeq,
+            appendCount: state.appendCount,
+            lastOrder: state.lastOrder,
+            clearedHydratedBase: false,
+            limitsVersion,
+          }
+        }
+        return {
+          snapshot: canonical,
+          stateIdentity: fingerprint(JSON.stringify(canonical)),
+          kept: [extra],
+          invalid: new Map(),
+          overflow: null,
+          maxSeenSeq,
+          appendCount: 0,
+          lastOrder: extra.order,
+          clearedHydratedBase: true,
+          limitsVersion,
+        }
+      }
+      const merged = applyIncrementalSpec(state.snapshot, canonical, extra.mode)
+      if (state.appendCount >= limits.maxAppends
+        || exceedsPanelBudget(canonical)
+        || exceedsPanelBudget(merged)) {
+        return {
+          snapshot: state.snapshot,
+          stateIdentity: state.stateIdentity,
+          kept: [...state.ops.values()],
+          invalid: new Map(state.invalid),
+          overflow: extra,
+          maxSeenSeq,
+          appendCount: state.appendCount,
+          lastOrder: state.lastOrder,
+          clearedHydratedBase: false,
+          limitsVersion,
+        }
+      }
+      const kept = [...state.ops.values(), extra]
+      const appendCount = state.appendCount + 1
+      const lastOrder = extra.order
+      const mergedValidation = processGenuiSpec(merged)
+      if (mergedValidation.errors.length > 0 || mergedValidation.spec === null) {
+        const invalid = new Map(state.invalid)
+        invalid.set(extra.sourceId, mergedValidation.errors.join('；') || 'invalid panel spec')
+        return {
+          snapshot: state.snapshot,
+          stateIdentity: state.stateIdentity,
+          kept,
+          invalid,
+          overflow: null,
+          maxSeenSeq,
+          appendCount,
+          lastOrder,
+          clearedHydratedBase: false,
+          limitsVersion,
+        }
+      }
+      const stateIdentity = state.snapshot === null ? fingerprint(JSON.stringify(canonical)) : state.stateIdentity
+      const snapshot = canonicalPanelSpec(merged, mergedValidation.spec)
+      return {
+        snapshot,
+        stateIdentity,
+        kept,
+        invalid: new Map(state.invalid),
+        overflow: null,
+        maxSeenSeq,
+        appendCount,
+        lastOrder,
+        clearedHydratedBase: false,
+        limitsVersion,
+      }
+    }
   }
-  // Only live ops (strictly after both barriers) participate.
+  // Full deterministic fold fallback (out-of-order, same-order tie, overflow,
+  // limit changes, or local override). Only live ops strictly after both
+  // barriers participate.
   const ops = [...state.ops.values()].filter(op => op.order[0] > state.localBarrier && op.order[0] > state.replayBarrier)
   if (state.overflow !== null && state.overflow.order[0] > state.localBarrier && state.overflow.order[0] > state.replayBarrier) ops.push(state.overflow)
   if (extra !== null) ops.push(extra)
   ops.sort((a, b) => compareOrder(a.order, b.order))
-  const checked = new Map(ops.map(op => [op, processGenuiSpec(op.spec, { panelOperation: op.mode })]))
+  const checked = new Map(ops.map(op => [op, checkOperation(op)]))
   // The latest VALID replace resets everything before it; start the fold
   // there. (A replace beyond the node budget — only reachable with
   // non-default limits — never becomes the base.)
   let start = 0
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i]!
-    if (op.mode === 'replace' && checked.get(op)!.errors.length === 0 && !exceedsPanelBudget(op.spec)) start = i
+    const entry = checked.get(op)!
+    if (op.mode === 'replace' && entry.repaired !== null && !exceedsPanelBudget(entry.repaired)) start = i
   }
-  let snapshot: GenuiSpec | null = state.local
+  let snapshot: GenuiSpec | null = state.hydratedBase ?? state.local
   let stateIdentity = state.baseIdentity
   let overflow: PanelOperation | null = null
   let appendCount = 0
+  let clearedHydratedBase = false
   const kept: PanelOperation[] = []
   const invalid = new Map<string, string>()
   let maxSeenSeq = state.maxSeenSeq
   for (let i = start; i < ops.length; i++) {
     const op = ops[i]!
     if (op.order[0] > maxSeenSeq) maxSeenSeq = op.order[0]
-    const validation = checked.get(op)!
-    if (!isRenderableProcess(validation)) {
+    const { validation, repaired } = checked.get(op)!
+    if (repaired === null) {
       invalid.set(op.sourceId, validation.errors.join('；') || 'invalid panel spec')
       continue
     }
-    const canonical = canonicalPanelSpec(op.spec, validation.spec!)
+    const canonical = canonicalPanelSpec(op.spec, repaired)
     if (op.mode === 'replace') {
-      if (exceedsPanelBudget(op.spec)) {
+      if (exceedsPanelBudget(canonical)) {
         // Pathological replace beyond the node budget: rejected like any
         // over-budget op (remembered as the overflow barrier, fold kept).
         if (overflow === null || compareOrder(op.order, overflow.order) < 0) overflow = op
@@ -334,28 +548,29 @@ function fold(state: SessionPanelState, extra: PanelOperation | null): FoldResul
       stateIdentity = fingerprint(JSON.stringify(canonical))
       kept.length = 0
       appendCount = 0
+      clearedHydratedBase = true
       kept.push(op)
       continue
     }
-    // Each append is gated independently against the current snapshot — a
+    // Each append/patch is gated independently against the current snapshot — a
     // rejection never retroactively drops ops that already fit.
-    const merged = mergePanelSpecs(snapshot, canonical)
+    const merged = applyIncrementalSpec(snapshot, canonical, op.mode)
     if (appendCount >= limits.maxAppends
-      || exceedsPanelBudget(op.spec)
+      || exceedsPanelBudget(canonical)
       || exceedsPanelBudget(merged)) {
       if (overflow === null || compareOrder(op.order, overflow.order) < 0) overflow = op
       continue
     }
     appendCount += 1
     kept.push(op)
-    // 检查完整文档，不单独检查追加增量。暂存未通过检查的操作，供迟到的较早基项重新计算；
+    // 检查完整文档，不单独检查追加/补丁增量。暂存未通过检查的操作，供迟到的较早基项重新计算；
     // 该操作不会改变当前有效内容。
     const mergedValidation = processGenuiSpec(merged)
     if (mergedValidation.errors.length > 0 || mergedValidation.spec === null) {
       invalid.set(op.sourceId, mergedValidation.errors.join('；') || 'invalid panel spec')
       continue
     }
-    if (snapshot === null) stateIdentity = fingerprint(JSON.stringify(op.spec))
+    if (snapshot === null) stateIdentity = fingerprint(JSON.stringify(canonical))
     snapshot = canonicalPanelSpec(merged, mergedValidation.spec)
   }
   if (extra !== null) {
@@ -366,7 +581,8 @@ function fold(state: SessionPanelState, extra: PanelOperation | null): FoldResul
     if (sameSet && invalid.size === state.invalid.size
       && [...invalid].every(([id, error]) => state.invalid.get(id) === error)) return null
   }
-  return { snapshot, stateIdentity, kept, invalid, overflow, maxSeenSeq }
+  const lastOrder = kept.length > 0 ? kept[kept.length - 1]!.order : null
+  return { snapshot, stateIdentity, kept, invalid, overflow, maxSeenSeq, appendCount, lastOrder, clearedHydratedBase, limitsVersion }
 }
 
 function commit(state: SessionPanelState, result: FoldResult, sessionId: string): void {
@@ -375,6 +591,10 @@ function commit(state: SessionPanelState, result: FoldResult, sessionId: string)
   state.invalid = result.invalid
   state.overflow = result.overflow
   state.maxSeenSeq = result.maxSeenSeq
+  state.appendCount = result.appendCount
+  state.lastOrder = result.lastOrder
+  state.foldedLimitsVersion = result.limitsVersion
+  if (result.clearedHydratedBase) state.hydratedBase = null
   state.ops = new Map(result.kept.map(op => [op.sourceId, op]))
   // Every processed op joins the replay dedup register — kept or dropped,
   // accepted or overflow-rejected: a history-scroll replay must never
@@ -407,9 +627,9 @@ export function applyPanelOperation(sessionId: string, op: PanelOperation): Pane
     if (state.seen.has(op.sourceId) || state.overflow?.sourceId === op.sourceId) return 'idempotent'
     // A rejection may come from the replay/local barriers (dead old content
     // — worth one diagnostic) or from the budget overflow barrier (a later
-    // append beyond the panel budget — the budget diagnostic covers it).
+    // append/patch beyond the panel budget — the budget diagnostic covers it).
     const laterThanOverflow = state.overflow !== null
-      && op.mode === 'append'
+      && isIncrementalMode(op.mode)
       && compareOrder(op.order, state.overflow.order) > 0
     if (!laterThanOverflow) diagnosePanelBlocked(sessionId, op, state)
     return 'blocked'
@@ -465,9 +685,10 @@ export function setLocalPanel(sessionId: string, spec: GenuiSpec | null): void {
   const state = stateOf(sessionId)
   const barrier = state.maxSeenSeq
   // A clear when local is already null is still a change when the barrier
-  // moves: the barrier is what kills old history replays.
-  if (state.local === spec && state.localBarrier === barrier) return
+  // moves or a hydrated baseline is cleared: the barrier kills old replays.
+  if (state.local === spec && state.hydratedBase === null && state.localBarrier === barrier) return
   state.local = spec
+  state.hydratedBase = null
   state.baseIdentity = spec === null ? null : fingerprint(JSON.stringify(spec))
   state.localBarrier = barrier
   // extra is null here, so fold never rejects the candidate (its null
