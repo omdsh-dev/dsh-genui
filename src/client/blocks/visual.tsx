@@ -1,11 +1,12 @@
 import { ErrorNotice } from '../ErrorNotice.tsx'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { getLocale, t } from '../i18n/index.ts'
 import { renderInline } from '../inline.ts'
 import { GENUI_LIMITS } from '../genui-runtime/limits.ts'
 import type { GenuiVisual } from '../spec.ts'
 import type { AnswersState, GenuiBlockProps } from './state.ts'
 import { buildVisualDocument, VISUAL_BRIDGE } from './visual-document.ts'
+import { VisualFileError, fetchVisualFile } from '../visual-file.ts'
 import { useActionDelivery } from './use-action-delivery.ts'
 import {
   validateVisualJsonValue,
@@ -48,6 +49,7 @@ function RequestPreview({ payload }: { payload: unknown }) {
 interface VisualFrameProps {
   html: string
   title: string
+  maxHeight?: number | undefined
   id?: string | undefined
   actions?: readonly string[] | undefined
   onAction?: GenuiBlockProps['onAction'] | undefined
@@ -55,7 +57,7 @@ interface VisualFrameProps {
   onSaveState?: ((serialized: string) => void) | undefined
 }
 
-function VisualFrame({ html, title, id, actions, onAction, savedState, onSaveState }: VisualFrameProps) {
+function VisualFrame({ html, title, maxHeight = 4096, id, actions, onAction, savedState, onSaveState }: VisualFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null)
   const [height, setHeight] = useState<number>()
   const [error, setError] = useState('')
@@ -144,7 +146,7 @@ function VisualFrame({ html, title, id, actions, onAction, savedState, onSaveSta
       } else if (data.type === 'height' && typeof data.value === 'number' && Number.isFinite(data.value) && data.value >= 0) {
         clearLoadTimer()
         // Use the live HTML bridge's scrollable frame ceiling for oversized content.
-        setHeight(Math.min(4096, Math.ceil(data.value)))
+        setHeight(Math.min(maxHeight, Math.ceil(data.value)))
       } else if (data.type === 'error' && typeof data.value === 'string') {
         clearLoadTimer()
         setError(data.value.slice(0, 800))
@@ -199,7 +201,7 @@ function VisualFrame({ html, title, id, actions, onAction, savedState, onSaveSta
       changes.disconnect()
       view.removeEventListener('message', receive)
     }
-  }, [id, reset])
+  }, [id, reset, maxHeight])
   const cancel = () => {
     if (delivery.sending) return
     pending.current = false
@@ -251,6 +253,80 @@ function VisualFrame({ html, title, id, actions, onAction, savedState, onSaveSta
   </>
 }
 
+/** Read a file-backed fragment through the plugin route, then render it like an inline visual. */
+function FileVisual({
+  node,
+  onAction,
+  answers,
+}: {
+  node: GenuiVisual
+  onAction?: GenuiBlockProps['onAction'] | undefined
+  answers?: AnswersState | undefined
+}) {
+  const file = node.file!
+  const [state, setState] = useState<
+    | { phase: 'loading' }
+    | { phase: 'error'; kind: 'offline' | 'timeout' | 'failed'; detail: string }
+    | { phase: 'ready'; html: string }
+  >({ phase: 'loading' })
+
+  useEffect(() => {
+    let alive = true
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), VISUAL_LOAD_TIMEOUT_MS)
+    setState({ phase: 'loading' })
+    fetchVisualFile(file, controller.signal).then((html) => {
+      if (alive) setState({ phase: 'ready', html })
+    }).catch((error: unknown) => {
+      if (!alive) return
+      if (controller.signal.aborted) {
+        setState({ phase: 'error', kind: 'timeout', detail: file })
+        return
+      }
+      const offline = error instanceof VisualFileError && error.status === 0
+      const detail = offline
+        ? file
+        : error instanceof VisualFileError
+          ? `${file} · HTTP ${error.status}`
+          : `${file} · ${error instanceof Error ? error.message : String(error)}`
+      setState({ phase: 'error', kind: offline ? 'offline' : 'failed', detail })
+    }).finally(() => clearTimeout(timer))
+    return () => {
+      alive = false
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [file])
+
+  if (state.phase === 'loading') return <div role="status">{t('block.visualLoading')}</div>
+  if (state.phase === 'error') {
+    const message = state.kind === 'offline'
+      ? t('block.visualOfflineNotice')
+      : state.kind === 'timeout'
+        ? t('block.visualTimeout')
+        : t('block.visualFileError', { message: state.detail })
+    return <ErrorNotice message={message} detail={state.kind === 'offline' || state.kind === 'timeout' ? state.detail : ''} />
+  }
+
+  const html = state.html
+  const slot = node.id ? visualStateSlot(node.id, html) : undefined
+  const savedState = slot !== undefined ? answers?.visualStates?.[slot] : undefined
+  const onSaveState = slot !== undefined && answers?.setVisualState
+    ? (serialized: string) => answers.setVisualState?.(slot, serialized)
+    : undefined
+  return <VisualFrame
+    key={JSON.stringify([file, html, node.actions])}
+    html={html}
+    title={node.title || t('block.visualLabel')}
+    maxHeight={GENUI_LIMITS.maxVisualFileHeight}
+    id={node.id}
+    actions={node.actions}
+    onAction={answers?.locked ? undefined : onAction}
+    savedState={savedState}
+    onSaveState={answers?.locked ? undefined : onSaveState}
+  />
+}
+
 export function VisualNode({
   node,
   onAction,
@@ -260,17 +336,20 @@ export function VisualNode({
   onAction?: GenuiBlockProps['onAction'] | undefined
   answers?: AnswersState | undefined
 }) {
-  const slot = node.id ? visualStateSlot(node.id, node.html) : undefined
+  const inlineHtml = typeof node.html === 'string' && node.html.length <= GENUI_LIMITS.maxCode && node.html.trim() ? node.html : undefined
+  const slot = node.id && inlineHtml !== undefined ? visualStateSlot(node.id, inlineHtml) : undefined
   const savedState = slot !== undefined ? answers?.visualStates?.[slot] : undefined
   const onSaveState = slot !== undefined && answers?.setVisualState
     ? (serialized: string) => answers.setVisualState?.(slot, serialized)
     : undefined
   return <div data-genui-visual>
     {node.title && <div className={blockCss.echartTitle}>{renderInline(node.title)}</div>}
-    {typeof node.html === 'string' && node.html.length <= GENUI_LIMITS.maxCode && node.html.trim()
+    {typeof node.file === 'string'
+      ? <FileVisual node={node} onAction={onAction} answers={answers} />
+      : inlineHtml !== undefined
       ? <VisualFrame
-          key={JSON.stringify([node.id, node.html, node.actions])}
-          html={node.html}
+          key={JSON.stringify([node.id, inlineHtml, node.actions])}
+          html={inlineHtml}
           title={node.title || t('block.visualLabel')}
           id={node.id}
           actions={node.actions}

@@ -180,13 +180,20 @@ describe('GenUI settings page', () => {
   })
 
   it('normalizes host values and validates prompts purely', () => {
-    expect(settingsValueOf(undefined)).toEqual({ fenceSection: 'full', skillMode: 'full', renderUiTool: true, fenceFeedback: true, customPrompt: '', promptMode: 'append', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720, publicOrigin: '', qrScanTtlMs: 600_000 })
+    expect(settingsValueOf(undefined)).toEqual({ fenceSection: 'full', skillMode: 'full', renderUiTool: true, fenceFeedback: true, customPrompt: '', promptMode: 'append', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720, publicOrigin: '', qrScanTtlMs: 600_000, visualMode: 'file', visualDir: '' })
     expect(settingsValueOf({ fenceSection: 'strict', renderUiTool: false, fenceFeedback: false, customPrompt: 'x', promptMode: 'override', publicOrigin: 'https://dsh.example.com', qrScanTtlMs: 300_000 }))
-      .toEqual({ fenceSection: 'strict', skillMode: 'full', renderUiTool: false, fenceFeedback: false, customPrompt: 'x', promptMode: 'override', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720, publicOrigin: 'https://dsh.example.com', qrScanTtlMs: 300_000 })
+      .toEqual({ fenceSection: 'strict', skillMode: 'full', renderUiTool: false, fenceFeedback: false, customPrompt: 'x', promptMode: 'override', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720, publicOrigin: 'https://dsh.example.com', qrScanTtlMs: 300_000, visualMode: 'file', visualDir: '' })
     const base = settingsValueOf(undefined)
     expect(settingsValueOf({ skillMode: 'compact' }).skillMode).toBe('compact')
     expect(settingsValueOf({ skillMode: 'bogus' }).skillMode).toBe('full')
+    expect(settingsValueOf({ visualMode: 'inline', visualDir: '~/visuals' })).toMatchObject({ visualMode: 'inline', visualDir: '~/visuals' })
+    expect(settingsValueOf({ visualMode: 'bogus', visualDir: 42 })).toMatchObject({ visualMode: 'file', visualDir: '' })
     expect(settingsOps(base, { ...base, fenceFeedback: false })).toEqual([{ op: 'set', path: ['fenceFeedback'], value: false }])
+    expect(settingsOps(base, { ...base, visualMode: 'inline', visualDir: '  ~/visuals  ' })).toEqual([
+      { op: 'set', path: ['visualMode'], value: 'inline' },
+      { op: 'set', path: ['visualDir'], value: '~/visuals' },
+    ])
+    expect(settingsOps({ ...base, visualDir: ' ~/visuals ' }, { ...base, visualDir: '~/visuals' })).toEqual([])
     expect(settingsOps(base, { ...base, publicOrigin: 'https://dsh.example.com/', qrScanTtlMs: 120_000 })).toEqual([
       { op: 'set', path: ['publicOrigin'], value: 'https://dsh.example.com' },
       { op: 'set', path: ['qrScanTtlMs'], value: 120_000 },
@@ -298,6 +305,85 @@ describe('GenUI settings page', () => {
     fireEvent.click(screen.getByRole('button', { name: '放弃修改' }))
     expect(originInput.value).toBe('https://new.example.com')
     expect(ttlInput.value).toBe('15')
+  })
+
+  it('renders the visual section with i18n copy, default file mode and the host value', () => {
+    const form = createStubForm({ visualMode: 'inline', visualDir: '/data/visuals' })
+    render(<GenuiSettingsPanel form={form} />)
+    expect(screen.getByRole('heading', { name: 'visual 书写模式' })).toBeTruthy()
+    expect(screen.getByText('决定模型如何书写 visual 自定义界面；两种模式都能正常渲染，选择对后续模型步骤生效。')).toBeTruthy()
+    expect(screen.getByText('文件（默认，推荐）')).toBeTruthy()
+    expect(screen.getByText('把自包含的 HTML 片段写成文件（不超过 1 MB），围栏里只写 file 引用；适合长图和多区块版式。')).toBeTruthy()
+    expect(screen.getByText('内联')).toBeTruthy()
+    expect(screen.getByText('把 HTML 直接内联在围栏里（不超过 12,000 字符）；适合短小的插画。')).toBeTruthy()
+    const dir = screen.getByLabelText('可视化目录') as HTMLInputElement
+    expect(dir.value).toBe('/data/visuals')
+    expect(dir.placeholder).toBe('~/.dsh/dsh-genui/visuals')
+    expect(dir.getAttribute('aria-invalid')).toBe('false')
+    expect(screen.getByText('留空使用默认目录；支持 ~、绝对路径，或相对 DSH_HOME 的路径。')).toBeTruthy()
+    const file = document.querySelector('input[name="genui-visual-mode"][value="file"]') as HTMLInputElement
+    const inline = document.querySelector('input[name="genui-visual-mode"][value="inline"]') as HTMLInputElement
+    expect(file.checked).toBe(false)
+    expect(inline.checked).toBe(true)
+  })
+
+  it('saves visual mode and directory edits through the existing form mutate path', async () => {
+    const form = createStubForm()
+    render(<GenuiSettingsPanel form={form} />)
+    const file = document.querySelector('input[name="genui-visual-mode"][value="file"]') as HTMLInputElement
+    expect(file.checked).toBe(true)
+    expect((document.getElementById('genui-settings-visual-dir') as HTMLInputElement).value).toBe('')
+    const save = screen.getByRole('button', { name: '保存' }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+
+    fireEvent.click(document.querySelector('input[name="genui-visual-mode"][value="inline"]')!)
+    fireEvent.change(document.getElementById('genui-settings-visual-dir')!, { target: { value: '~/my-visuals' } })
+    expect(save.disabled).toBe(false)
+    await act(async () => { fireEvent.click(save) })
+    await waitFor(() => expect(form.writes).toHaveLength(1))
+    expect(form.writes[0]!.ops).toEqual([
+      { op: 'set', path: ['visualMode'], value: 'inline' },
+      { op: 'set', path: ['visualDir'], value: '~/my-visuals' },
+    ])
+    expect(screen.getByText('已保存并生效')).toBeTruthy()
+  })
+
+  it('blocks a visual directory over 512 trimmed characters, then accepts an empty one', async () => {
+    const form = createStubForm({ visualDir: '~/old' })
+    render(<GenuiSettingsPanel form={form} />)
+    const dir = document.getElementById('genui-settings-visual-dir') as HTMLInputElement
+    const save = screen.getByRole('button', { name: '保存' }) as HTMLButtonElement
+
+    fireEvent.change(dir, { target: { value: `  ${'a'.repeat(513)}  ` } })
+    expect(screen.getByRole('alert').textContent).toContain('目录路径过长')
+    expect(screen.getByRole('alert').textContent).toContain('513')
+    expect(dir.getAttribute('aria-invalid')).toBe('true')
+    expect(save.disabled).toBe(true)
+    expect(form.writes).toHaveLength(0)
+
+    // 512 characters plus surrounding whitespace is valid: the limit applies after trimming.
+    fireEvent.change(dir, { target: { value: `  ${'a'.repeat(512)}  ` } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(dir.getAttribute('aria-invalid')).toBe('false')
+    expect(save.disabled).toBe(false)
+
+    // Clearing the directory is valid and saves the empty string (host default dir).
+    fireEvent.change(dir, { target: { value: '' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(save.disabled).toBe(false)
+    await act(async () => { fireEvent.click(save) })
+    await waitFor(() => expect(form.writes).toHaveLength(1))
+    expect(form.writes[0]!.ops).toEqual([{ op: 'set', path: ['visualDir'], value: '' }])
+  })
+
+  it('saves a 512-character directory in trimmed form', async () => {
+    const form = createStubForm()
+    render(<GenuiSettingsPanel form={form} />)
+    const value = '  ' + 'a'.repeat(512) + '  '
+    fireEvent.change(document.getElementById('genui-settings-visual-dir')!, { target: { value } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存' })) })
+    await waitFor(() => expect(form.writes).toHaveLength(1))
+    expect(form.writes[0]!.ops).toEqual([{ op: 'set', path: ['visualDir'], value: 'a'.repeat(512) }])
   })
 })
 

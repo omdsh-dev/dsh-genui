@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { GenuiBlock } from '../src/client/GenuiBlock.tsx'
 import { GenuiActionContext } from '../src/client/action-context.ts'
 import { GENUI_LIMITS } from '../src/client/genui-runtime/limits.ts'
@@ -15,6 +15,7 @@ import {
 } from '../src/client/blocks/visual-state.ts'
 import { createGenuiArtifact } from '../src/client/artifact/create.ts'
 import { createStandaloneHtmlDocument } from '../src/client/artifact/html.ts'
+import { VisualFileError } from '../src/client/visual-file.ts'
 import { extractSanitizedStateSummary } from '../src/client/state-summary.ts'
 import { artifactFromDocument, cspFromDocument, parseHtml } from './helpers/standalone.ts'
 import { MarkdownText } from './genui-markdown.tsx'
@@ -25,6 +26,7 @@ afterEach(() => {
   cleanup()
   localStorage.clear()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 const html = '<details><summary>Seat 12</summary><p>South gate</p></details>'
@@ -442,5 +444,81 @@ describe('freeform visual', () => {
     }))
     act(() => { vi.advanceTimersByTime(VISUAL_LOAD_TIMEOUT_MS + 1000) })
     expect(view.queryByRole('alert')).toBeNull()
+  })
+
+  it('loads a file-backed visual from the plugin route into the sandboxed frame', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, text: async () => '<p>From file</p>' }) as Response)
+    vi.stubGlobal('fetch', fetchMock)
+    const view = render(<GenuiBlock spec={{ items: [{ type: 'visual', title: 'Poster', file: 'poster.html' }] }} />)
+    expect(view.getByRole('status').textContent).toMatch(/…|Loading/i)
+    const frame = await waitFor(() => {
+      const found = frameIn(view.container)
+      expect(found).toBeTruthy()
+      return found
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(String(fetchMock.mock.calls[0]![0])).toBe('/plugins/@changfenhuang/dsh-genui/visual/poster.html')
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).cache).toBe('no-store')
+    expect(frame.title).toBe('Poster')
+    const shell = parseHtml(frame.srcdoc)
+    const inner = shell.querySelector('iframe')!
+    expect(inner.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(parseHtml(inner.getAttribute('srcdoc')!).querySelector('p')?.textContent).toBe('From file')
+  })
+
+  it('shows the unified error notice for a missing visual file without mounting a frame', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, text: async () => '' }) as Response))
+    const view = render(<GenuiBlock spec={{ items: [{ type: 'visual', file: 'missing.html' }] }} />)
+    await waitFor(() => expect(view.getByRole('alert')).toBeTruthy())
+    const alert = view.getByRole('alert')
+    expect(alert.textContent).toContain('missing.html')
+    expect(alert.textContent).toContain('404')
+    expect(frameIn(view.container)).toBeNull()
+  })
+
+  it('shows the friendly offline notice for a file-backed visual when no host is available', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new VisualFileError(0, 'offline') }))
+    const view = render(<GenuiBlock spec={{ items: [{ type: 'visual', title: 'Poster', file: 'poster.html' }] }} />)
+    await waitFor(() => expect(view.getByRole('alert')).toBeTruthy())
+    const alert = view.getByRole('alert')
+    expect(alert.textContent).toMatch(/离线|standalone HTML/i)
+    expect(alert.textContent).not.toMatch(/HTTP 503/)
+    expect(alert.textContent).toContain('poster.html')
+  })
+
+  it('times out an unanswered file read with the shared timeout notice', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+    })))
+    const view = render(<GenuiBlock spec={{ items: [{ type: 'visual', file: 'slow.html' }] }} />)
+    await act(async () => { vi.advanceTimersByTime(VISUAL_LOAD_TIMEOUT_MS) })
+    await act(async () => { await Promise.resolve() })
+    expect(view.getByRole('alert').textContent).toMatch(/超时|too long/i)
+    expect(view.getByRole('alert').textContent).toContain('slow.html')
+    expect(frameIn(view.container)).toBeNull()
+  })
+
+  it('lets file-backed visuals grow past the inline 4096px ceiling up to 20000px', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, text: async () => '<p>Tall</p>' }) as Response))
+    const view = render(<GenuiBlock spec={{ items: [{ type: 'visual', file: 'tall.html' }] }} />)
+    const frame = await waitFor(() => {
+      const found = frameIn(view.container)
+      expect(found).toBeTruthy()
+      return found
+    })
+    function notify(type: string, value: unknown) {
+      fireEvent(window, new MessageEvent('message', { source: frame.contentWindow, origin: 'null', data: { bridge: VISUAL_BRIDGE, type, value } }))
+    }
+    notify('height', 6000)
+    expect(frame.style.height).toBe('6000px')
+    notify('height', 25000.2)
+    expect(frame.style.height).toBe(`${GENUI_LIMITS.maxVisualFileHeight}px`)
+
+    cleanup()
+    const inlineView = render(<GenuiBlock spec={spec(html)} />)
+    const inlineFrame = frameIn(inlineView.container)
+    fireEvent(window, new MessageEvent('message', { source: inlineFrame.contentWindow, origin: 'null', data: { bridge: VISUAL_BRIDGE, type: 'height', value: 5000 } }))
+    expect(inlineFrame.style.height).toBe('4096px')
   })
 })

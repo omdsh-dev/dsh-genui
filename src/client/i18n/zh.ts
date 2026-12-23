@@ -39,6 +39,7 @@ export const ZH: Record<keyof typeof EN, string> = {
   'artifact.unsupportedCustom': '无法导出 HTML：独立运行环境无法显示自定义组件 {types}。可导出 GenUI JSON 保存这些节点。',
   'artifact.externalMediaNotice': '此页面含有外部媒体，离线打开时部分内容可能无法显示。',
   'artifact.inlineMediaNotice': '导出 HTML 会将本地或同源图片嵌入文件，分享前请确认内容。',
+  'artifact.fileVisualNotice': '离线 HTML 导出不会包含以下 {count} 张文件型图：{names}。需要随文件带走时请改用内联模式。',
 
   // ---------------------------------------------------------------- panel
   'panel.badge': '面板',
@@ -471,6 +472,7 @@ export const ZH: Record<keyof typeof EN, string> = {
   'block.visualCancel': '取消',
   'block.visualSend': '发送到对话',
   'block.visualRateLimited': '自由展示区动作触发过于频繁，请稍后再试。',
+  'block.visualFileError': '无法加载展示内容。{message}',
   'block.svgPreview': '预览',
   'block.svgSource': '源码',
   'block.svgError': 'SVG 无法显示，已降级显示源码',
@@ -690,7 +692,7 @@ export const ZH: Record<keyof typeof EN, string> = {
   'block.quizExplainWrongAll': '让 AI 讲解 {count} 道错题',
   'block.quizSummary': '已答 {answered}/{total} · 正确 {correct} · 错误 {wrong}',
   'block.visualLoading': '正在加载可视化内容…',
-  'block.visualOfflineNotice': '该可视化引用了外部或超大 HTML 文件，离线环境下无法完整加载。',
+  'block.visualOfflineNotice': '文件型 visual 不会随独立 HTML 导出，离线打开无法显示。请在 DSH 对话中查看，或改用内联模式。',
   'settings.title': 'GenUI 设置',
   'settings.lead': '控制模型出 dsh-ui 围栏的引导方式。保存后对新模型步骤立即生效，无需重启。',
   'settings.loading': '正在读取设置…',
@@ -768,4 +770,13 @@ export const ZH: Record<keyof typeof EN, string> = {
   'settings.qrTtlInvalid': '有效期必须为正整数分钟。',
   'streaming.generating': '正在生成…',
   'streaming.truncated': '内容可能因回复中断而不完整，已保留前序内容。',
+  'settings.visualTitle': 'visual 书写模式',
+  'settings.visualHint': '决定模型如何书写 visual 自定义界面；两种模式都能正常渲染，选择对后续模型步骤生效。',
+  'settings.visualMode.file': '文件（默认，推荐）',
+  'settings.visualMode.fileDesc': '把自包含的 HTML 片段写成文件（不超过 1 MB），围栏里只写 file 引用；适合长图和多区块版式。',
+  'settings.visualMode.inline': '内联',
+  'settings.visualMode.inlineDesc': '把 HTML 直接内联在围栏里（不超过 12,000 字符）；适合短小的插画。',
+  'settings.visualDirLabel': '可视化目录',
+  'settings.visualDirHint': '留空使用默认目录；支持 ~、绝对路径，或相对 DSH_HOME 的路径。',
+  'settings.visualDirTooLong': '目录路径过长：当前 {length} 个字符，最多 {max} 个。',
 }

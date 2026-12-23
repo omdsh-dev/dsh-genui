@@ -259,8 +259,8 @@ describe('genui:fence section', () => {
 
   it('keeps fence modes within budget and supplies the bundled component reference when needed', async () => {
     for (const { fenceSection, limit } of [
-      { fenceSection: 'full' as const, limit: 1600 },
-      { fenceSection: 'minimal' as const, limit: 300 },
+      { fenceSection: 'full' as const, limit: 1850 },
+      { fenceSection: 'minimal' as const, limit: 500 },
       { fenceSection: false as const, limit: 0 },
     ]) {
       const assembly = await assemble({ fenceSection })
@@ -694,6 +694,7 @@ describe('genui:fence section', () => {
       '/api/genui/usage',
       '/api/genui/qr/mint',
       '/api/genui/qr/scan',
+      '/plugins/@changfenhuang/dsh-genui/visual',
     ])
 
     await first.dispose()
@@ -705,6 +706,7 @@ describe('genui:fence section', () => {
       '/api/genui/usage',
       '/api/genui/qr/mint',
       '/api/genui/qr/scan',
+      '/plugins/@changfenhuang/dsh-genui/visual',
     ])
     await second.dispose()
     expect(routes.size).toBe(0)

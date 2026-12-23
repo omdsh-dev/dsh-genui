@@ -162,7 +162,12 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 
 ### 自由展示区 `visual`
 
-把自包含的 HTML 片段写进 `html` 字符串。可以直接组合语义化 HTML、内联 SVG、`<style>` 和 `<script>`。高度随内容变化，外层可选的 `title` 同时用作读屏名称。沿用代码正文的 12,000 字符预算，超限时校验会指出字段与长度。内联数据和资源，使用 `var(--foreground)`、`var(--background)`、`var(--primary)`、`var(--muted-foreground)`、`var(--border)` 和相对宽度来适配主题及窄屏。
+`visual` 有两种写法，渲染端都接受；当前用哪种由系统提示里的「visual 模式」决定（插件配置 `visualMode` 可选 `file` / `inline`，默认 `file`）：
+
+- **文件模式（默认）**：用写文件工具把自包含的 HTML **片段**（不带 `<!doctype>`、`<html>`、`<head>`、`<body>`）写到系统提示给出的可视化目录下的 `<name>.html`。文件名以 ASCII 字母或数字开头，只含 `A-Za-z0-9._-`、平铺无子目录、不含空格、≤128 字符；内容 ≤1MB。围栏里只写 `file`：`{"type":"visual","title":"...","file":"<name>.html"}`，**不要再写 `html` 字段**。长海报、多区块版式、插画式讲解优先用文件模式；改图时修改文件或用新文件名，再输出一次围栏即可。文件必须写在配置的可视化目录里才能被读取；写入失败或没有写文件工具时回退内联模式；目录过长而放不进提示预算时，系统提示会自动回退内联指引。
+- **内联模式**：`{"type":"visual","title":"...","html":"<自包含 HTML 片段>"}`，片段沿用 12,000 字符预算，超限校验会报错——拆成多个 `visual` 或把内容写进文件。
+
+片段里可以组合语义化 HTML、内联 SVG、`<style>` 和 `<script>`。**全部自包含**：展示区在沙箱 iframe 里运行，CSP 禁止任何网络请求——不能加载 CDN 脚本/样式、远程图片、字体或外链 iframe，也不能 `fetch`；数据、图片（`data:` URL 或内联 SVG）和交互脚本都要写进片段，交互只维护本地 DOM 状态。使用 `var(--foreground)`、`var(--background)`、`var(--primary)`、`var(--muted-foreground)`、`var(--border)` 和相对宽度来适配主题及窄屏；刻意固定配色（品牌海报、票面）时保证文字对比度。外层可选的 `title` 同时用作读屏名称。高度随内容自适应：内联最高 4096px，文件模式最高 20,000px。独立 HTML 导出目前只内嵌内联片段，不含文件模式内容。
 
 ```dsh-ui
 {"items":[{"type":"visual","title":"球场入场券","html":"<article><strong>南看台 · B 区 06 排</strong><details><summary>入场须知</summary>请从南门入场，沿蓝色标识前往 B 区。</details></article>"}]}
@@ -171,6 +176,12 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 交互默认只在展示区内生效。普通表单字段和发送按钮优先使用原生 GenUI 组件。
 - `id` 开启本机恢复。同一卡片中每张图用独立、稳定的 id，最多 64 个字符。用 `window.dshVisual.saveState(obj)` 保存非敏感的显示参数，用 `window.dshVisual.onRestoreState(fn)` 接收恢复值。只存深度不超过 4、最多 16 KiB 的纯 JSON。更换 id 或 HTML 后从初始状态开始。快照不进入表单、聊天草稿或导出文件。
 - `actions` 列出可申请的动作，最多 16 个，每个名称最多 64 个字符，如 `["apply-plan"]`。在用户点击后调用 `window.dshVisual.emitAction(action, payload)` 请求预览，内容限 4 KiB 的纯 JSON。返回 true 只表示发起了请求。由用户在图外确认后才发送到对话。独立 HTML 中无法发送。
+
+文件模式的围栏：`{"items":[{"type":"visual","title":"球场入场券","file":"stadium-ticket.html"}]}`。
+
+交互在展示区自己的浏览器文档里运行。文件模式片段在离线导出的独立 HTML 中不内嵌（导出菜单会在导出前列出受影响的图，离线打开时显示说明）；需要随导出带走时使用内联模式。
+
+更完整的创作准则（何时该用 `visual`、版式与可访问性、技术插画和界面预览手法、反例）读插件包内的 `docs/visual-guide.md`（与本 SKILL.md 同目录）。
 
 ## 什么时候用：纯文字 vs GenUI 两步判断与组件映射
 

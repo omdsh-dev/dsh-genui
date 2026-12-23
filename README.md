@@ -141,7 +141,7 @@ dsh-genui Capabilities
 - **Graceful Fallback**: If the plugin is absent or disabled, fences degrade cleanly to standard Markdown code blocks without breaking the chat history.
 
 ### 2. 🎨 30+ Component Ecosystem
-- **Freeform visual (`visual`)**. The model can lay out a ticket, preview an interface, draw a diagram or build a small interactive tool directly in a reply. Each visual takes a self-contained HTML fragment with inline CSS, SVG and optional JavaScript.
+- **Freeform visual (`visual`)**. The model can lay out a ticket, preview an interface, draw a diagram or build a small interactive tool directly in a reply. Each visual is a self-contained HTML fragment with inline CSS, SVG and optional JavaScript. Two authoring modes are available (configurable): **file** (default) writes the fragment to the plugin's visual directory (≤1 MB, served live through the plugin route, so one long poster stays unbroken) and references it by name; **inline** keeps the fragment in the fence (≤12,000 characters). See [docs/visual-guide.md](docs/visual-guide.md) for the authoring guide adapted from Codex visualize's approach.
   - The poster editor in the component anthology lets you edit the title, switch palettes and motifs, adjust line density and preview the result. [Component anthology](https://omdsh-dev.github.io/dsh-genui/anthology.html) · [Prototype source](src/client/examples/poster-studio.ts)
 - **Display & Typography**: Hero banner, Stat cards (`stat` with eyebrow labels, deltas, and sparklines), Tables, Timelines, Code Diffs, Step progress, File trees (interactive expand/collapse), Callouts, and Badges.
 - **Content Font Size**: Card typography grows with the host's Appearance → Content Font Size setting above 17px. At 17px or below, each component keeps its existing size. Standalone HTML exports keep their existing sizes.
@@ -334,6 +334,8 @@ To customize plugin behaviors, add configurations under `cordis.patch.yml` in yo
     skillMode: full       # full (default) or compact (common-component quick reference; read the full SKILL.md on demand)
     customPrompt: ''      # Optional extra prompt text (max 1200 chars), editable in the settings page
     promptMode: append    # append (default) adds customPrompt after the built-in section; override replaces it
+    visualMode: file      # file (default): fragment written to visualDir and referenced by name; inline: html directly in the fence
+    visualDir: ''         # '' = ~/.dsh/dsh-genui/visuals; supports ~, absolute paths, or paths relative to DSH_HOME
 ```
 
 On DSH 0.3+ the same fields are editable from **Settings → GenUI** (host `settings.section` + `configForms`): the page saves through the host's config editor, and all fields are volatile so changes apply without restarting DSH.

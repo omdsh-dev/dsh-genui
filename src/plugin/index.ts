@@ -24,6 +24,7 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
+import { accessSync, constants as fsConstants, mkdirSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -57,6 +58,7 @@ import {
   deliverQrScanMessage,
   type QrScanRecord,
 } from './qr-scan.ts'
+import { MAX_VISUAL_FILE_BYTES, VISUAL_ROUTE_PATH, isVisualFileName } from '../shared/visual.ts'
 
 export {
   Config,
@@ -210,6 +212,88 @@ export async function serveGenuiAsset(
   } catch {
     // Missing asset (old build) — clear any stale cache entry and return a loud 404.
     assetCache.delete(fullPath)
+    res.writeHead(404)
+    res.end()
+  }
+}
+
+/* ---------------- file-backed visual route ---------------- */
+
+/** Create the visual directory when possible; report whether it is writable. */
+export function ensureVisualDir(dir: string): boolean {
+  try {
+    mkdirSync(dir, { recursive: true })
+    accessSync(dir, fsConstants.W_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Serve one flat `.html`/`.htm` fragment from the configured visual directory.
+ * The route exists so file-backed visuals can be read by the browser renderer;
+ * every request resolves the live directory, so changing `visualDir` in the
+ * settings page takes effect without restarting the Host.
+ */
+export async function serveGenuiVisual(
+  req: IncomingMessage,
+  res: ServerResponse,
+  directory: string,
+): Promise<void> {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405)
+    res.end()
+    return
+  }
+  let pathname: string
+  try {
+    pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname)
+  } catch {
+    res.writeHead(400)
+    res.end()
+    return
+  }
+  const prefix = `${VISUAL_ROUTE_PATH}/`
+  if (!pathname.startsWith(prefix)) {
+    res.writeHead(404)
+    res.end()
+    return
+  }
+  const file = pathname.slice(prefix.length)
+  if (!isVisualFileName(file)) {
+    res.writeHead(404)
+    res.end()
+    return
+  }
+  try {
+    const full = join(directory, file)
+    const info = await stat(full)
+    if (!info.isFile()) {
+      res.writeHead(404)
+      res.end()
+      return
+    }
+    if (info.size > MAX_VISUAL_FILE_BYTES) {
+      res.writeHead(413, { 'content-type': 'text/plain; charset=utf-8' })
+      res.end()
+      return
+    }
+    const headers = {
+      'content-type': 'text/html; charset=utf-8',
+      // The model can rewrite a fragment between turns; never serve a stale copy.
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    }
+    if (req.method === 'HEAD') {
+      res.writeHead(200, { ...headers, 'content-length': String(info.size) })
+      res.end()
+      return
+    }
+    const body = await readFile(full)
+    res.writeHead(200, headers)
+    res.end(body)
+  } catch {
     res.writeHead(404)
     res.end()
   }
@@ -481,6 +565,9 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   }
   const qrMintHandler = createQrMintHandler(qrDeps)
   const qrScanHandler = createQrScanHandler(qrDeps)
+  // File-backed visuals need their directory to exist before the model writes
+  // into it. Unwritable paths switch guidance back to inline at assembly time.
+  ensureVisualDir(live().visualDir)
   ctx.systemPrompt.section({
     name: 'genui:reference',
     order: GENUI_PROMPT_ORDER,
@@ -543,8 +630,12 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
     const renderUiVisible = cfg.renderUiTool && isToolPresent('render_ui')
     const validateVisible = isToolPresent('validate_dsh_ui')
     const referenceEnabled = cfg.fenceSection !== false || renderUiVisible
+    const fileVisualsReady = cfg.visualMode !== 'file' || ensureVisualDir(cfg.visualDir)
     const options = { skillAvailable, referenceUpdate, renderUiVisible, validateVisible }
-    const fenceText = composeFenceText(cfg, options)
+    const fenceText = composeFenceText(
+      fileVisualsReady ? cfg : { ...cfg, visualMode: 'inline' },
+      options,
+    )
     const referenceText = referenceEnabled ? composeReferenceText(options, fenceText) : ''
     return {
       ...assembly,
@@ -637,6 +728,14 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
         handler: (req: IncomingMessage, res: ServerResponse) => qrScanHandler(req, res),
       }),
       'dsh-genui: qr scan route',
+    )
+    webCtx.effect(
+      () => webServer.register({
+        kind: 'prefix',
+        path: VISUAL_ROUTE_PATH,
+        handler: (req: IncomingMessage, res: ServerResponse) => serveGenuiVisual(req, res, live().visualDir),
+      }),
+      'dsh-genui: visual file route',
     )
   })
 }

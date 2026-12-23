@@ -141,7 +141,7 @@ dsh-genui 核心能力矩阵
 - **零破坏降级**：若未安装或禁用插件，`dsh-ui` 围栏将退回为优雅的 Markdown 代码块，绝不破坏会话内容。
 
 ### 2. 🎨 30+ 丰富组件生态 (Components Matrix)
-- **自由展示区（`visual`）**。模型可以在回复里排一张票、预览界面、画示意图，或做一个能直接操作的小工具。每块接收一段自包含的 HTML，可以内嵌 CSS、SVG 和 JavaScript。
+- **自由展示区（`visual`）**。模型可以在回复里排一张票、预览界面、画示意图，或做一个能直接操作的小工具。每块接收一段自包含的 HTML，可以内嵌 CSS、SVG 和 JavaScript。提供两种可配置写法：**文件模式**（默认）把片段写到插件的可视化目录（≤1 MB，经插件路由实时读取，一张长海报可以不断开）再按文件名引用；**内联模式**把片段直接写进围栏（≤12,000 字符）。创作规范见 [docs/visual-guide.md](docs/visual-guide.md)（吸收 Codex visualize 的思路并按本插件契约改写）。
   - 组件选集里的「印间」海报编辑器支持修改标题、切换配色和图案、调整线条密度，以及在编辑和预览之间切换。[组件选集](https://omdsh-dev.github.io/dsh-genui/anthology.html) · [原型源码](src/client/examples/poster-studio.ts)
 - **展示与排版**：包含指标卡（`stat`，支持 Hero 超大字号与微趋势线 Sparkline）、表格（`table`）、时间线（`timeline`）、代码对比（`diff`）、步骤条（`steps`）、文件树（`file-tree`，支持点击展开折叠）、提示卡（`callout`）、徽章（`badge`）等。
 - **内容字号**：卡片字号会随宿主「设置 → 外观 → 内容字号」增大；宿主设置为 17px 或更小时保留各组件原有字号。独立导出的 HTML 保留原有字号。
@@ -335,6 +335,8 @@ CI 用正式打包后的插件在 `0.2.3-alpha.3` 与 `0.2.3-alpha.4` 上验收�
     skillMode: full       # 可选 full（默认）或 compact（常用组件速查，低频组件按需读取完整 SKILL.md）
     customPrompt: ''      # 可选的自定义提示词（最多 1200 字符），也可在设置页编辑
     promptMode: append    # append（默认）追加在内置段后；override 整段替换
+    visualMode: file      # file（默认）：片段写成文件并按名引用；inline：直接内联 html
+    visualDir: ''         # 空 = ~/.dsh/dsh-genui/visuals；支持 ~、绝对路径或相对 DSH_HOME 的路径
 ```
 
 在 DSH 0.3+ 中，上述字段也可从 **设置 → GenUI** 图形化编辑（宿主 `settings.section` + `configForms`）：页面通过宿主配置编辑器保存，所有字段均为 volatile，改动无需重启 DSH 即可生效。
