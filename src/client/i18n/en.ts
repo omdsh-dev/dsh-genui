@@ -42,6 +42,8 @@ export const EN = {
   'panel.achievements': 'Trophies',
   'panel.achievements.aria': 'Exploration trophies',
   'panel.achievements.title': 'Exploration trophies: badges and progress',
+  'panel.more.aria': 'More panel options',
+  'panel.more.title': 'Templates and trophies',
   'panel.close.aria': 'Close panel',
   'panel.resize.aria': 'Resize panel height',
   'panel.hint': '💡 This is the GenUI session panel — hit “Templates” above to browse runnable examples',

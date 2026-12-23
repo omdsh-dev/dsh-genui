@@ -255,6 +255,29 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
   const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null)
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(() => new Set())
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set())
+  const wrapRef = useRef<HTMLDivElement | null>(null)
+  const [overflow, setOverflow] = useState<{ left: boolean; right: boolean }>({ left: false, right: false })
+  const shouldWrap = node.wrap !== false
+
+  const syncOverflow = useCallback(() => {
+    const el = wrapRef.current
+    if (el === null) return
+    const left = el.scrollLeft > 1
+    const right = el.scrollWidth - el.clientWidth - el.scrollLeft > 1
+    setOverflow(prev => (prev.left === left && prev.right === right ? prev : { left, right }))
+  }, [])
+
+  useLayoutEffect(() => {
+    const el = wrapRef.current
+    if (el === null) return
+    syncOverflow()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(syncOverflow)
+    ro.observe(el)
+    const tableEl = el.querySelector('table')
+    if (tableEl !== null) ro.observe(tableEl)
+    return () => ro.disconnect()
+  }, [syncOverflow, columns.length, rows.length, shouldWrap])
 
   const compare = (a: GenuiTable['rows'][number], b: GenuiTable['rows'][number], col: number, dir: 1 | -1): number => {
     const an = parseSortableNumber(a[col])
@@ -352,9 +375,11 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
   const renderCell = (cell: TableCell, j: number, rowIndex: number): ReactNode => {
     const type = types[j]
     const wrap = cellWrapClass(cell)
+    const isIndex = type === 'index'
     const isNumeric = numeric[j] || type === 'num'
     const isDate = typeof cell === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(cell)
-    const keepTogether = node.wrap === true && !wrap && (isNumeric || isDate)
+    const isCompactTyped = isIndex || type === 'badge' || type === 'delta' || type === 'bar' || type === 'spark' || type === 'ring'
+    const keepTogether = shouldWrap && !wrap && (isNumeric || isDate || isCompactTyped)
     const tone = type === 'delta'
       ? (tableCellText(cell).trim().startsWith('-') ? 'down' : 'up')
       : deltaTone(tableCellText(cell))
@@ -364,7 +389,12 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
     return (
       <td
         key={j}
-        className={[isNumeric ? css.tdNum : undefined, keepTogether ? css.tdNumNowrap : undefined, wrap]
+        className={[
+          isNumeric ? css.tdNum : undefined,
+          isIndex ? css.tdIndex : undefined,
+          keepTogether ? css.tdNumNowrap : undefined,
+          wrap,
+        ]
           .filter(part => part !== undefined)
           .join(' ') || undefined}
       >
@@ -389,27 +419,47 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
   }
 
   return (
-    <div className={`${css.tableWrap}${node.wrap === true ? ` ${css.tableWrapProse}` : ''}`}>
-      {node.export === true && <TableExportChips columns={columns} rows={rows} />}
-      <table className={css.table}>
-        <thead>
-          <tr>
-            {columns.map((c, i) => (
-              <th
-                key={i}
-                className={[numeric[i] || types[i] === 'num' ? css.thNum : undefined, cellWrapClass(c)]
-                  .filter(part => part !== undefined)
-                  .join(' ') || undefined}
-                aria-sort={sort !== null && sort.col === i ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}
-              >
-                <button type="button" className={css.thSort} onClick={() => clickHeader(i)}>
-                  {renderInline(c, false)}
-                  {sort !== null && sort.col === i && <span className={css.thSortMark} aria-hidden>{sort.dir === 1 ? ' ▲' : ' ▼'}</span>}
-                </button>
-              </th>
-            ))}
-          </tr>
-        </thead>
+    <div
+      className={css.tableFrame}
+      data-overflow-left={overflow.left ? 'true' : undefined}
+      data-overflow-right={overflow.right ? 'true' : undefined}
+    >
+      <div
+        ref={wrapRef}
+        className={`${css.tableWrap}${shouldWrap ? ` ${css.tableWrapProse}` : ''}`}
+        onScroll={syncOverflow}
+      >
+        {node.export === true && <TableExportChips columns={columns} rows={rows} />}
+        <table className={css.table}>
+          <thead>
+            <tr>
+              {columns.map((c, i) => (
+                <th
+                  key={i}
+                  className={[
+                    numeric[i] || types[i] === 'num' ? css.thNum : undefined,
+                    types[i] === 'index' ? css.thIndex : undefined,
+                    cellWrapClass(c),
+                  ]
+                    .filter(part => part !== undefined)
+                    .join(' ') || undefined}
+                  aria-sort={sort !== null && sort.col === i ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}
+                >
+                  <button type="button" className={css.thSort} onClick={() => clickHeader(i)}>
+                    <span className={css.thSortLabel}>{renderInline(c, false)}</span>
+                    {sort !== null && sort.col === i
+                      ? <span className={css.thSortMark} aria-hidden>{sort.dir === 1 ? ' ▲' : ' ▼'}</span>
+                      : (
+                        <svg className={css.thSortIdle} width="8" height="10" viewBox="0 0 8 10" aria-hidden="true" focusable="false">
+                          <path d="M4 1L7 4H1L4 1Z" fill="currentColor" />
+                          <path d="M4 9L1 6H7L4 9Z" fill="currentColor" />
+                        </svg>
+                      )}
+                  </button>
+                </th>
+              ))}
+            </tr>
+          </thead>
         <tbody>
           {sortedSections.map((section, si) => {
             const headerIndex = section.header?.index ?? si
@@ -507,7 +557,8 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
             </tr>
           </tfoot>
         )}
-      </table>
+        </table>
+      </div>
     </div>
   )
 })
@@ -925,6 +976,7 @@ export const LineChartNode = memo(function LineChartNode({ chart }: { chart: Gen
   useT()
   const [ref, measured] = useMeasuredWidth()
   const { tip, show, hide } = useChartTip()
+  const [activeCol, setActiveCol] = useState<number | null>(null)
   const gradientId = `genui-line-${useId().replace(/:/g, '')}`
   const grouped = chart.series !== undefined && chart.series.length > 0
     ? chart.series.slice(0, GENUI_LIMITS.maxPlotSeries)
@@ -977,8 +1029,25 @@ export const LineChartNode = memo(function LineChartNode({ chart }: { chart: Gen
     min: formatTick(Math.min(...flat, 0)),
     max: formatTick(Math.max(...flat, 0)),
   })
+  const columnRows = (i: number): TipRow[] => {
+    if (!multi) {
+      const v = seriesValues[0]?.[i]
+      return v === null || v === undefined ? [] : [[labels[i] ?? '', String(v)]]
+    }
+    const entries: TipRow[] = []
+    for (let si = 0; si < seriesValues.length; si++) {
+      const v = seriesValues[si]?.[i]
+      if (v !== null && v !== undefined) entries.push([grouped![si]!.label, String(v)])
+    }
+    if (entries.length > 0) entries.push([tr('block.chart.node'), labels[i] ?? ''])
+    return entries
+  }
+  const handleLeave = (): void => {
+    setActiveCol(null)
+    hide()
+  }
   return (
-    <div className={css.lineChart} data-genui-chart="line" data-genui-line ref={ref} role="img" aria-label={summary} onMouseLeave={hide}>
+    <div className={css.lineChart} data-genui-chart="line" data-genui-line ref={ref} role="img" aria-label={summary} onMouseLeave={handleLeave}>
       <ChartTip tip={tip} />
       <svg width="100%" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
         <defs>
@@ -997,22 +1066,45 @@ export const LineChartNode = memo(function LineChartNode({ chart }: { chart: Gen
           )
         })}
         {area !== null && <path d={area} fill={`url(#${gradientId})`} />}
+        {activeCol !== null && (
+          <line x1={x(activeCol)} x2={x(activeCol)} y1={padT} y2={H - padB} className={css.lineGuide} />
+        )}
         {paths.map((d, si) => <path key={si} d={d} className={css.linePath} style={{ stroke: colors[si] }} />)}
+        {Array.from({ length: pointCount }, (_unused, i) => {
+          const rows = columnRows(i)
+          if (rows.length === 0) return null
+          const leftX = pointCount <= 1 ? padL : i === 0 ? padL : (x(i - 1) + x(i)) / 2
+          const rightX = pointCount <= 1 ? W - padR : i === pointCount - 1 ? W - padR : (x(i) + x(i + 1)) / 2
+          return (
+            <rect
+              key={`hit-${i}`}
+              x={leftX}
+              y={padT}
+              width={Math.max(1, rightX - leftX)}
+              height={innerH}
+              fill="transparent"
+              data-genui-line-hit={i}
+              onMouseEnter={event => { setActiveCol(i); show(event, rows) }}
+              onMouseMove={event => { setActiveCol(i); show(event, rows) }}
+            />
+          )
+        })}
         {seriesValues.map((values, si) => values.map((v, i) => {
           if (v === null) return null
           const rows: TipRow[] = multi
             ? [[grouped![si]!.label, String(v)], [tr('block.chart.node'), labels[i] ?? '']]
             : [[labels[i] ?? '', String(v)]]
+          const isActive = activeCol === i
           return (
             <circle
               key={`${si}-${i}`}
               cx={x(i)}
               cy={y(v)}
-              r={multi ? 3 : 3.5}
+              r={isActive ? (multi ? 4.5 : 5) : (multi ? 3 : 3.5)}
               className={css.lineDot}
               style={{ fill: colors[si] }}
-              onMouseEnter={event => show(event, rows)}
-              onMouseMove={event => show(event, rows)}
+              onMouseEnter={event => { setActiveCol(i); show(event, rows) }}
+              onMouseMove={event => { setActiveCol(i); show(event, rows) }}
             />
           )
         }))}

@@ -377,6 +377,7 @@ function renderNodeBody(
         <div
           key={key}
           className={`${css.card}${toneClass}${node.flat === true ? ` ${css.cardFlat}` : ''}`}
+          data-genui-card=""
           style={accentStyle}
         >
           {node.eyebrow !== undefined && <div className={css.cardEyebrow}>{renderInline(node.eyebrow)}</div>}

@@ -62,10 +62,11 @@ describe('copy preview renderer', () => {
     expect(out.container.querySelector('pre')).toBeNull()
   })
 
-  it('opens and closes a separate keyboard-native toggle without copying', () => {
+  it('opens and closes a separate keyboard-native toggle without copying (defaults to 2 preview lines)', () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { configurable: true, value: { writeText } } }))
     try {
+      // New default rule: expandable copy shows 2 preview lines when collapsed to avoid blind copying.
       const out = render(<GenuiBlock spec={specOf([copy({ expandable: true })])} />)
       const toggle = out.getByRole('button', { name: '查看文本' })
       const preview = previewOf(out.container)
@@ -73,7 +74,8 @@ describe('copy preview renderer', () => {
       expect(toggle.getAttribute('type')).toBe('button')
       expect(toggle.getAttribute('aria-expanded')).toBe('false')
       expect(toggle.getAttribute('aria-controls')).toBe(preview.id)
-      expect(preview.hidden).toBe(true)
+      expect(preview.hidden).toBe(false)
+      expect(preview.textContent).toBe('1. Use synthetic fixtures.\n2. Preserve the original text.')
       fireEvent.click(toggle)
       expect(toggle.getAttribute('aria-expanded')).toBe('true')
       expect(preview.hidden).toBe(false)
@@ -81,8 +83,13 @@ describe('copy preview renderer', () => {
       expect(preview.tabIndex).toBe(0)
       fireEvent.click(toggle)
       expect(toggle.getAttribute('aria-expanded')).toBe('false')
-      expect(preview.hidden).toBe(true)
+      expect(preview.hidden).toBe(false)
+      expect(preview.textContent).toBe('1. Use synthetic fixtures.\n2. Preserve the original text.')
       expect(writeText).not.toHaveBeenCalled()
+
+      // Explicit previewLines: 0 still hides the preview while collapsed.
+      out.rerender(<GenuiBlock spec={specOf([copy({ expandable: true, previewLines: 0 })])} />)
+      expect(previewOf(out.container).hidden).toBe(true)
     } finally { vi.unstubAllGlobals() }
   })
 
@@ -163,7 +170,8 @@ describe('copy preview renderer', () => {
   it.each(['tabs', 'accordion'])('isolates and restores copy expansion across %s children', kind => {
     const items = kind === 'tabs'
       ? [{ type: 'tabs', tabs: [{ label: 'A', items: [copy({ expandable: true })] }, { label: 'B', items: [copy({ expandable: true, text: 'second' })] }] }]
-      : [{ type: 'accordion', items: [{ title: 'A', items: [copy({ expandable: true })] }, { title: 'B', items: [copy({ expandable: true, text: 'second' })] }] }]
+      // Use single-open mode (`multiple: false`) to exercise panel unmount/remount restoration.
+      : [{ type: 'accordion', multiple: false, items: [{ title: 'A', items: [copy({ expandable: true })] }, { title: 'B', items: [copy({ expandable: true, text: 'second' })] }] }]
     const out = render(<GenuiBlock spec={specOf(items)} />)
     fireEvent.click(out.getByRole('button', { name: '查看文本' }))
     const role = kind === 'tabs' ? 'tab' : 'button'

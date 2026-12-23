@@ -40,6 +40,8 @@ export const ZH: Record<keyof typeof EN, string> = {
   'panel.achievements': '成就',
   'panel.achievements.aria': '探索成就',
   'panel.achievements.title': '探索成就：解锁徽章与进度',
+  'panel.more.aria': '更多面板选项',
+  'panel.more.title': '模板中心与探索成就',
   'panel.close.aria': '关闭面板',
   'panel.resize.aria': '调整面板高度',
   'panel.hint': '💡 这是 GenUI 会话面板：点右上角「模板」可浏览并试用示例',

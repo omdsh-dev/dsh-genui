@@ -6,7 +6,9 @@ import type { GenuiCopy, GenuiNode, GenuiSpec } from '../src/client/spec.ts'
 
 afterEach(cleanup)
 
-const sharedCopy = (): GenuiCopy => ({ type: 'copy', text: 'synthetic shared text', expandable: true })
+// Explicit previewLines: 0 keeps collapsed previews hidden so this suite can
+// assert per-occurrence expansion state via `preview.hidden` (default is 2 lines).
+const sharedCopy = (): GenuiCopy => ({ type: 'copy', text: 'synthetic shared text', expandable: true, previewLines: 0 })
 const previews = (container: HTMLElement) => Array.from(container.querySelectorAll('pre'))
 const toggle = (container: HTMLElement) => within(container).getByRole('button', { name: /查看文本|收起文本/ })
 
@@ -39,7 +41,8 @@ describe.each(['direct typed API', 'canonical JSON'] as const)('copy occurrence 
     const shared = sharedCopy()
     const spec = specOf(kind === 'tabs'
       ? [{ type: 'tabs', tabs: [{ label: 'A', items: [shared] }, { label: 'B', items: [shared] }] }]
-      : [{ type: 'accordion', items: [{ title: 'A', items: [shared] }, { title: 'B', items: [shared] }] }])
+      // Single-open accordion mode (`multiple: false`) exercises unmount/remount restoration like tabs.
+      : [{ type: 'accordion', multiple: false, items: [{ title: 'A', items: [shared] }, { title: 'B', items: [shared] }] }])
     const out = render(<GenuiBlock spec={spec} />)
     const panel = (name: string) => out.getByRole(kind === 'tabs' ? 'tab' : 'button', { name })
     fireEvent.click(toggle(out.container))

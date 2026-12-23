@@ -196,3 +196,17 @@
   .row { flex-wrap: wrap; }
   .meta { padding-top: 0; }
 }
+
+:global([data-genui-card]) .list {
+  border: 0;
+  border-top: 1px solid var(--dsl-g-border);
+  border-bottom: 1px solid var(--dsl-g-border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+:global([data-genui-card]) .row {
+  padding-left: 10px;
+  padding-right: 0;
+}

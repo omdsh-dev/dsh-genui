@@ -358,7 +358,7 @@ export const SPEC_SCHEMA = GENUI_SPEC_SCHEMA
 const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
   // Thin connector for figures; the `↓` text glyph was the only option before.
   arrow: schema([], { ...nodeFields, dir: 'string', length: 'number', label: 'string' }, { direction: 'dir' }, { enums: { dir: ARROW_DIRS } }),
-  accordion: schema(['items'], { ...nodeFields, items: 'array' }, {}, { nested: { items: accordionHolderSchema } }),
+  accordion: schema(['items'], { ...nodeFields, items: 'array', multiple: 'boolean' }, {}, { nested: { items: accordionHolderSchema } }),
   audio: schema(['src'], { ...nodeFields, src: 'string', alt: 'string', loop: 'boolean' }, { url: 'src', link: 'src' }),
   avatar: schema(['name'], { ...nodeFields, name: 'string', color: 'string' }),
   badge: schema(['label'], { ...nodeFields, label: 'string', tone: 'string', icon: 'string' }, { text: 'label', value: 'label' }, { enums: { tone: BADGE_TONES } }),

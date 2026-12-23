@@ -200,31 +200,48 @@ export function AccordionNode({ node, onAction, depth = 0, answers, path = '' }:
   answers?: AnswersState | undefined
   path?: string
 }) {
-  const [open, setOpen] = useState<number | null>(0)
+  const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set([0]))
   const uid = useId()
   const items = node.items.slice(0, GENUI_LIMITS.maxAccordionItems)
+  const allowMultiple = node.multiple !== false
+  const toggle = (i: number): void => {
+    setOpen(prev => {
+      if (prev.has(i)) {
+        const next = new Set(prev)
+        next.delete(i)
+        return next
+      }
+      if (!allowMultiple) return new Set([i])
+      const next = new Set(prev)
+      next.add(i)
+      return next
+    })
+  }
   return (
     <div className={css.accordion}>
-      {items.map((item, i) => (
-        <div key={i} className={css.accItem}>
-          <button
-            type="button"
-            className={css.accHead}
-            id={`${uid}-head-${i}`}
-            aria-expanded={open === i}
-            aria-controls={`${uid}-body-${i}`}
-            onClick={() => setOpen(open === i ? null : i)}
-          >
-            <span className={css.accTitle}>{renderInline(item.title, false)}</span>
-            <span className={css.accChevron} data-open={open === i} aria-hidden>▸</span>
-          </button>
-          {open === i && (
-            <div className={css.accBody} id={`${uid}-body-${i}`} aria-labelledby={`${uid}-head-${i}`}>
-              {item.items.map((c, ci) => renderNode(c, ci, onAction, depth + 1, answers, `${path}.items[${i}].items[${ci}]`))}
-            </div>
-          )}
-        </div>
-      ))}
+      {items.map((item, i) => {
+        const isOpen = open.has(i)
+        return (
+          <div key={i} className={css.accItem}>
+            <button
+              type="button"
+              className={css.accHead}
+              id={`${uid}-head-${i}`}
+              aria-expanded={isOpen}
+              aria-controls={`${uid}-body-${i}`}
+              onClick={() => toggle(i)}
+            >
+              <span className={css.accTitle}>{renderInline(item.title, false)}</span>
+              <span className={css.accChevron} data-open={isOpen} aria-hidden>▸</span>
+            </button>
+            {isOpen && (
+              <div className={css.accBody} id={`${uid}-body-${i}`} aria-labelledby={`${uid}-head-${i}`}>
+                {item.items.map((c, ci) => renderNode(c, ci, onAction, depth + 1, answers, `${path}.items[${i}].items[${ci}]`))}
+              </div>
+            )}
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -300,7 +317,7 @@ export const CopyNode = memo(function CopyNode({ node, path }: { node: GenuiCopy
   )
   // Keep legacy markup and clipboard behavior identical unless explicitly enabled.
   if (node.expandable !== true) return chip
-  const lines = Math.max(0, Math.min(GENUI_LIMITS.maxCopyPreviewLines, Math.trunc(node.previewLines ?? 0)))
+  const lines = Math.max(0, Math.min(GENUI_LIMITS.maxCopyPreviewLines, Math.trunc(node.previewLines ?? 2)))
   const bounded = Array.from(node.text).slice(0, GENUI_LIMITS.maxCopyPreview).join('')
   const preview = expanded ? bounded : lines > 0 ? firstCopyLines(bounded, lines) : ''
   const visible = expanded || lines > 0

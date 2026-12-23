@@ -1,15 +1,36 @@
-.chrome {
+.wrapper {
   position: relative;
+}
+
+.chrome {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 10;
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  margin: 8px 0 6px;
+  gap: 6px;
+  margin: 0;
   font: 12px/1.4 system-ui, sans-serif;
+  opacity: 0;
+  transition: opacity 0.15s ease-out;
 }
 
-/* 导出入口：无边框图标按钮。形状照项目里的 chrome 图标按钮 .panelClose
-   （26px 命中区 / 6px 圆角 / 透明底 / 无边框）。 */
+.wrapper:hover > .chrome,
+.wrapper:focus-within > .chrome,
+.chrome[data-open="true"],
+.chrome[data-has-status="true"] {
+  opacity: 1;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .chrome {
+    opacity: 0.72;
+  }
+}
+
+/* 导出入口：无边框图标按钮。悬浮/聚焦时显现于区块右上角，不额外占据底部高度。 */
 .trigger {
   display: inline-flex;
   align-items: center;
@@ -19,7 +40,8 @@
   padding: 0;
   border: 0;
   border-radius: 6px;
-  background: transparent;
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, #ffffff) 82%, transparent);
+  backdrop-filter: blur(4px);
   color: var(--dsw-alias-label-tertiary);
   cursor: pointer;
 }
@@ -29,7 +51,7 @@
    --dsw-alias-fill-hover —— 浅色主题下两者都看不见。 */
 .trigger:hover,
 .trigger:focus-visible {
-  background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, var(--dsw-alias-bg-layer-1, transparent));
   color: var(--dsw-alias-label-primary);
 }
 

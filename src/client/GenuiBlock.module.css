@@ -310,15 +310,13 @@ body[data-ds-dark-theme] .panel {
 .card > .col { justify-content: center; }
 
 .cardTitle {
-  /* Was 12.5px uppercase with tracking while the card BODY is 14.5px: the
-     title read as a small grey label, which is why nothing scanned. A card
-     title is a section heading, so it sits above body size, sentence case,
-     no tracking. The 12.5px uppercase treatment belongs to eyebrows only. */
+  /* Card title is a section heading, so it sits above body size, sentence case,
+     no tracking, and uses primary foreground color so it always leads body copy. */
   font-size: var(--dsl-g-font-h3);
   font-weight: 650;
   letter-spacing: -0.01em;
   text-transform: none;
-  color: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-label-primary);
 }
 
 /* Card eyebrow (`card.eyebrow`, B3): the heroLabel language on a card — meta
@@ -828,6 +826,39 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 .liTitle { font-size: var(--dsl-g-font-body); color: var(--dsw-alias-label-primary); font-weight: 650; line-height: 1.5; }
 .liDesc { font-size: var(--dsl-g-font-meta); color: var(--dsw-alias-label-secondary); line-height: 1.55; }
 
+.tableFrame {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: var(--dsl-g-radius-control);
+}
+.tableFrame::before,
+.tableFrame::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 24px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dsl-g-dur-fast);
+  z-index: 2;
+}
+.tableFrame::before {
+  left: 1px;
+  border-radius: calc(var(--dsl-g-radius-control) - 1px) 0 0 calc(var(--dsl-g-radius-control) - 1px);
+  background: linear-gradient(to right, color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent), transparent);
+}
+.tableFrame::after {
+  right: 1px;
+  border-radius: 0 calc(var(--dsl-g-radius-control) - 1px) calc(var(--dsl-g-radius-control) - 1px) 0;
+  background: linear-gradient(to left, color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent), transparent);
+}
+.tableFrame[data-overflow-left="true"]::before,
+.tableFrame[data-overflow-right="true"]::after {
+  opacity: 1;
+}
+
 .tableWrap {
   border-radius: var(--dsl-g-radius-control);
   border: 1px solid var(--dsl-g-border-surface);
@@ -849,8 +880,7 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   color: var(--dsw-alias-label-secondary);
   font-weight: 700;
   font-size: var(--dsl-g-font-meta);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: 0.01em;
   border-bottom: 1px solid var(--dsl-g-border-strong);
   background: var(--dsl-g-zebra);
   white-space: nowrap;
@@ -864,17 +894,12 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   line-height: 1.5;
   vertical-align: middle;
 }
-/* `table.wrap: true` — prose layout: the table tracks the container and every
-   cell wraps, so a column of full sentences reads in place instead of
-   stretching the table into a horizontal scrollbar (#382). Opt-in because the
-   data-table voice above (nowrap + horizontal scroll on overflow, #326) is
-   still the right shape for short values.
-
+/* Default prose wrapping (`wrap !== false`): the table tracks the container and
+   text cells wrap cleanly so comparison tables keep their conclusion column
+   visible. Explicit `wrap: false` keeps the nowrap + max-content data-table voice.
    `anywhere` lets long identifiers participate in intrinsic sizing; the
    readable column floor prevents #326's one-glyph columns. When those floors
-   exceed the container, the existing wrapper scrolls. Direct ownership keeps
-   a detail's nested table independent. :where keeps explicit newline/code
-   whitespace rules below more specific than this default prose rule. */
+   exceed the container, the existing wrapper scrolls with edge fade hints. */
 .tableWrapProse > .table { width: 100%; min-width: 0; table-layout: auto; }
 .tableWrapProse > .table > * > :where(tr) > * {
   white-space: normal;
@@ -883,15 +908,21 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   min-width: 6em;
   vertical-align: top;
 }
-/* Numeric columns stay on one line even in prose mode: `overflow-wrap:
-   anywhere` above would otherwise break `2026-12-08` or `1,234,567.89` across
-   two lines, which reads as two values. They keep their right alignment and
-   the readable floor; only the break opportunity is removed. */
+/* Numeric, date, index, and badge columns stay on one line even in prose mode. */
 .tableWrapProse > .table > tfoot > tr > td.tdNum,
 .tableWrapProse > .table td.tdNumNowrap { white-space: nowrap; overflow-wrap: normal; }
+.tableWrapProse > .table th.thIndex,
+.tableWrapProse > .table td.tdIndex {
+  min-width: auto;
+  width: 1%;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
 /* The first column is the row's name: give it the weight of a label so a
-   table reads as "these rows, these values" instead of a uniform grid. */
-.table td:first-child { font-weight: 600; }
+   table reads as "these rows, these values" instead of a uniform grid.
+   Skip bolding when the first column is an `index` sequence column. */
+.table td:first-child:not(.tdIndex) { font-weight: 600; }
+.table td.tdIndex { font-weight: 400; color: var(--dsw-alias-label-secondary); }
 .table th:first-child { color: var(--dsw-alias-label-primary); }
 .table tbody tr:nth-child(even) { background: var(--dsl-g-zebra); }
 .table tbody tr:hover { background: var(--dsl-g-hover); }
@@ -999,6 +1030,9 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 
 /* sortable header button (v2.9) */
 .thSort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   background: none;
   border: none;
   padding: 0;
@@ -1010,12 +1044,20 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   text-align: left;
   transition: color var(--dsl-g-dur-fast);
 }
-.table th.thNum .thSort { text-align: right; width: 100%; }
+.thSortLabel { min-width: 0; }
+.table th.thNum .thSort { justify-content: flex-end; text-align: right; width: 100%; }
 .thSort:hover { color: var(--dsw-alias-label-primary); }
 /* The ACTIVE sort column stays at full contrast — the sort direction mark
    alone is too faint to read which header owns the order. */
 .table th[aria-sort]:not([aria-sort="none"]) .thSort { color: var(--dsw-alias-label-primary); }
-.thSortMark { color: var(--dsl-g-accent); }
+.thSortMark { color: var(--dsl-g-accent); flex-shrink: 0; }
+.thSortIdle {
+  flex-shrink: 0;
+  opacity: 0.32;
+  transition: opacity var(--dsl-g-dur-fast);
+}
+.thSort:hover .thSortIdle,
+.thSort:focus-visible .thSortIdle { opacity: 0.75; }
 .thSort:focus-visible { outline: 2px solid var(--dsl-g-accent); outline-offset: 1px; border-radius: var(--dsl-g-radius-control); }
 
 /* Chart skeleton: plot area with baseline + 25/50/75% gridlines, category
@@ -1218,18 +1260,22 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
    pattern through its own text (issue #398). `.callout` keeps the opaque
    surface; the hue is painted over it as an image. */
 .calloutInfo {
+  --dsl-callout-accent: var(--dsw-alias-state-business-primary, #4f8ef7);
   --dsl-callout-wash: color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint), transparent);
   background-image: linear-gradient(var(--dsl-callout-wash), var(--dsl-callout-wash));
 }
 .calloutSuccess {
+  --dsl-callout-accent: var(--dsw-alias-state-success-primary, #2f9e6b);
   --dsl-callout-wash: color-mix(in srgb, var(--dsw-alias-state-success-primary, #3ecf8e) var(--dsl-g-tint), transparent);
   background-image: linear-gradient(var(--dsl-callout-wash), var(--dsl-callout-wash));
 }
 .calloutWarning {
+  --dsl-callout-accent: var(--dsw-alias-state-warn-primary, #b8860b);
   --dsl-callout-wash: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #f5b83d) var(--dsl-g-tint), transparent);
   background-image: linear-gradient(var(--dsl-callout-wash), var(--dsl-callout-wash));
 }
 .calloutError {
+  --dsl-callout-accent: var(--dsw-alias-state-error-primary, #d94848);
   --dsl-callout-wash: color-mix(in srgb, var(--dsw-alias-state-error-primary, #ff6b6b) var(--dsl-g-tint), transparent);
   background-image: linear-gradient(var(--dsl-callout-wash), var(--dsl-callout-wash));
 }
@@ -1306,18 +1352,37 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 
 /* ---------- keyvalue ---------- */
 
-.keyvalue { margin: 0; display: flex; flex-direction: column; }
+.keyvalue {
+  margin: 0;
+  display: grid;
+  grid-template-columns: fit-content(min(140px, 38%)) minmax(0, 1fr);
+}
 .kvRow {
-  display: flex;
-  gap: var(--dsl-g-gap-md);
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  column-gap: var(--dsl-g-gap-md);
   padding: 7px 0;
   font-size: var(--dsl-g-font-title);
   align-items: baseline;
 }
 .kvRow + .kvRow { border-top: 1px solid var(--dsl-g-border); }
 .kvRow:last-child { border-bottom: none; }
-.kvKey { width: 120px; flex-shrink: 0; color: var(--dsw-alias-label-secondary); font-weight: 600; }
-.kvValue { margin: 0; color: var(--dsw-alias-label-primary); font-weight: 600; word-break: break-word; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.kvKey {
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 400;
+  overflow-wrap: break-word;
+}
+.kvValue {
+  margin: 0;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+  word-break: break-word;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
 
 /* ---------- json scalar ---------- */
 
@@ -1326,9 +1391,10 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 /* ---------- chart variants ---------- */
 
 .lineChart { position: relative; display: flex; flex-direction: column; gap: var(--dsl-g-gap-sm); }
-.linePath { fill: none; stroke: var(--dsl-g-accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.lineDot { fill: var(--dsl-g-accent); transition: filter var(--dsl-g-dur-fast); }
+.linePath { fill: none; stroke: var(--dsl-g-accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
+.lineDot { fill: var(--dsl-g-accent); transition: filter var(--dsl-g-dur-fast), r var(--dsl-g-dur-fast); }
 .lineDot:hover { filter: brightness(1.3); }
+.lineGuide { stroke: var(--dsl-g-border-strong); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
 .lineGrid { stroke: var(--dsw-alias-border-l1, rgba(255, 255, 255, 0.07)); stroke-width: 1; }
 .lineGridAxis { stroke: var(--dsl-g-border-strong); stroke-width: 1; }
 .lineTick {
@@ -2568,10 +2634,11 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
   border: 1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f8ef7) 35%, transparent);
   border-radius: 12px;
   background: var(--dsw-alias-bg-layer-1, rgba(255, 255, 255, 0.04));
-  overflow: hidden;
+  overflow: visible;
 }
 
 .panelHeader {
+  position: relative;
   display: flex;
   align-items: center;
   /* Header/body divider so the panel reads as a card with a title bar, not a
@@ -2656,6 +2723,85 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
 .panelTplActive {
   border-color: var(--dsw-alias-state-business-primary, #4f8ef7);
   color: var(--dsw-alias-state-business-primary, #4f8ef7);
+}
+
+.panelMoreWrap {
+  position: relative;
+  flex: 0 0 auto;
+  margin-right: 4px;
+}
+
+.panelMore {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: var(--dsl-g-font-h3);
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.panelMore:hover,
+.panelMore:focus-visible {
+  background: var(--dsl-g-hover-strong);
+  opacity: 1;
+}
+
+.panelMore:focus-visible {
+  outline: 2px solid var(--dsl-g-accent);
+  outline-offset: 1px;
+}
+
+.panelMoreActive {
+  color: var(--dsw-alias-state-business-primary, #4f8ef7);
+  opacity: 1;
+}
+
+.panelMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  display: grid;
+  min-width: 140px;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.25));
+  border-radius: 9px;
+  background: var(--dsw-alias-bg-layer-1, #1e1e22);
+  box-shadow: var(--dsl-g-shadow-card);
+}
+
+.panelMenuItem {
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: var(--dsl-g-font-data);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.panelMenuItem:hover,
+.panelMenuItem:focus-visible {
+  background: var(--dsl-g-hover-strong);
+  color: var(--dsw-alias-label-primary);
+  outline: none;
+}
+
+.panelMenuItemActive {
+  color: var(--dsw-alias-state-business-primary, #4f8ef7);
+  font-weight: 600;
 }
 
 .panelOnboard .panelHeader {
@@ -2770,12 +2916,62 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
 }
 
 .panelBody {
-  /* Default height; a drag on the resize handle above overrides it inline.
-     max-height would cap the user's drag, so the fixed height lives here and
-     JS takes over once the user resizes. */
-  height: 360px;
+  /* Auto-size to short content; cap at 360px and scroll for long content.
+     A drag on the resize handle above overrides height & max-height inline. */
+  height: auto;
+  max-height: 360px;
   overflow-y: auto;
   padding: 0 16px var(--dsl-g-gap-lg);
+}
+
+/* Nested container de-boxing: placed after standalone component definitions so
+   cascade specificity and source order cleanly downgrade surfaces inside `.card`. */
+.card .card {
+  padding: var(--dsl-g-gap-md) 0 0;
+  border: 0;
+  border-top: 1px solid var(--dsl-g-border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.card .callout {
+  padding: 10px 12px;
+  border: 0;
+  border-left: 3px solid var(--dsl-callout-accent, var(--dsl-g-accent));
+  border-radius: var(--dsl-g-radius-sm);
+  box-shadow: none;
+}
+.card .accordion {
+  border: 0;
+  border-top: 1px solid var(--dsl-g-border);
+  border-bottom: 1px solid var(--dsl-g-border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.card .accordion .accHead {
+  padding-left: 0;
+  padding-right: 0;
+}
+.card .accordion .accBody {
+  padding-left: 0;
+  padding-right: 0;
+  background: transparent;
+}
+.card .quiz {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.card .echartWrap,
+.card .echartFallback {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 /* Drag strip on the panel's TOP edge (above the header): vertical resize

@@ -78,8 +78,15 @@ function ArtifactExportMenu({ getArtifact }: ArtifactExportMenuProps) {
     }
   }
 
+  const hasStatus = report.externalMedia.length > 0 || errorMessage !== ''
   return (
-    <div className={css.chrome} ref={rootRef} data-genui-export>
+    <div
+      className={css.chrome}
+      ref={rootRef}
+      data-genui-export
+      data-open={open ? 'true' : undefined}
+      data-has-status={hasStatus ? 'true' : undefined}
+    >
       {report.externalMedia.length > 0 && <span className={css.notice}>{t('artifact.externalMediaNotice')}</span>}
       {errorMessage !== '' && <span className={css.statusError} aria-live="polite">{errorMessage}</span>}
       {/* 无边框图标入口：完成态内容不再多出一个描边按钮。图标按钮的 aria-label
@@ -136,7 +143,7 @@ export function ExportableGenuiBlock(props: ExportableGenuiBlockProps) {
     if (usageSurface && stateKey && card.current && target instanceof Element) interactCard(card.current, target, stateKey, streamed)
   }
   return (
-    <div ref={card} data-genui-artifact onClickCapture={interact} onChangeCapture={interact}>
+    <div ref={card} className={css.wrapper} data-genui-artifact onClickCapture={interact} onChangeCapture={interact}>
       <CardResult.Provider value={result}>
         <GenuiBlock {...blockProps} onStateSnapshot={captureState} />
         {exportEnabled && <ArtifactExportMenu getArtifact={getArtifact} />}

@@ -777,12 +777,11 @@ export interface GenuiTable {
   filterColumn?: number
   /** Field id of a select whose value is a column header: sorts by it locally. */
   sortField?: string
-  /** Lay a long-text table out like prose instead of a data grid: the table
-   *  tracks the container width and wraps prose. Numeric values and ISO dates
-   *  stay together. Columns retain a readable minimum width, so narrow
-   *  containers may still scroll. Off (the default) is the data-table voice:
-   *  nowrap cells and horizontal scroll on overflow (see #326); short-value
-   *  grids that fit their column need no opt-in either way. */
+  /** Wrap prose text columns by default (`wrap !== false`) so comparison tables
+   *  stay readable within the message column without pushing the conclusion off-screen.
+   *  Numeric, date, index, and badge cells stay nowrap; columns retain a readable
+   *  minimum width and fall back to horizontal scrolling with edge fade hints when
+   *  overflowing. Set `wrap: false` explicitly for dense numeric-only wide tables. */
   wrap?: boolean
 }
 
@@ -1018,6 +1017,9 @@ export interface GenuiAccordionItem {
 export interface GenuiAccordion {
   type: 'accordion'
   items: GenuiAccordionItem[]
+  /** Allow multiple items to be expanded simultaneously (defaults to true).
+   *  Set `multiple: false` for single-open accordion behavior. */
+  multiple?: boolean
 }
 
 export interface GenuiCopy {
@@ -1026,7 +1028,7 @@ export interface GenuiCopy {
   text: string
   /** Opt in to a separate toggle and plain-text preview; defaults to false. */
   expandable?: boolean
-  /** Collapsed preview lines (0–30); ignored unless expandable is true. */
+  /** Collapsed preview lines (0–30); defaults to 2 when expandable is true. */
   previewLines?: number
 }
 

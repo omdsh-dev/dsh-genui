@@ -786,7 +786,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
         ...opt('types', types),
         ...opt('total', v.total === true ? true : undefined),
         ...opt('export', v.export === true ? true : undefined),
-        ...opt('wrap', v.wrap === true ? true : undefined),
+        ...opt('wrap', typeof v.wrap === 'boolean' ? v.wrap : undefined),
         ...opt('filter', str(v.filter, 64)),
         ...opt('filterColumn', int(v.filterColumn, 0, GENUI_LIMITS.maxTableCols - 1)),
         ...opt('sortField', str(v.sortField, 64)),
@@ -928,7 +928,11 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
     case 'accordion': {
       const items = repairAccordion(v.items, ctx, depth)
       if (items === undefined) return null
-      return { type: 'accordion', items }
+      return {
+        type: 'accordion',
+        items,
+        ...opt('multiple', typeof v.multiple === 'boolean' ? v.multiple : undefined),
+      }
     }
     case 'copy': {
       const text = str(v.text, GENUI_LIMITS.maxCode)

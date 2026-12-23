@@ -78,6 +78,8 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   // Template center (0.9.4) + achievements (0.9.5): the drawer host —
   // null = closed, 'templates' | 'achievements' = open on that tab.
   const [drawer, setDrawer] = useState<null | 'templates' | 'achievements'>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement | null>(null)
   const [flash, setFlash] = useState<string | null>(null)
   const flashTimer = useRef(0)
   const hasSpec = spec !== null && spec.items.length > 0
@@ -141,6 +143,22 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   // Template-center flash timer must not outlive the dock.
   useEffect(() => () => window.clearTimeout(flashTimer.current), [])
 
+  useEffect(() => {
+    if (!menuOpen) return
+    const closeOutside = (event: PointerEvent): void => {
+      if (event.target instanceof Node && !menuRef.current?.contains(event.target)) setMenuOpen(false)
+    }
+    const closeEscape = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('keydown', closeEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('keydown', closeEscape)
+    }
+  }, [menuOpen])
+
   /** Start a vertical resize drag on the panel's top edge. Dragging UP grows
    * the panel (the edge moves toward the message flow); dragging down shrinks
    * it. Pointer capture binds move/up/cancel to the HANDLE, so dragging past
@@ -149,9 +167,10 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   const startResize = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault()
     const handle = e.currentTarget
-    // Track from the current committed height (state mirrors the drag, the
-    // CSS default otherwise) — no DOM measurement needed.
-    const startHeight = bodyHeight ?? 360
+    // Start from the explicit custom height or the actual measured auto height
+    // (falling back to 360 in non-layout environments such as jsdom).
+    const measured = bodyRef.current?.getBoundingClientRect().height
+    const startHeight = bodyHeight ?? (measured !== undefined && measured > 0 ? Math.round(measured) : 360)
     dragStart.current = { y: e.clientY, height: startHeight }
     setResizing(true)
     try {
@@ -216,28 +235,51 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
             </svg>
           </span>
         </button>
-        {/* Template center (0.9.4): one button — the discovery surface for
-            new users and a quick-start entry for everyone. */}
-        <button
-          type="button"
-          className={`${css.panelTpl}${drawer === 'templates' ? ` ${css.panelTplActive}` : ''}`}
-          aria-label={t('panel.templates.aria')}
-          title={t('panel.templates.title')}
-          onClick={() => { if (drawer !== 'templates') track('template.open'); setCollapsed(false); setDrawer(d => (d === 'templates' ? null : 'templates')) }}
-        >
-          {t('panel.templates')}
-        </button>
-        {/* Achievements (0.9.5): the exploration trophies, rendered by GenUI
-            itself (dogfooding). */}
-        <button
-          type="button"
-          className={`${css.panelTpl}${drawer === 'achievements' ? ` ${css.panelTplActive}` : ''}`}
-          aria-label={t('panel.achievements.aria')}
-          title={t('panel.achievements.title')}
-          onClick={() => { if (drawer !== 'achievements') track('achievements.open'); setCollapsed(false); setDrawer(d => (d === 'achievements' ? null : 'achievements')) }}
-        >
-          {t('panel.achievements')}
-        </button>
+        {/* Secondary panel entries (templates & trophies) tucked into a compact
+            overflow menu so the header stays focused on the active content. */}
+        <div className={css.panelMoreWrap} ref={menuRef}>
+          <button
+            type="button"
+            className={`${css.panelMore}${drawer !== null || menuOpen ? ` ${css.panelMoreActive}` : ''}`}
+            aria-label={t('panel.more.aria')}
+            title={t('panel.more.title')}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(open => !open)}
+          >
+            <span aria-hidden>⋯</span>
+          </button>
+          {menuOpen && (
+            <div className={css.panelMenu} role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                className={`${css.panelMenuItem}${drawer === 'templates' ? ` ${css.panelMenuItemActive}` : ''}`}
+                onClick={() => {
+                  if (drawer !== 'templates') track('template.open')
+                  setCollapsed(false)
+                  setDrawer(d => (d === 'templates' ? null : 'templates'))
+                  setMenuOpen(false)
+                }}
+              >
+                {t('panel.templates.aria')}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={`${css.panelMenuItem}${drawer === 'achievements' ? ` ${css.panelMenuItemActive}` : ''}`}
+                onClick={() => {
+                  if (drawer !== 'achievements') track('achievements.open')
+                  setCollapsed(false)
+                  setDrawer(d => (d === 'achievements' ? null : 'achievements'))
+                  setMenuOpen(false)
+                }}
+              >
+                {t('panel.achievements.aria')}
+              </button>
+            </div>
+          )}
+        </div>
         {/* In-place dismiss (issue #23): the same local override `/panel
             clear` applies — persists to localStorage, notifies subscribers,
             unmounts the dock without any navigation or reload. */}
@@ -261,7 +303,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
           ref={bodyRef}
           className={css.panelBody}
           data-genui-panel-body
-          style={bodyHeight === null ? undefined : { height: bodyHeight }}
+          style={bodyHeight === null ? undefined : { height: bodyHeight, maxHeight: 'none' }}
         >
           {drawer !== null ? (
             <TemplateDrawer

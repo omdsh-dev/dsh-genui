@@ -19,3 +19,4 @@
 .action[data-tone='ghost']:hover { background: var(--dsl-g-hover, rgb(0 0 0 / 6%)); }
 .action:focus-visible, .source:focus-visible { outline: 3px solid var(--dsl-g-accent, #315fa8); outline-offset: 2px; }
 @media (max-width: 520px) { .card { gap: 10px; padding: 11px; } .image, .avatar { width: 48px; height: 48px; } .metaRow { grid-template-columns: 1fr; gap: 1px; } }
+:global([data-genui-card]) .card { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
