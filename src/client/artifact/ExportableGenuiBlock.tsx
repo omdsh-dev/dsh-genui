@@ -1,11 +1,12 @@
 import { CardResult, useCardResult, type LocalResult } from '../card-result.ts'
 import { cardResult, interactCard, observeCard, track, trackCard } from '../usage.ts'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BlockInteractionState } from '../interaction-store.ts'
 import { useT } from '../i18n/index.ts'
 import { GenuiBlock } from '../GenuiBlock.tsx'
 import type { GenuiBlockProps } from '../blocks/state.ts'
 import { analyzeGenuiPortability } from './portability.ts'
+import { hasSameOriginMedia } from './media.ts'
 import { createGenuiArtifact } from './create.ts'
 import { downloadGenuiArtifactHtml, downloadGenuiArtifactJson } from './download.ts'
 import { GenuiExportError } from './types.ts'
@@ -27,13 +28,14 @@ function ExportGlyph() {
 }
 
 /** 提供 JSON 和 HTML 的本地化导出菜单。 */
-function ArtifactExportMenu({ getArtifact }: ArtifactExportMenuProps) {
+const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact }: ArtifactExportMenuProps) {
   const t = useT()
   const rootRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
   const result = useCardResult()
-  const report = analyzeGenuiPortability(getArtifact().spec)
+  const report = useMemo(() => analyzeGenuiPortability(getArtifact().spec), [getArtifact])
+  const hasInlineMedia = useMemo(() => hasSameOriginMedia(report.externalMedia), [report.externalMedia])
 
   useEffect(() => {
     if (!open) return
@@ -80,6 +82,7 @@ function ArtifactExportMenu({ getArtifact }: ArtifactExportMenuProps) {
 
   return (
     <div className={css.chrome} ref={rootRef} data-genui-export>
+      {hasInlineMedia && <span className={css.notice}>{t('artifact.inlineMediaNotice')}</span>}
       {report.externalMedia.length > 0 && <span className={css.notice}>{t('artifact.externalMediaNotice')}</span>}
       {errorMessage !== '' && <span className={css.statusError} aria-live="polite">{errorMessage}</span>}
       {/* 无边框图标入口：完成态内容不再多出一个描边按钮。图标按钮的 aria-label
@@ -104,7 +107,7 @@ function ArtifactExportMenu({ getArtifact }: ArtifactExportMenuProps) {
       )}
     </div>
   )
-}
+})
 
 export interface ExportableGenuiBlockProps extends GenuiBlockProps {
   usageSurface?: 'inline' | 'tool' | 'sidechat'

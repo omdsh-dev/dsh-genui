@@ -13,6 +13,123 @@ export function isDesktopMediaUrl(url: URL): boolean {
   return url.protocol === 'dsh-app:' && url.host === 'app'
 }
 
+export const DEFAULT_MAX_IMAGE_BYTES = 2 * 1024 * 1024
+export const DEFAULT_MAX_TOTAL_BYTES = 8 * 1024 * 1024
+export const DEFAULT_MAX_INLINED_IMAGES = 20
+export const DEFAULT_MEDIA_CONCURRENCY = 6
+export const DEFAULT_MEDIA_TIMEOUT_MS = 10_000
+
+/** Safe raster image MIME types allowed for inline data URLs (excludes image/svg+xml). */
+export const SAFE_INLINE_IMAGE_MIMES: ReadonlySet<string> = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+])
+
+export interface InlineStandaloneMediaOptions {
+  /** Decide whether a same-origin URL path is eligible for inlining. Defaults to `/api/file`. */
+  isAllowedPath?: (url: URL) => boolean
+  /** Maximum bytes allowed for a single inlined image. Defaults to 2 MiB. */
+  maxImageBytes?: number
+  /** Maximum total bytes across all inlined images. Defaults to 8 MiB. */
+  maxTotalBytes?: number
+  /** Maximum number of images to inline. Defaults to 20. */
+  maxImages?: number
+  /** Maximum concurrent media fetch requests. Defaults to 6. */
+  concurrency?: number
+  /** Per-request timeout in milliseconds. Defaults to 10s. */
+  timeoutMs?: number
+  /** Allowed image MIME types. Defaults to safe raster image formats. */
+  allowedMimeTypes?: ReadonlySet<string>
+}
+
+/** Default same-origin path whitelist: only host file endpoint (`/api/file`). */
+export function isDefaultAllowedMediaPath(url: URL): boolean {
+  return url.pathname === '/api/file' || url.pathname.startsWith('/api/file/')
+}
+
+/** Check whether any media reference points to the current origin or a local relative path. */
+export function hasSameOriginMedia(
+  urls: readonly string[],
+  baseURI: string = typeof document === 'undefined' ? 'about:blank' : document.baseURI,
+): boolean {
+  let base: URL | null = null
+  if (baseURI !== '' && baseURI !== 'about:blank') {
+    try {
+      base = new URL(baseURI)
+    } catch {
+      base = null
+    }
+  }
+  for (const src of urls) {
+    if (src === '') continue
+    if (base === null) {
+      if (!/^https?:\/\//i.test(src)) return true
+      continue
+    }
+    try {
+      const url = new URL(src, base)
+      if (url.protocol === base.protocol && url.host === base.host) return true
+    } catch {
+      // Ignore malformed URLs.
+    }
+  }
+  return false
+}
+
+async function readResponseWithinLimit(
+  response: Response,
+  maxImageBytes: number,
+  getRemainingTotalBytes: () => number,
+): Promise<Uint8Array | null> {
+  const initialLimit = Math.min(maxImageBytes, getRemainingTotalBytes())
+  if (initialLimit <= 0) {
+    await response.body?.cancel().catch(() => {})
+    return null
+  }
+  const contentLengthHeader = response.headers.get('content-length')
+  if (contentLengthHeader !== null) {
+    const declared = Number(contentLengthHeader)
+    if (Number.isFinite(declared) && declared > initialLimit) {
+      await response.body?.cancel().catch(() => {})
+      return null
+    }
+  }
+  if (response.body !== null && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let received = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (value === undefined || value.byteLength === 0) continue
+        received += value.byteLength
+        const currentLimit = Math.min(maxImageBytes, getRemainingTotalBytes())
+        if (received > currentLimit) {
+          await reader.cancel().catch(() => {})
+          return null
+        }
+        chunks.push(value)
+      }
+    } finally {
+      reader.releaseLock()
+    }
+    const merged = new Uint8Array(received)
+    let offset = 0
+    for (const chunk of chunks) {
+      merged.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return merged
+  }
+  const buffer = new Uint8Array(await response.arrayBuffer())
+  if (buffer.byteLength > Math.min(maxImageBytes, getRemainingTotalBytes())) return null
+  return buffer
+}
+
 /** Collect every writable media field, including fields that are not nodes. */
 export function collectGenuiMediaRefs(spec: GenuiSpec): GenuiMediaRef[] {
   const refs: GenuiMediaRef[] = []
@@ -54,23 +171,94 @@ export function collectGenuiMediaRefs(spec: GenuiSpec): GenuiMediaRef[] {
 }
 
 /** Read same-origin images with the active host session. The HTML stores each source once. */
-export async function inlineStandaloneMedia(spec: GenuiSpec, baseURI: string, fetchImpl = fetch): Promise<Map<string, string>> {
+export async function inlineStandaloneMedia(
+  spec: GenuiSpec,
+  baseURI: string,
+  fetchImpl: typeof fetch = fetch,
+  options: InlineStandaloneMediaOptions = {},
+): Promise<Map<string, string>> {
   const base = new URL(baseURI)
-  const sources = new Set(collectGenuiMediaRefs(spec).filter(ref => ref.image).map(ref => ref.src))
+  const isAllowedPath = options.isAllowedPath ?? isDefaultAllowedMediaPath
+  const maxImageBytes = options.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES
+  const maxTotalBytes = options.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES
+  const maxImages = options.maxImages ?? DEFAULT_MAX_INLINED_IMAGES
+  const concurrency = Math.max(1, Math.floor(options.concurrency ?? DEFAULT_MEDIA_CONCURRENCY))
+  const timeoutMs = options.timeoutMs ?? DEFAULT_MEDIA_TIMEOUT_MS
+  const allowedMimeTypes = options.allowedMimeTypes ?? SAFE_INLINE_IMAGE_MIMES
+
   const media = new Map<string, string>()
+  if (maxImageBytes <= 0 || maxTotalBytes <= 0 || maxImages <= 0) return media
+
+  const sources = new Set(collectGenuiMediaRefs(spec).filter(ref => ref.image).map(ref => ref.src))
+  const candidates: Array<{ src: string; url: URL }> = []
   for (const src of sources) {
     if (src === '') continue
     try {
       const url = new URL(src, base)
       if (url.protocol !== base.protocol || url.host !== base.host) continue
-      const response = await fetchImpl(url.href, { credentials: 'same-origin' })
-      const mime = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
-      if (response.ok && mime?.startsWith('image/')) {
-        media.set(src, bytesToDataUrl(new Uint8Array(await response.arrayBuffer()), mime))
-      }
+      if (!isAllowedPath(url)) continue
+      candidates.push({ src, url })
     } catch {
-      // The original reference remains available in the exported spec.
+      // Skip malformed URLs; original reference remains in the exported spec.
     }
+  }
+  if (candidates.length === 0) return media
+
+  const results = new Array<string | undefined>(candidates.length)
+  let nextIndex = 0
+  let totalBytes = 0
+  let inlinedCount = 0
+
+  const worker = async (): Promise<void> => {
+    while (true) {
+      if (inlinedCount >= maxImages || totalBytes >= maxTotalBytes) return
+      const index = nextIndex
+      nextIndex += 1
+      if (index >= candidates.length) return
+      const { url } = candidates[index]!
+      try {
+        const init: RequestInit = {
+          credentials: 'same-origin',
+          redirect: 'error',
+        }
+        if (timeoutMs > 0 && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+          init.signal = AbortSignal.timeout(timeoutMs)
+        }
+        const response = await fetchImpl(url.href, init)
+        if (!response.ok || response.redirected) {
+          await response.body?.cancel().catch(() => {})
+          continue
+        }
+        if (response.url !== '') {
+          const finalUrl = new URL(response.url, base)
+          if (finalUrl.protocol !== base.protocol || finalUrl.host !== base.host || !isAllowedPath(finalUrl)) {
+            await response.body?.cancel().catch(() => {})
+            continue
+          }
+        }
+        const mime = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+        if (mime === undefined || !allowedMimeTypes.has(mime)) {
+          await response.body?.cancel().catch(() => {})
+          continue
+        }
+        const bytes = await readResponseWithinLimit(response, maxImageBytes, () => maxTotalBytes - totalBytes)
+        if (bytes === null) continue
+        if (inlinedCount >= maxImages || totalBytes + bytes.byteLength > maxTotalBytes) continue
+        totalBytes += bytes.byteLength
+        inlinedCount += 1
+        results[index] = bytesToDataUrl(bytes, mime)
+      } catch {
+        // The original reference remains available in the exported spec.
+      }
+    }
+  }
+
+  const workerCount = Math.min(concurrency, candidates.length)
+  await Promise.all(Array.from({ length: workerCount }, () => worker()))
+
+  for (let index = 0; index < candidates.length; index++) {
+    const dataUrl = results[index]
+    if (dataUrl !== undefined) media.set(candidates[index]!.src, dataUrl)
   }
   return media
 }

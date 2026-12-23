@@ -1,7 +1,9 @@
 import { Blob as NodeBlob } from 'node:buffer'
 import { URL as NodeURL } from 'node:url'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as artifactCreate from '../src/client/artifact/create.ts'
+import * as artifactPortability from '../src/client/artifact/portability.ts'
 import { ExportableGenuiBlock } from '../src/client/artifact/ExportableGenuiBlock.tsx'
 import { ErrorBoundary } from '../src/client/ErrorBoundary.tsx'
 import { renderGenuiFence } from '../src/client/fence-render.tsx'
@@ -100,6 +102,63 @@ describe('artifact export entry points', () => {
       document.removeEventListener('click', cancelDownload, true)
       globalThis.URL = originalURL
       globalThis.Blob = originalBlob
+    }
+  })
+
+  it('shows inline media notice when spec contains same-origin media', () => {
+    render(<ExportableGenuiBlock spec={{ items: [{ type: 'image', src: '/api/file?path=%2Fchart.png' }] }} />)
+    expect(screen.getByText('导出 HTML 会将本地或同源图片嵌入文件，分享前请确认内容。')).toBeTruthy()
+  })
+
+  it('memoizes portability report across parent rerenders, panel resize, and menu toggles until spec changes', () => {
+    const createSpy = vi.spyOn(artifactCreate, 'createGenuiArtifact')
+    const portabilitySpy = vi.spyOn(artifactPortability, 'analyzeGenuiPortability')
+    try {
+      const spec = { items: [{ type: 'text' as const, content: 'Memoized' }] }
+      const view = render(<ExportableGenuiBlock spec={spec} />)
+      expect(createSpy).toHaveBeenCalledTimes(1)
+      expect(portabilitySpy).toHaveBeenCalledTimes(1)
+
+      // Rerender with same spec reference (e.g. parent state update)
+      view.rerender(<ExportableGenuiBlock spec={spec} />)
+      expect(createSpy).toHaveBeenCalledTimes(1)
+      expect(portabilitySpy).toHaveBeenCalledTimes(1)
+
+      // Open and close export menu
+      const trigger = screen.getByRole('button', { name: '导出' })
+      fireEvent.click(trigger)
+      fireEvent.click(trigger)
+      expect(createSpy).toHaveBeenCalledTimes(1)
+      expect(portabilitySpy).toHaveBeenCalledTimes(1)
+
+      // Spec changes -> recompute once
+      const nextSpec = { items: [{ type: 'text' as const, content: 'Updated' }] }
+      view.rerender(<ExportableGenuiBlock spec={nextSpec} />)
+      expect(createSpy).toHaveBeenCalledTimes(2)
+      expect(portabilitySpy).toHaveBeenCalledTimes(2)
+      view.unmount()
+
+      // Simulate GenuiPanel pointermove height resize
+      createSpy.mockClear()
+      portabilitySpy.mockClear()
+      applyPanelOperation('artifact-ui-memo', { sourceId: 'panel', order: [1, -1, 0], mode: 'replace', spec })
+      render(<GenuiPanel sessionId="artifact-ui-memo" sendGenuiAction={() => {}} insertTemplate={() => {}} />)
+      fireEvent.click(document.querySelector('[data-genui-panel] .panelToggle') ?? document.querySelector('[data-genui-panel] button')!)
+      expect(createSpy).toHaveBeenCalledTimes(1)
+      expect(portabilitySpy).toHaveBeenCalledTimes(1)
+
+      const resizeHandle = screen.getByRole('separator', { name: '调整面板高度' })
+      fireEvent.pointerDown(resizeHandle, { clientY: 300, pointerId: 1 })
+      for (let step = 1; step <= 10; step++) {
+        fireEvent.pointerMove(window, { clientY: 300 + step * 5 })
+      }
+      fireEvent.pointerUp(window)
+      expect(createSpy).toHaveBeenCalledTimes(1)
+      expect(portabilitySpy).toHaveBeenCalledTimes(1)
+    } finally {
+      clearSessionPanel('artifact-ui-memo')
+      createSpy.mockRestore()
+      portabilitySpy.mockRestore()
     }
   })
 })

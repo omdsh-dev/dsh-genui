@@ -31,6 +31,7 @@ export const EN = {
   'artifact.exportFailed': 'Export failed. Try again.',
   'artifact.unsupportedCustom': 'Cannot export HTML because the standalone runtime cannot render custom components: {types}. Export GenUI JSON to preserve these nodes.',
   'artifact.externalMediaNotice': 'External media may not appear when this file is opened offline.',
+  'artifact.inlineMediaNotice': 'Exporting HTML embeds local or same-origin images into the file. Review the content before sharing.',
 
   // ---------------------------------------------------------------- panel
   'panel.badge': 'Panel',
