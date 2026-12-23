@@ -66,6 +66,8 @@ import { flushSync } from 'react-dom'
 import { GenuiSkeleton } from './blocks/skeleton.tsx'
 import { repairFenceJson, trimToBalancedRoot } from '../shared/fence-repair.ts'
 import { describeFenceFailure, FenceDiagnostic, renderResolvedFenceNode, type GenuiFenceContext } from './fence-render.tsx'
+import { StreamingPartialScanner } from './parse-partial.ts'
+import type { FenceResolution } from '../shared/fence-resolve.ts'
 import { resolveViewedSessionId } from './session-resolver.ts'
 import { validateCanonicalGenuiSpec } from './guard.ts'
 import { diagnoseUnknownGenuiFields } from './genui-runtime/diagnostics.ts'
@@ -122,6 +124,19 @@ return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: 
  *  read as one motion, long enough to be seen. */
 const SWAP_MS = 220
 
+/** Active swap-transition cleanup handles keyed by fence container so a new
+ *  streaming chunk or an unmount can immediately release height/overflow locks
+ *  and clear the fallback timer without waiting for SWAP_MS to expire. */
+const activeSwapCleanups = new WeakMap<HTMLElement, () => void>()
+
+/** Immediately cancel any in-flight skeleton→content transition on `container`,
+ *  removing the ghost overlay, clearing inline height/overflow locks, and
+ *  cancelling the fallback timer. Safe to call when no transition is active. */
+export function cancelSwapTransition(container: HTMLElement): void {
+  const cleanup = activeSwapCleanups.get(container)
+  if (cleanup !== undefined) cleanup()
+}
+
 /**
  * Swap the skeleton for real content as ONE local motion.
  *
@@ -134,57 +149,80 @@ const SWAP_MS = 220
  * new content underneath it, animate the container's height from the old to the
  * new one, and cross-fade the layers. The reader sees one object resolving, and
  * the layout below slides instead of jumping.
+ *
+ * The height/overflow lock is interruptible: if a subsequent streaming chunk
+ * arrives or the container unmounts within the 220ms window, calling
+ * {@link cancelSwapTransition} (or re-entering `swapWithTransition`) immediately
+ * cleans up the ghost layer, clears the fallback timer, and releases the lock
+ * so newly arriving content is never clipped.
  */
 export function swapWithTransition(container: HTMLElement, render: () => void): void {
-const outgoing = container.firstElementChild
-if (prefersReducedMotion() || outgoing === null || typeof outgoing.animate !== 'function') {
-  render()
-  return
-}
-const before = container.getBoundingClientRect().height
-const ghost = outgoing.cloneNode(true) as HTMLElement
-ghost.setAttribute('aria-hidden', 'true')
-ghost.style.position = 'absolute'
-ghost.style.inset = '0 0 auto 0'
-ghost.style.pointerEvents = 'none'
-ghost.style.zIndex = '1'
-container.style.position = 'relative'
-container.append(ghost)
+  cancelSwapTransition(container)
+  const outgoing = container.firstElementChild
+  if (prefersReducedMotion() || outgoing === null || typeof outgoing.animate !== 'function') {
+    render()
+    return
+  }
+  const before = container.getBoundingClientRect().height
+  const ghost = outgoing.cloneNode(true) as HTMLElement
+  ghost.setAttribute('aria-hidden', 'true')
+  ghost.style.position = 'absolute'
+  ghost.style.inset = '0 0 auto 0'
+  ghost.style.pointerEvents = 'none'
+  ghost.style.zIndex = '1'
+  container.style.position = 'relative'
+  container.append(ghost)
 
-flushSync(render)
+  flushSync(render)
 
-const after = container.getBoundingClientRect().height
-const incoming = container.firstElementChild as HTMLElement | null
-const easing = 'cubic-bezier(0.22, 0.8, 0.24, 1)'
+  const after = container.getBoundingClientRect().height
+  const incoming = container.firstElementChild as HTMLElement | null
+  const easing = 'cubic-bezier(0.22, 0.8, 0.24, 1)'
 
-if (Number.isFinite(before) && Number.isFinite(after) && Math.abs(after - before) > 1) {
-  // The height change is what the layout below notices; animate it explicitly
-  // instead of letting it snap a frame after the fade started.
-  container.style.height = `${before}px`
-  container.style.overflow = 'hidden'
-  void container.offsetHeight
-  container.style.transition = `height ${SWAP_MS}ms ${easing}`
-  container.style.height = `${after}px`
-}
+  if (Number.isFinite(before) && Number.isFinite(after) && Math.abs(after - before) > 1) {
+    // The height change is what the layout below notices; animate it explicitly
+    // instead of letting it snap a frame after the fade started.
+    container.style.height = `${before}px`
+    container.style.overflow = 'hidden'
+    void container.offsetHeight
+    container.style.transition = `height ${SWAP_MS}ms ${easing}`
+    container.style.height = `${after}px`
+  }
 
-ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SWAP_MS, easing: 'ease-out', fill: 'forwards' })
-incoming?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SWAP_MS, easing: 'ease-out', fill: 'both' })
+  ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SWAP_MS, easing: 'ease-out', fill: 'forwards' })
+  incoming?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SWAP_MS, easing: 'ease-out', fill: 'both' })
 
-const done = (): void => {
-  ghost.remove()
-  container.style.removeProperty('height')
-  container.style.removeProperty('overflow')
-  container.style.removeProperty('transition')
-  container.style.removeProperty('position')
-}
-if (typeof ghost.animate === 'function') {
-  Promise.all([
-    ghost.getAnimations().map(a => a.finished).reduce<Promise<unknown>>((all, p) => all.then(() => p), Promise.resolve()),
-  ]).then(done).catch(done)
-  setTimeout(done, SWAP_MS + 120)
-} else {
-  done()
-}
+  let finished = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const done = (): void => {
+    if (finished) return
+    finished = true
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+    if (activeSwapCleanups.get(container) === done) {
+      activeSwapCleanups.delete(container)
+    }
+    if (typeof ghost.getAnimations === 'function') {
+      for (const anim of ghost.getAnimations()) anim.cancel()
+    }
+    ghost.remove()
+    container.style.removeProperty('height')
+    container.style.removeProperty('overflow')
+    container.style.removeProperty('transition')
+    container.style.removeProperty('position')
+  }
+  activeSwapCleanups.set(container, done)
+  if (typeof ghost.animate === 'function') {
+    const animations = typeof ghost.getAnimations === 'function' ? ghost.getAnimations() : []
+    Promise.all([
+      animations.map(a => a.finished).reduce<Promise<unknown>>((all, p) => all.then(() => p), Promise.resolve()),
+    ]).then(done).catch(done)
+    timer = setTimeout(done, SWAP_MS + 120)
+  } else {
+    done()
+  }
 }
 
 
@@ -289,6 +327,19 @@ function looksLikeGenuiInProgress(raw: string): boolean {
   return /"(items|type|title|panel)"\s*:/.test(text)
 }
 
+/** Stable dedup signature for streaming skeleton metadata so React only
+ *  re-renders when shape/title/columns/chartKind/lines/panel actually change. */
+function skeletonSignatureOf(meta: ReturnType<typeof inferSkeleton>): string {
+  return JSON.stringify([
+    meta.shape,
+    meta.title ?? null,
+    meta.columns ?? null,
+    meta.chartKind ?? null,
+    meta.lines ?? null,
+    meta.panel === true,
+  ])
+}
+
 /** Skeleton mounted while a fence body is still streaming and no component has
  *  finished yet. It is a REAL mounted tree, so the channel's rule "never hide
  *  the stock block without a mounted replacement" (issue #19) still holds: if
@@ -304,6 +355,12 @@ interface Mount {
   lastNode: ReactNode
   /** True while this mount is the streaming skeleton (no component yet). */
   skeleton: boolean
+  /** Metadata signature of the last rendered skeleton for deduping updates. */
+  skeletonSignature?: string | undefined
+  /** Per-fence incremental partial parser scanner (streaming dsh-ui only). */
+  scanner?: StreamingPartialScanner | undefined
+  /** Last FenceResolution reference for zero-change render skipping. */
+  lastResolution?: FenceResolution | undefined
 }
 
 function isTextNode(node: Node): node is Text {
@@ -1165,6 +1222,9 @@ export function installDomFenceRenderer(
   function unmountBlock(block: HTMLElement): void {
     const mount = mounts.get(block)
     if (mount === undefined) return
+    cancelSwapTransition(mount.container)
+    mount.scanner = undefined
+    mount.lastResolution = undefined
     mounts.delete(block)
     dirtyMounts.delete(block)
     containerBlocks.delete(mount.container)
@@ -1292,12 +1352,18 @@ export function installDomFenceRenderer(
     }
     const { key, context } = contextOf(row, block, settled)
     const acceptedLanguage = language === 'svg' ? 'svg' : 'dsh-ui'
-    const node: ReactNode | null = acceptedLanguage === 'svg' ? renderSvgFence(raw, key) : renderResolvedFenceNode(raw, key, context)
+    const scanner = acceptedLanguage === 'dsh-ui' && !settled ? new StreamingPartialScanner() : undefined
+    const renderContext: GenuiFenceContext = scanner === undefined ? context : { ...context, scanner }
+    const node: ReactNode | null = acceptedLanguage === 'svg'
+      ? renderSvgFence(raw, key)
+      : renderResolvedFenceNode(raw, key, renderContext)
+    const resolution = scanner?.cachedResolution as FenceResolution | undefined
     // Null = no finished component yet (streaming half) or unrepairable: the
     // stock code block stays visible. A settled unrepairable body also gets a
     // VISIBLE diagnostic — console-only reporting left the defect invisible
     // to the author (issues #158/#172).
     let payload = node
+    let skeletonSignature: string | undefined
     if (payload === null) {
       if (settled || !looksLikeGenuiInProgress(raw)) {
         if (settled) {
@@ -1306,13 +1372,14 @@ export function installDomFenceRenderer(
         }
         return
       }
-      // Streaming, spec-shaped, nothing renderable yet. If the first component
-      // type is already readable, show a placeholder shaped like it; otherwise
-      // show NOTHING and keep the stock code block: a shape we cannot infer is a
-      // guess, and a guess that gets replaced one frame later is worse than the
-      // raw body it covers.
+      // Streaming, spec-shaped, nothing renderable yet. If the fence declares
+      // top-level `panel: true`, skip mounting an inline ghost skeleton so the
+      // transcript never flashes a 145px placeholder that collapses to 0px at
+      // settle. Otherwise, if the first component type is readable, show a
+      // matching skeleton; if still generic, keep the stock code block.
       const next = inferSkeleton(raw)
-      if (next.shape === 'generic') return
+      if (next.panel === true || next.shape === 'generic') return
+      skeletonSignature = skeletonSignatureOf(next)
       payload = <GenuiSkeleton {...next} />
     }
     clearDiagnostic(block)
@@ -1347,7 +1414,19 @@ export function installDomFenceRenderer(
     }
     block.style.display = 'none'
     block.setAttribute(PROCESSED, '')
-    mounts.set(block, { root, container, block, lastRaw: raw, lastSettled: settled, language: acceptedLanguage, lastNode: payload, skeleton: node === null })
+    mounts.set(block, {
+      root,
+      container,
+      block,
+      lastRaw: raw,
+      lastSettled: settled,
+      language: acceptedLanguage,
+      lastNode: payload,
+      skeleton: node === null,
+      ...(skeletonSignature === undefined ? {} : { skeletonSignature }),
+      ...(scanner === undefined ? {} : { scanner }),
+      ...(resolution === undefined ? {} : { lastResolution: resolution }),
+    })
     containerBlocks.set(container, block)
     observeExternalFence(block, container)
   }
@@ -1675,20 +1754,80 @@ export function installDomFenceRenderer(
       if (mount.lastRaw !== raw || mount.lastSettled !== settled || contentWiped) {
         const anchor = rowOf(block)
         const { key, context } = contextOf(anchor, block, settled, true)
-        const node = mount.language === 'svg' ? renderSvgFence(raw, key) : renderResolvedFenceNode(raw, key, context)
+        if (mount.language === 'dsh-ui' && !settled && mount.scanner === undefined) {
+          mount.scanner = new StreamingPartialScanner()
+        }
+        const activeScanner = mount.language === 'dsh-ui' && !settled ? mount.scanner : undefined
+        const renderContext: GenuiFenceContext = activeScanner === undefined ? context : { ...context, scanner: activeScanner }
+        const node = mount.language === 'svg'
+          ? renderSvgFence(raw, key)
+          : renderResolvedFenceNode(raw, key, renderContext)
+        const resolution = activeScanner?.cachedResolution as FenceResolution | undefined
         if (node === null) {
-          if (mount.skeleton && !settled) {
-            // Still streaming and still incomplete: keep the skeleton mounted
-            // (no React re-render needed) and wait for the next chunk.
-            mount.lastRaw = raw
-            mount.lastSettled = settled
-            continue
+          if (!settled) {
+            if (mount.skeleton) {
+              // Still streaming in skeleton phase: refresh skeleton metadata
+              // when title/columns/chartKind/lines arrive (deduped by signature),
+              // or drop the skeleton to an empty panel root if `panel: true`
+              // appears mid-stream.
+              const next = inferSkeleton(raw)
+              if (next.panel === true) {
+                cancelSwapTransition(mount.container)
+                const emptyPanel = <Fragment key={key} />
+                mount.root.render(emptyPanel)
+                mount.lastNode = emptyPanel
+                mount.skeleton = false
+                mount.skeletonSignature = undefined
+                mount.lastRaw = raw
+                mount.lastSettled = settled
+                mount.lastResolution = resolution
+                continue
+              }
+              if (next.shape !== 'generic') {
+                const sig = skeletonSignatureOf(next)
+                if (sig !== mount.skeletonSignature) {
+                  const handler: GenuiActionHandler = (action, payload) => sendActionForBlock(block, action, payload)
+                  const nextSkeleton = <GenuiSkeleton {...next} />
+                  mount.root.render(wrapFenceNode(nextSkeleton, context, handler, true))
+                  mount.lastNode = nextSkeleton
+                  mount.skeletonSignature = sig
+                }
+              }
+              mount.lastRaw = raw
+              mount.lastSettled = settled
+              mount.lastResolution = resolution
+              continue
+            }
+            if (!mount.lastSettled) {
+              // Still streaming and already rendered a valid component in this
+              // streaming session: retain the previous valid frame (and user
+              // interaction state) across transient unparseable chunks instead
+              // of unmounting. (A settled→streaming slot reuse falls through so
+              // the new streaming fence can mount its own skeleton.)
+              mount.lastRaw = raw
+              mount.lastSettled = settled
+              continue
+            }
           }
-          // Settled, or no longer spec-shaped: restore the raw code block.
+          // Settled (or reused slot switching from settled to streaming) and unparseable:
+          // restore the raw code block (next sweep can mount a fresh skeleton if streaming).
           unmountBlock(block)
           continue
         }
+        // Zero-change fast path: cached FenceResolution reference, settled
+        // state, and DOM integrity are unchanged — skip redundant React render.
+        if (
+          !mount.skeleton
+          && !contentWiped
+          && mount.lastSettled === settled
+          && resolution !== undefined
+          && resolution === mount.lastResolution
+        ) {
+          mount.lastRaw = raw
+          continue
+        }
         if (contentWiped) {
+          cancelSwapTransition(mount.container)
           // The old root's fiber bookkeeping points at children the host
           // already removed — re-rendering it can throw removeChild errors
           // on missing nodes. Rebuild the mount in place: fresh container +
@@ -1726,9 +1865,14 @@ export function installDomFenceRenderer(
             const handler: GenuiActionHandler = (action, payload) => sendActionForBlock(block, action, payload)
             const render = (): void => { mount.root.render(wrapFenceNode(node, context, handler, !settled)) }
             // The skeleton leaving is the moment the reader notices: cross-fade
-            // it into the component instead of cutting.
-            if (mount.skeleton) swapWithTransition(mount.container, render)
-            else render()
+            // it into the component instead of cutting. Subsequent streaming
+            // updates interrupt any active transition immediately so new items
+            // are never clipped by the 220ms height lock.
+            if (mount.skeleton && !isPanelRoot(node)) swapWithTransition(mount.container, render)
+            else {
+              cancelSwapTransition(mount.container)
+              render()
+            }
           } catch (error) {
             // Never leave the stock block hidden behind a broken root: restore
             // the raw code block and drop the mount (issue #19).
@@ -1741,6 +1885,9 @@ export function installDomFenceRenderer(
         mount.lastSettled = settled
         mount.lastNode = node
         mount.skeleton = false
+        mount.skeletonSignature = undefined
+        mount.lastResolution = resolution
+        if (settled) mount.scanner = undefined
       }
     }
     repairSurgery(mountBlocks, diagnosticBlocks)

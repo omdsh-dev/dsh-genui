@@ -26,7 +26,7 @@ import { parseDecimalNumber } from './safe-math.ts'
 import { isDatePickerValueValid } from './date-picker.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
 import { repairMap } from './map-data.ts'
-import { useLocaleRevision } from './i18n/index.ts'
+import { useLocaleRevision, useT } from './i18n/index.ts'
 
 export const GENUI_ACTION_DEBOUNCE_MS = 300
 
@@ -93,8 +93,9 @@ function specEquivalent(a: GenuiSpec, b: GenuiSpec): boolean {
 
 /** Stateful implementation. Streaming state adopts its first durable key
  * when the reply settles; switching an existing durable key starts fresh. */
-function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true, initialState, onStateChange, onStateSnapshot }: GenuiBlockProps) {
+function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true, initialState, onStateChange, onStateSnapshot, streaming = false, truncated = false }: GenuiBlockProps) {
   const localeRevision = useLocaleRevision()
+  const t = useT()
   const gap = spec.gap ?? 16
   const copyPreviews = useCopyPreviewState(spec)
   const onAction = useDebouncedAction(useGenuiAction())
@@ -327,6 +328,16 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
             </div>
           ))}
         </div>
+        {streaming ? (
+          <div className={css.streamingFooter} data-genui-streaming-hint="" role="status" aria-live="polite">
+            <span className={css.streamingDot} aria-hidden="true" />
+            <span>{t('streaming.generating')}</span>
+          </div>
+        ) : truncated ? (
+          <div className={css.truncatedFooter} data-genui-truncated-notice="" role="status">
+            <span>{t('streaming.truncated')}</span>
+          </div>
+        ) : null}
         </div>
       </CopyPreviewContext.Provider>
     </GenuiSessionContext.Provider>
@@ -352,4 +363,6 @@ export const GenuiBlock = memo(function GenuiBlock(props: GenuiBlockProps) {
   && prev.sessionId === next.sessionId
   && prev.animateEntrance === next.animateEntrance && prev.onStateChange === next.onStateChange
   && prev.onStateSnapshot === next.onStateSnapshot
+  && prev.streaming === next.streaming
+  && prev.truncated === next.truncated
   && specEquivalent(prev.spec, next.spec))

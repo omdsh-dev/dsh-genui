@@ -588,4 +588,6 @@ export const ZH: Record<keyof typeof EN, string> = {
   'settings.mermaidOverflow.scale': '缩放',
   'settings.mermaidOverflow.scaleDesc': '把整张图等比缩小到固定高度内，小字可点开放大查看。',
   'settings.mermaidSizeInvalid': '高度需在 {minHeight}–{maxHeight} px、最大宽度需在 {minWidth}–{maxWidth} px 之间。',
+  'streaming.generating': '正在生成…',
+  'streaming.truncated': '内容可能因回复中断而不完整，已保留前序内容。',
 }

@@ -593,4 +593,6 @@ export const EN = {
   'settings.mermaidOverflow.scale': 'Scale',
   'settings.mermaidOverflow.scaleDesc': 'Scales the whole diagram down to fit the fixed height; enlarge it to read small text.',
   'settings.mermaidSizeInvalid': 'Height must be {minHeight}–{maxHeight} px and max width {minWidth}–{maxWidth} px.',
+  'streaming.generating': 'Generating…',
+  'streaming.truncated': 'Content may be incomplete because the response was interrupted.',
 } as const

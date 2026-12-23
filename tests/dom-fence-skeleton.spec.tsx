@@ -4,7 +4,8 @@
 import { cleanup } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
-import { installDomFenceRenderer } from '../src/client/dom-fence.tsx'
+import { createRoot } from 'react-dom/client'
+import { installDomFenceRenderer, setDomRootFactory } from '../src/client/dom-fence.tsx'
 
 function makeCtx(sessionId: string, send: ReturnType<typeof vi.fn>): Context {
   return {
@@ -43,7 +44,10 @@ function row(key: string): HTMLElement {
 }
 
 const tick = (ms = 60): Promise<void> => new Promise(r => setTimeout(r, ms))
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  document.body.innerHTML = ''
+})
 
 describe('streaming skeleton', () => {
   it('takes the shape of the arriving component and shows its title', async () => {
@@ -82,6 +86,82 @@ describe('streaming skeleton', () => {
       expect(r.querySelector('[data-genui-skeleton]')).toBeNull()
       expect(block.style.display).not.toBe('none')
       expect(block.hasAttribute('data-genui-rendered')).toBe(false)
+    } finally {
+      dispose()
+    }
+  })
+
+  it('incrementally updates skeleton title and column count as chunks arrive and dedupes unchanged signatures', async () => {
+    const r = row('k3')
+    const block = stockCodeBlock('{"items":[{"type":"table",', 'dsh-ui')
+    const code = block.querySelector('code')!
+    r.appendChild(block)
+    document.body.appendChild(r)
+
+    let renderCount = 0
+    setDomRootFactory(container => {
+      const real = createRoot(container)
+      return {
+        render(node) {
+          renderCount++
+          real.render(node)
+        },
+        unmount() {
+          real.unmount()
+        },
+      }
+    })
+    const send = vi.fn()
+    const dispose = installDomFenceRenderer(makeCtx('s3', send), send)
+    try {
+      await tick()
+      const skeleton1 = r.querySelector('[data-genui-skeleton="table"]')
+      expect(skeleton1).not.toBeNull()
+      expect(renderCount).toBe(1)
+
+      // Title and 5 columns arrive: skeleton re-renders with heading & 5 header cells.
+      code.textContent = '{"items":[{"type":"table","title":"2026 Q1 营收明细","columns":["部门","Q1","Q2","Q3","Q4"],"rows":['
+      await tick()
+      const skeleton2 = r.querySelector('[data-genui-skeleton="table"]')
+      expect(skeleton2).not.toBeNull()
+      expect(skeleton2!.textContent).toContain('2026 Q1 营收明细')
+      expect(skeleton2!.getAttribute('aria-label')).toContain('2026 Q1 营收明细')
+      expect(renderCount).toBe(2)
+
+      // Unrelated streaming tokens (same metadata signature): must NOT re-render skeleton.
+      code.textContent = '{"items":[{"type":"table","title":"2026 Q1 营收明细","columns":["部门","Q1","Q2","Q3","Q4"],"rows":[["研发部","100'
+      await tick()
+      expect(renderCount).toBe(2)
+    } finally {
+      dispose()
+      setDomRootFactory(createRoot)
+    }
+  })
+
+  it('skips inline skeleton for panel:true fences and unmounts skeleton if panel:true arrives mid-stream', async () => {
+    const r1 = row('k4')
+    const b1 = stockCodeBlock('{"panel":true,"items":[{"type":"table","title":"侧边栏明细","columns":["a","b"', 'dsh-ui')
+    r1.appendChild(b1)
+    document.body.appendChild(r1)
+
+    const r2 = row('k5')
+    const b2 = stockCodeBlock('{"items":[{"type":"table","title":"延迟面板","columns":["a","b"', 'dsh-ui')
+    const code2 = b2.querySelector('code')!
+    r2.appendChild(b2)
+    document.body.appendChild(r2)
+
+    const send = vi.fn()
+    const dispose = installDomFenceRenderer(makeCtx('s4', send), send)
+    try {
+      await tick()
+      // Early panel:true never mounts an inline skeleton.
+      expect(r1.querySelector('[data-genui-skeleton]')).toBeNull()
+
+      // Late panel:true: initially mounted skeleton is removed once panel:true arrives.
+      expect(r2.querySelector('[data-genui-skeleton="table"]')).not.toBeNull()
+      code2.textContent = '{"items":[{"type":"table","title":"延迟面板","columns":["a","b"]}],"panel":true'
+      await tick()
+      expect(r2.querySelector('[data-genui-skeleton]')).toBeNull()
     } finally {
       dispose()
     }

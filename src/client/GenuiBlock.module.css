@@ -3014,3 +3014,38 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
   background: color-mix(in srgb, var(--dsl-g-tone, var(--dsl-g-accent)) var(--dsl-g-blocks-tint), transparent);
   border-radius: 10px;
 }
+
+/* Streaming & settled-truncation footers: quiet meta lines at the bottom of a
+   rendered block so they inform without competing with the main content. */
+.streamingFooter,
+.truncatedFooter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--dsl-g-gap-sm);
+  font-size: var(--dsl-g-font-meta);
+  line-height: 1.4;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+}
+
+.streamingDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--dsl-g-accent);
+  opacity: 0.7;
+  flex-shrink: 0;
+  animation: genui-stream-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes genui-stream-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 0.9; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .streamingDot {
+    animation: none;
+    opacity: 0.7;
+  }
+}

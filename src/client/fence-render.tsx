@@ -13,6 +13,7 @@ import { ExportableGenuiBlock } from './artifact/ExportableGenuiBlock.tsx'
 import { fenceStateKey } from './interaction-store.ts'
 import { applyPanelOperation, diagnosePanelBudget, getPanelOperationError, subscribePanel, type PanelOperationStatus } from './panel-store.ts'
 import type { GenuiSpec } from './spec.ts'
+import type { StreamingPartialScanner } from './parse-partial.ts'
 import { describeJsonFailure, isCompleteJson, isComponentTail } from '../shared/fence-repair.ts'
 import { resolveFence, resolveFenceSpec, type FenceResolution } from '../shared/fence-resolve.ts'
 
@@ -31,6 +32,8 @@ export interface GenuiFenceContext {
   readonly sessionId?: string
   /** Present only for settled/interrupted renders with a stable identity. */
   readonly source?: GenuiFenceSource
+  /** Optional per-fence incremental streaming scanner for O(N) DOM sweeps. */
+  readonly scanner?: StreamingPartialScanner
 }
 
 const FENCE_ERROR_STYLE: CSSProperties = {
@@ -195,8 +198,9 @@ export function resolveGenuiSpec(raw: string, context?: GenuiFenceContext): Genu
 }
 
 /** The inline GenuiBlock tree for a resolved non-panel spec. */
-function renderInlineFence(key: Key, context: GenuiFenceContext | undefined, spec: GenuiSpec): ReactNode {
+function renderInlineFence(key: Key, context: GenuiFenceContext | undefined, spec: GenuiSpec, truncated = false): ReactNode {
   const sessionId = context?.sessionId
+  const streaming = context?.source === undefined
   const stateKey = sessionId === undefined || context?.source === undefined
     ? undefined
     : fenceStateKey(sessionId, context.source.id, JSON.stringify(spec))
@@ -207,20 +211,25 @@ function renderInlineFence(key: Key, context: GenuiFenceContext | undefined, spe
     // tells the user something was wrong — only an unrecoverable body keeps
     // the red diagnostic.
     <ErrorBoundary key={JSON.stringify([sessionId, key])} label={t('err.boundary.fence')}>
-      <ExportableGenuiBlock usageSurface="inline" streamed={context?.streamed === true} spec={spec} sessionId={context?.source ? sessionId : undefined} animateEntrance={context?.source === undefined} stateKey={stateKey} exportEnabled={context?.source !== undefined} />
+      <ExportableGenuiBlock usageSurface="inline" streamed={context?.streamed === true} streaming={streaming} truncated={!streaming && truncated} spec={spec} sessionId={context?.source ? sessionId : undefined} animateEntrance={streaming} stateKey={stateKey} exportEnabled={!streaming} />
     </ErrorBoundary>
   )
 }
 
 /**
- * The resolved fence render for the DOM channel: `null` when the body is
- * unrepairable (the stock code block stays visible), otherwise the panel
- * publisher (`panel:true`; renders nothing in the flow — mounted as an empty
- * root so the taken-over block is hidden) or the inline GenuiBlock tree.
- * Shared verbatim by both channels.
+ * Resolve and render a fence body, returning both the React node and the
+ * underlying {@link FenceResolution} so the DOM channel can pass an
+ * incremental {@link StreamingPartialScanner} and skip redundant renders when
+ * the cached resolution reference is unchanged.
  */
-export function renderResolvedFenceNode(raw: string, key: Key, context?: GenuiFenceContext): ReactNode | null {
-  const resolution = resolveFence(raw, { settled: context?.source !== undefined })
+export function renderResolvedFence(
+  raw: string,
+  key: Key,
+  context?: GenuiFenceContext,
+  scanner?: StreamingPartialScanner,
+): { node: ReactNode | null; resolution: FenceResolution } {
+  const settled = context?.source !== undefined
+  const resolution = resolveFence(raw, settled || scanner === undefined ? { settled } : { settled, scanner })
   const { spec, processed } = resolution
   const source = context?.source
   const session = context?.sessionId
@@ -234,35 +243,50 @@ export function renderResolvedFenceNode(raw: string, key: Key, context?: GenuiFe
       if (processed?.warnings.length) track('fence.warning')
     }
   }
-  if (spec === null) return null
+  if (spec === null) return { node: null, resolution }
   if (spec.panel === true) {
     // Publish only with a settled stable source — streaming/identity-less
     // renders keep the panel untouched. Appends additionally gate on a
     // complete body (a settled-but-malformed append never merges partial
     // content).
     if (context !== undefined && context.sessionId !== undefined && context.source !== undefined) {
-      if (spec.append === true && !isCompleteJson(raw)) return <Fragment key={key} />
-      return (
-        <FencePanelPublisher
-          key={key}
-          sessionId={context.sessionId}
-          sourceId={context.source.id}
-          order={context.source.order}
-          spec={spec}
-          raw={raw}
-        />
-      )
+      if (spec.append === true && !isCompleteJson(raw)) return { node: <Fragment key={key} />, resolution }
+      return {
+        node: (
+          <FencePanelPublisher
+            key={key}
+            sessionId={context.sessionId}
+            sourceId={context.source.id}
+            order={context.source.order}
+            spec={spec}
+            raw={raw}
+          />
+        ),
+        resolution,
+      }
     }
-    return <Fragment key={key} />
+    return { node: <Fragment key={key} />, resolution }
   }
-  return renderInlineFence(key, context, spec)
+  return { node: renderInlineFence(key, context, spec, resolution.truncated === true), resolution }
+}
+
+/**
+ * The resolved fence render for the DOM channel: `null` when the body is
+ * unrepairable (the stock code block stays visible), otherwise the panel
+ * publisher (`panel:true`; renders nothing in the flow — mounted as an empty
+ * root so the taken-over block is hidden) or the inline GenuiBlock tree.
+ * Shared verbatim by both channels.
+ */
+export function renderResolvedFenceNode(raw: string, key: Key, context?: GenuiFenceContext): ReactNode | null {
+  return renderResolvedFence(raw, key, context, context?.scanner).node
 }
 
 /**
  * Render a complete fence body for renderer-level tests.
  */
 export function renderGenuiFence(raw: string, key: Key, context?: GenuiFenceContext): ReactNode {
-  const spec = resolveGenuiSpec(raw, context)
+  const resolution = resolveFence(raw, { settled: context?.source !== undefined })
+  const spec = resolution.spec
   if (spec === null) return <FenceFallback key={key} fenceKey={key} raw={raw} />
   if (spec.panel === true) {
     if (context !== undefined && context.sessionId !== undefined && context.source !== undefined) {
@@ -280,5 +304,5 @@ export function renderGenuiFence(raw: string, key: Key, context?: GenuiFenceCont
     }
     return null
   }
-  return renderInlineFence(key, context, spec)
+  return renderInlineFence(key, context, spec, resolution.truncated === true)
 }
