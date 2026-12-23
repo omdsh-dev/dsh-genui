@@ -27,8 +27,8 @@ jobs:
       PRERELEASE: ${{ github.event.release.prerelease }}
       HOST_REF: dsh-v0.2.1-rc.3
       MINIMUM_HOST_REF: dsh-v0.2.0-rc.1
-      CURRENT_HOST_VERSION: 0.2.2-rc.5
-      PREVIEW_HOST_VERSION: 0.2.3-alpha.4
+      CURRENT_HOST_VERSION: 0.3.0-rc.4
+      PREVIEW_HOST_VERSION: 0.3.0-rc.5
 
     steps:
       # actions/checkout@v4
@@ -103,7 +103,7 @@ jobs:
           DSH_ROOT="$GITHUB_WORKSPACE/../../.dsh/source/current"
           mkdir -p "$(dirname "$DSH_ROOT")"
           git clone --depth 1 --branch "$HOST_REF" https://github.com/deepseek-ai/deepseek-harness.git "$DSH_ROOT"
-          test -f "$DSH_ROOT/packages/client/ui-primitives/src/index.ts" || {
+          test -f "$DSH_ROOT/packages/client/ui-primitives/src/index.ts" || test -f "$DSH_ROOT/packages/client/ui-primitives/src/client/index.ts" || {
             echo "::error::DSH host preflight failed: ui-primitives source is missing"
             exit 1
           }
@@ -139,6 +139,9 @@ jobs:
       - name: Check published current API
         run: pnpm run check:host-api "dsh-v$CURRENT_HOST_VERSION"
 
+      - name: Check published preview API
+        run: pnpm run check:host-api "dsh-v$PREVIEW_HOST_VERSION"
+
       - name: Check previous published RC APIs
         run: |
           pnpm run check:host-api dsh-v0.2.1-rc.5
@@ -165,6 +168,9 @@ jobs:
 
       - name: DSH 0.2.3-alpha.3 prompt assembly
         run: node scripts/check-published-host-prompt.mjs "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.sha256 }}"
+
+      - name: DSH current prompt assembly
+        run: node scripts/check-published-host-prompt.mjs "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.sha256 }}" "$CURRENT_HOST_VERSION"
 
       - name: Smoke selected release channel
         run: |
@@ -256,7 +262,7 @@ jobs:
             .e2e-artifacts/map/map-offline.html
           if-no-files-found: ignore
 
-      - name: DSH 0.2.3-alpha.4 prompt assembly
+      - name: DSH preview prompt assembly
         run: node scripts/check-published-host-prompt.mjs "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.sha256 }}" "$PREVIEW_HOST_VERSION"
 
       - name: Install exact published preview host

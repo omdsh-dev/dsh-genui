@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import * as GenUI from '../src/plugin/index.ts'
+import { mountSystemPrompt } from './helpers/host-session.ts'
 import { Config, resolveConfig, DEFAULT_GENUI_CONFIG } from '../src/plugin/config.ts'
 import {
   composeFenceText,
@@ -25,7 +26,7 @@ const MINIMAL_HASH = 'cea4b97d80b437b6239bf6d2c4b5e4b4e636063a5dc691e04229e479b3
 
 async function assemble(config?: GenUI.GenuiPluginConfig, skillTool = true) {
   const ctx = new Context()
-  await ctx.plugin(SystemPrompt)
+  await mountSystemPrompt(ctx)
   if (skillTool) {
     const loader = { name: 'skill', parameters: { type: 'object', properties: { name: { type: 'string' } } }, output: { schema: { type: 'object', properties: { content: { type: 'string' } } } } }
     ctx.provide('tools', {
@@ -170,7 +171,7 @@ describe('Config schema and live reads', () => {
 
   it('reads the latest value from volatile references without remounting', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     const registered = new Map<string, unknown>()
     ctx.provide('tools', {
       register: (tool: unknown) => {
@@ -201,7 +202,7 @@ describe('Config schema and live reads', () => {
 
   it('applies live volatile config edits on the next assembly and tool sync without remounting', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     const registered = new Map<string, unknown>()
     ctx.provide('tools', {
       register: (tool: unknown) => {
@@ -256,6 +257,20 @@ describe('Config schema and live reads', () => {
       const { assembly } = await assemble({ fenceSection, renderUiTool: false })
       const text = assembly.sections.find(section => section.name === 'genui:fence')!.text
       expect(text).not.toContain('render_ui')
+    }
+  })
+
+  it('prunes validate_dsh_ui and render_ui guidance when validateVisible/renderUiVisible are false', () => {
+    for (const fenceSection of ['full', 'strict', 'minimal'] as const) {
+      const text = composeFenceText(
+        { fenceSection, renderUiTool: true, customPrompt: '', promptMode: 'append' },
+        { skillAvailable: false, referenceUpdate: '', renderUiVisible: false, validateVisible: false },
+      ) ?? ''
+      expect(text).toContain('dsh-ui')
+      expect(text).not.toContain('render_ui')
+      expect(text).not.toContain('validate_dsh_ui')
+      expect(text).not.toContain('validated_json')
+      expect(text).not.toContain('warning=block_markdown')
     }
   })
 })

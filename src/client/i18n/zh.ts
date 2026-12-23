@@ -588,4 +588,13 @@ export const ZH: Record<keyof typeof EN, string> = {
   'settings.mermaidOverflow.scale': '缩放',
   'settings.mermaidOverflow.scaleDesc': '把整张图等比缩小到固定高度内，小字可点开放大查看。',
   'settings.mermaidSizeInvalid': '高度需在 {minHeight}–{maxHeight} px、最大宽度需在 {minWidth}–{maxWidth} px 之间。',
+  'settings.qrTitle': '二维码扫码发送',
+  'settings.qrHint': '控制带 scan 触发器的 qrcode 组件生成的链接域名与令牌有效期；保存后对下一次生成的二维码立即生效，无需重启。',
+  'settings.qrPublicOriginLabel': '对外访问地址（publicOrigin）',
+  'settings.qrPublicOriginHint': '扫码链接使用的 http(s) origin（如 https://dsh.example.com）。留空时从浏览器请求 origin 自动推导；localhost 地址无法被手机访问。',
+  'settings.qrPublicOriginPlaceholder': 'https://dsh.example.com',
+  'settings.qrPublicOriginInvalid': '对外访问地址需留空，或为不含账号、路径、查询参数与锚点的 http(s) origin。',
+  'settings.qrTtlLabel': '扫码令牌有效期（毫秒）',
+  'settings.qrTtlHint': '正整数毫秒值，默认 {defaultMs} 毫秒（10 分钟）。',
+  'settings.qrTtlInvalid': '扫码令牌有效期必须为正整数（毫秒）。',
 }

@@ -593,4 +593,13 @@ export const EN = {
   'settings.mermaidOverflow.scale': 'Scale',
   'settings.mermaidOverflow.scaleDesc': 'Scales the whole diagram down to fit the fixed height; enlarge it to read small text.',
   'settings.mermaidSizeInvalid': 'Height must be {minHeight}–{maxHeight} px and max width {minWidth}–{maxWidth} px.',
+  'settings.qrTitle': 'QR code scan',
+  'settings.qrHint': 'Controls the link origin and token lifetime used by qrcode components with a scan trigger. Changes apply to the next generated QR code without restarting.',
+  'settings.qrPublicOriginLabel': 'Public origin',
+  'settings.qrPublicOriginHint': 'External http(s) origin embedded in scan links (for example https://dsh.example.com). Leave blank to derive from the browser request; localhost cannot be reached from a phone.',
+  'settings.qrPublicOriginPlaceholder': 'https://dsh.example.com',
+  'settings.qrPublicOriginInvalid': 'Public origin must be empty or a valid http(s) origin without credentials, path, query, or fragment.',
+  'settings.qrTtlLabel': 'Scan token lifetime (ms)',
+  'settings.qrTtlHint': 'Positive integer in milliseconds; defaults to {defaultMs} ms (10 minutes).',
+  'settings.qrTtlInvalid': 'Scan token lifetime must be a positive integer in milliseconds.',
 } as const

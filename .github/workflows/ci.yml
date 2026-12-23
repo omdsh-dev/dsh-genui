@@ -45,7 +45,7 @@ jobs:
           DSH_ROOT="$GITHUB_WORKSPACE/../../.dsh/source/current"
           mkdir -p "$(dirname "$DSH_ROOT")"
           git clone --depth 1 --branch "${{ matrix.host-ref }}" "https://github.com/deepseek-ai/deepseek-harness.git" "$DSH_ROOT"
-          test -f "$DSH_ROOT/packages/client/ui-primitives/src/index.ts" || { echo "::error::宿主预检失败：ui-primitives 源码缺失"; exit 1; }
+          test -f "$DSH_ROOT/packages/client/ui-primitives/src/index.ts" || test -f "$DSH_ROOT/packages/client/ui-primitives/src/client/index.ts" || { echo "::error::宿主预检失败：ui-primitives 源码缺失"; exit 1; }
           echo "HOST_SHA=$(git -C "$DSH_ROOT" rev-parse HEAD)" >> "$GITHUB_ENV"
 
       # Reuse a completed store for the same immutable host and package manager.
@@ -261,16 +261,20 @@ jobs:
             host-ref: dsh-v0.2.2-alpha.2
             previous-host-ref: ""
           - channel: current
-            version: 0.2.2-rc.5
-            host-ref: dsh-v0.2.2-rc.5
-            previous-host-ref: dsh-v0.2.1-rc.5
+            version: 0.3.0-rc.4
+            host-ref: dsh-v0.3.0-rc.4
+            previous-host-ref: dsh-v0.2.2-rc.5
+          - channel: next
+            version: 0.3.0-rc.5
+            host-ref: dsh-v0.3.0-rc.5
+            previous-host-ref: ""
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 24.22.3
       - uses: pnpm/action-setup@v4
         with:
           version: 11.7.0
@@ -325,7 +329,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ['0.2.3-alpha.3', '0.2.3-alpha.4']
+        version: ['0.2.3-alpha.3', '0.2.3-alpha.4', '0.3.0-rc.4', '0.3.0-rc.5']
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:

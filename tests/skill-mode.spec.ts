@@ -3,9 +3,9 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as GenUI from '../src/plugin/index.ts'
 import { Config, resolveConfig } from '../src/plugin/config.ts'
+import { mountSystemPrompt } from './helpers/host-session.ts'
 
 function skillBody(path: string): string {
   return readFileSync(path, 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '')
@@ -13,7 +13,7 @@ function skillBody(path: string): string {
 
 async function setup(config?: GenUI.GenuiPluginConfig | Record<string, unknown>) {
   const ctx = new Context()
-  await ctx.plugin(SystemPrompt)
+  await mountSystemPrompt(ctx)
   await ctx.plugin(SkillRegistry)
   await ctx.plugin(GenUI, config as GenUI.GenuiPluginConfig)
   return ctx
@@ -48,7 +48,7 @@ describe('bundled skill mode', () => {
 
   it('applies mode changes on the next skill read without remounting', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     await ctx.plugin(SkillRegistry)
     let live: Record<string, { get(): unknown; [key: symbol]: unknown }> | undefined
     const plugin = {

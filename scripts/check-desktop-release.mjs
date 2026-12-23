@@ -8,13 +8,15 @@ import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { gallerySmokeEnvironment, prepareGalleryConversation } from './e2e-gallery-host.mjs'
 
-const [app, tarball, sha256, registryRoot] = process.argv.slice(2)
+const [app, tarball, sha256, registryRoot, desktopVersionArg] = process.argv.slice(2)
+const desktopVersion = desktopVersionArg ?? process.env.DSH_DESKTOP_VERSION ?? '0.3.0-rc.4'
+assert.match(desktopVersion, /^\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$/, 'Expected a valid Desktop version')
 assert.equal(process.platform, 'darwin')
 assert.equal(process.arch, 'arm64')
 assert.equal(createHash('sha256').update(await readFile(tarball)).digest('hex'), sha256)
 const plist = join(app, 'Contents/Info.plist')
 const plistValue = key => execFileSync('/usr/libexec/PlistBuddy', ['-c', `Print :${key}`, plist], { encoding: 'utf8' }).trim()
-assert.equal(plistValue('CFBundleShortVersionString'), '0.2.3-alpha.4')
+assert.equal(plistValue('CFBundleShortVersionString'), desktopVersion)
 const executable = join(app, 'Contents/MacOS', plistValue('CFBundleExecutable'))
 const cli = join(app, 'Contents/Resources/runtime/cli/bin/dsh')
 const temp = await mkdtemp(join(process.env.RUNNER_TEMP, 'genui-native-'))
@@ -28,7 +30,7 @@ const { chromium } = require('playwright')
 const replayPackage = join(registryRoot, 'node_modules/@deepseek-ai/dsh-llm-replay/lib/index.js')
 const fixture = await prepareGalleryConversation({
   dshHome: home, compatibility: true,
-  publishedHost: { hostVersion: '0.2.3-alpha.4', modules: { replayModule: replayPackage } },
+  publishedHost: { hostVersion: desktopVersion, modules: { replayModule: replayPackage } },
   spec: { items: [
     { type: 'carousel', title: 'Gallery browser cards', items: [
       { type: 'card', title: 'Desktop compatibility', items: [{ type: 'button', label: 'Choose One', action: 'gallery-choose-one' }] },
@@ -122,8 +124,8 @@ try {
   await root.getByText('Compatibility release slot', { exact: true }).waitFor()
   await fixture.verifyChoose({ page: desktopPage, renderedRoot: root, dismissCredentialsOverlay: dismiss })
   assert.deepEqual(pageErrors, [])
-  await page.screenshot({ path: join(dirname(tarball), 'desktop-0.2.3-alpha.4.png') })
-  console.log('PASS official Desktop 0.2.3-alpha.4: packaged plugin, native renderer and real replay action')
+  await page.screenshot({ path: join(dirname(tarball), `desktop-${desktopVersion}.png`) })
+  console.log(`PASS official Desktop ${desktopVersion}: packaged plugin, native renderer and real replay action`)
 } finally {
   await browser?.close().catch(() => {})
   await stop()

@@ -15,13 +15,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { GENUI_LIMITS } from '../client/genui-runtime/limits.ts'
+import { DEFAULT_QR_SCAN_TTL_MS, normalizePublicOrigin } from '../shared/qr-config.ts'
+
+export { DEFAULT_QR_SCAN_TTL_MS, normalizePublicOrigin }
 
 /** Authenticated endpoint that mints a scan token for the current session. */
 export const QR_MINT_ROUTE_PATH = '/api/genui/qr/mint'
 /** Anonymous prefix whose suffix is the token embedded in the QR code. */
 export const QR_SCAN_ROUTE_PREFIX = '/api/genui/qr/scan'
-/** Default lifetime of one scan token (ten minutes). */
-export const DEFAULT_QR_SCAN_TTL_MS = 10 * 60 * 1000
 const TOKEN_BYTES = 16
 const MAX_TOKENS = 256
 const TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/u
@@ -52,13 +53,28 @@ export type QrScanClaim =
 /** In-memory scan token table owned by one plugin instance. */
 export class QrScanTokenStore {
   private readonly tokens = new Map<string, QrScanRecord>()
+  private readonly ttlSource: number | (() => number)
 
   /**
-   * @param ttlMs - positive token lifetime in milliseconds.
+   * @param ttlMs - positive token lifetime in milliseconds, or a live getter read on each mint.
    * @param now - clock injection for tests; defaults to `Date.now`.
    */
-  constructor(readonly ttlMs: number = DEFAULT_QR_SCAN_TTL_MS, private readonly now: () => number = () => Date.now()) {
-    if (!Number.isFinite(ttlMs) || ttlMs <= 0) throw new Error('genui: qrScanTtlMs must be a positive finite number of milliseconds')
+  constructor(ttlMs: number | (() => number) = DEFAULT_QR_SCAN_TTL_MS, private readonly now: () => number = () => Date.now()) {
+    if (typeof ttlMs === 'number' && (!Number.isFinite(ttlMs) || ttlMs <= 0)) {
+      throw new Error('genui: qrScanTtlMs must be a positive finite number of milliseconds')
+    }
+    this.ttlSource = ttlMs
+  }
+
+  /** Effective token lifetime in milliseconds for the next mint. */
+  get ttlMs(): number {
+    if (typeof this.ttlSource === 'number') return this.ttlSource
+    try {
+      const current = this.ttlSource()
+      return typeof current === 'number' && Number.isFinite(current) && current > 0 ? current : DEFAULT_QR_SCAN_TTL_MS
+    } catch {
+      return DEFAULT_QR_SCAN_TTL_MS
+    }
   }
 
   /** Mint one token bound to a session and message, pruning expired entries. */
@@ -146,23 +162,6 @@ export async function deliverQrScanMessage(ctx: Context, record: QrScanRecord): 
   if (receipt.accepted !== true) throw new Error('the session did not accept the scanned message')
 }
 
-/** Normalize and validate the configured public origin (no path/query/fragment). */
-export function normalizePublicOrigin(raw: string): string {
-  let url: URL
-  try {
-    url = new URL(raw)
-  } catch {
-    throw new Error(`genui: publicOrigin must be an absolute http(s) origin, received ${JSON.stringify(raw)}`)
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error(`genui: publicOrigin must use http or https, received ${JSON.stringify(raw)}`)
-  }
-  if (url.username !== '' || url.password !== '' || url.pathname !== '/' || url.search !== '' || url.hash !== '') {
-    throw new Error(`genui: publicOrigin must be an origin without credentials, path, query, or fragment, received ${JSON.stringify(raw)}`)
-  }
-  return url.origin
-}
-
 /** Derive the browser-visible origin from the incoming mint request, honoring a reverse proxy. */
 export function requestOrigin(req: IncomingMessage): string | undefined {
   const first = (name: string): string | undefined => {
@@ -181,8 +180,8 @@ export function requestOrigin(req: IncomingMessage): string | undefined {
 /** Dependencies shared by the mint and scan route handlers. */
 export interface QrScanRouteDeps {
   readonly store: QrScanTokenStore
-  /** Fixed origin configured as `publicOrigin`; omitted derives it from the mint request. */
-  readonly publicOrigin?: string
+  /** Fixed or live-read origin configured as `publicOrigin`; empty/omitted derives it from the mint request. */
+  readonly publicOrigin?: string | (() => string | undefined)
   /** Resolve the live agent id for a session when available (stored on the token). */
   readonly agentIdOf?: (sessionId: string) => string | undefined
   /** Deliver one claimed scan; resolves after the session accepts the message. */
@@ -273,7 +272,19 @@ export function createQrMintHandler(deps: QrScanRouteDeps): (req: IncomingMessag
       sendJson(res, 400, { error: 'invalid-once', message: 'once must be a boolean when present' })
       return
     }
-    const origin = deps.publicOrigin ?? requestOrigin(req)
+    let configuredOrigin: string | undefined
+    try {
+      const rawOrigin = typeof deps.publicOrigin === 'function' ? deps.publicOrigin() : deps.publicOrigin
+      const trimmed = typeof rawOrigin === 'string' ? rawOrigin.trim() : ''
+      configuredOrigin = trimmed === '' ? undefined : normalizePublicOrigin(trimmed)
+    } catch (error) {
+      sendJson(res, 400, {
+        error: 'invalid-public-origin',
+        message: error instanceof Error ? error.message : 'publicOrigin must be an absolute http(s) origin',
+      })
+      return
+    }
+    const origin = configuredOrigin ?? requestOrigin(req)
     if (origin === undefined) {
       sendJson(res, 400, { error: 'origin-unavailable', message: 'cannot determine the public origin; configure publicOrigin' })
       return

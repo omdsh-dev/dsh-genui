@@ -14,6 +14,7 @@ import { distribution } from './usage-source.ts'
 import { createUsage } from './usage.ts'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import type { SkillProvider } from '@deepseek-ai/dsh-skill'
@@ -48,14 +49,12 @@ import {
 import { Config, resolveConfig, type GenuiPluginConfig } from './config.ts'
 import { DEFAULT_SKILL_MODE, type SkillMode } from '../shared/skill-mode.ts'
 import {
-  DEFAULT_QR_SCAN_TTL_MS,
   QR_MINT_ROUTE_PATH,
   QR_SCAN_ROUTE_PREFIX,
   QrScanTokenStore,
   createQrMintHandler,
   createQrScanHandler,
   deliverQrScanMessage,
-  normalizePublicOrigin,
   type QrScanRecord,
 } from './qr-scan.ts'
 
@@ -226,6 +225,43 @@ function componentReference(raw: string, loadedSkill?: string): string {
   }).filter(Boolean).join('\n\n')
 }
 
+/** Duck-type check for `@deepseek-ai/dsh-tools` 0.3.0+ `ToolRegistryUnavailableError` without runtime host imports. */
+function isToolRegistryUnavailableError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  return error.name === 'ToolRegistryUnavailableError'
+    || (error as { code?: unknown }).code === 'TOOL_REGISTRY_UNAVAILABLE'
+}
+
+type ScopedToolsService = Pick<ToolRuntime, 'get'> & {
+  /** Host 0.2.3-alpha.3 replaced `schemas()` with `getAll()`. */
+  getAll?: (scope?: unknown) => readonly ToolDefinition[]
+  schemas?: (scope?: unknown) => readonly ToolDefinition[]
+}
+
+/** Safely probe scoped tools without letting a missing/unloaded root registry abort prompt assembly. */
+function probeScopedTools(
+  tools: ScopedToolsService | undefined,
+  scope: unknown,
+): {
+  readonly registryAvailable: boolean
+  readonly scopedSkillTool: ToolDefinition | undefined
+  readonly schemas: readonly ToolDefinition[]
+} {
+  if (tools === undefined) {
+    return { registryAvailable: false, scopedSkillTool: undefined, schemas: [] }
+  }
+  try {
+    const scopedSkillTool = tools.get('skill', scope as never)
+    const schemas = tools.getAll?.(scope) ?? tools.schemas?.(scope) ?? []
+    return { registryAvailable: true, scopedSkillTool, schemas }
+  } catch (error) {
+    if (isToolRegistryUnavailableError(error)) {
+      return { registryAvailable: false, scopedSkillTool: undefined, schemas: [] }
+    }
+    throw error
+  }
+}
+
 /** Recognize the callable loader contract in the agent's view, including preset-owned tools. */
 function isSkillLoader(tool: ToolDefinition | undefined): boolean {
   const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -297,12 +333,10 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   })
   ctx.effect(() => () => usage.close(), 'dsh-genui: usage store')
   installDshGoNative(ctx, fenceSectionEnabled, usage.count)
-  const qrCfg = live()
-  const qrStore = new QrScanTokenStore(qrCfg.qrScanTtlMs ?? DEFAULT_QR_SCAN_TTL_MS)
-  const qrPublicOrigin = qrCfg.publicOrigin === '' ? undefined : normalizePublicOrigin(qrCfg.publicOrigin)
+  const qrStore = new QrScanTokenStore(() => live().qrScanTtlMs)
   const qrDeps = {
     store: qrStore,
-    ...(qrPublicOrigin === undefined ? {} : { publicOrigin: qrPublicOrigin }),
+    publicOrigin: () => live().publicOrigin,
     agentIdOf: (sessionId: string): string | undefined => {
       const agents = ctx.get('agents') as { get?(id: string): { id?: string } | undefined } | undefined
       const agent = agents?.get?.(sessionId)
@@ -340,16 +374,19 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
     const assembly = await next()
     const cfg = live()
     const skills = ctx.reflect.get('skills') as SkillRegistry | undefined
-    const tools = ctx.reflect.get('tools') as (Pick<ToolRuntime, 'get'> & {
-      /** Host 0.2.3-alpha.3 replaced `schemas()` with `getAll()`. */
-      getAll?: (scope?: typeof context.scope) => readonly ToolDefinition[]
-      schemas?: (scope?: typeof context.scope) => readonly ToolDefinition[]
-    }) | undefined
-    const scopedTool = tools?.get('skill', context.scope)
+    const tools = ctx.reflect.get('tools') as ScopedToolsService | undefined
     const sdkSection = assembly.sections.find(section => section.name === 'tools:sdk')
-    const schemas = tools?.getAll?.(context.scope) ?? tools?.schemas?.(context.scope) ?? []
+    const { registryAvailable, scopedSkillTool, schemas } = probeScopedTools(tools, context.scope)
+    const isToolPresent = (toolName: string): boolean => {
+      if (!registryAvailable) return false
+      if (schemas.some(tool => tool.name === toolName)) return true
+      return sdkSection !== undefined && sdkSection.text.includes(toolName)
+    }
     const skillSchemaVisible = schemas.some(tool => tool.name === 'skill')
-    const toolVisible = isSkillLoader(scopedTool) && skillSchemaVisible && (sdkSection === undefined || sdkSection.text.includes('skill'))
+    const toolVisible = registryAvailable
+      && isSkillLoader(scopedSkillTool)
+      && (skillSchemaVisible || (sdkSection !== undefined && sdkSection.text.includes('skill')))
+      && (sdkSection === undefined || sdkSection.text.includes('skill'))
     let skillAvailable = false
     let referenceUpdate = ''
     if (skills && toolVisible) {
@@ -374,10 +411,10 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
         }
       }
     }
-    const renderUiToolEnabled = cfg.renderUiTool
-    const referenceEnabled = cfg.fenceSection !== false
-      || (renderUiToolEnabled && schemas.some(tool => tool.name === 'render_ui'))
-    const options = { skillAvailable, referenceUpdate }
+    const renderUiVisible = cfg.renderUiTool && isToolPresent('render_ui')
+    const validateVisible = isToolPresent('validate_dsh_ui')
+    const referenceEnabled = cfg.fenceSection !== false || renderUiVisible
+    const options = { skillAvailable, referenceUpdate, renderUiVisible, validateVisible }
     const fenceText = composeFenceText(cfg, options)
     const referenceText = referenceEnabled ? composeReferenceText(options, fenceText) : ''
     return {
@@ -423,6 +460,16 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
 
   ctx.inject(['skills'], (skillCtx) => {
     skillCtx.skills.registerProvider(() => bundledSkillProvider(() => live().skillMode))
+  })
+
+  // GenUI provides its own custom settings page (`settings.section`). Tell the
+  // host settings service not to auto-generate a duplicate schema form (which
+  // would also expose deprecated migration fields like usageStats/usageReporting).
+  ctx.inject(['settings'], (settingsCtx) => {
+    settingsCtx.effect(
+      () => settingsCtx.settings?.configure?.({ auto: false }, ctx.fiber),
+      'dsh-genui: settings policy',
+    )
   })
 
   // webServer.register returns a raw disposer, so an explicit effect binds the

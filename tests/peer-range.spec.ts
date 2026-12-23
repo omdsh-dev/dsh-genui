@@ -44,10 +44,22 @@ const versionCases = [
 ] as const
 
 describe('DSH peer version ranges', () => {
-  it('declares the split session store without requiring it on older hosts', () => {
-    expect(dshPeers).toHaveLength(18)
+  it('declares optional session store and settings peers without requiring them on older hosts', () => {
+    expect(dshPeers).toHaveLength(20)
     expect(pkg.peerDependencies['@deepseek-ai/dsh-session-store']).toBe(supportedRange)
     expect(pkg.peerDependenciesMeta['@deepseek-ai/dsh-session-store']?.optional).toBe(true)
+    expect(pkg.peerDependencies['@deepseek-ai/dsh-settings']).toBe(supportedRange)
+    expect(pkg.peerDependenciesMeta['@deepseek-ai/dsh-settings']?.optional).toBe(true)
+    expect(pkg.peerDependencies['@deepseek-ai/dsh-client-ui-settings']).toBe(supportedRange)
+    expect(pkg.peerDependenciesMeta['@deepseek-ai/dsh-client-ui-settings']?.optional).toBe(true)
+  })
+
+  it('accepts DSH 0.2.x and 0.3.0 Cordis peer versions', () => {
+    const cordisRange = pkg.peerDependencies['@deepseek-ai/cordis']!
+    for (const version of ['4.0.1', '4.0.6-alpha.1', '4.2.0-alpha.2', '4.2.1', '4.2.2-alpha.1', '4.2.2-alpha.3']) {
+      expect(satisfies(version, cordisRange), version).toBe(true)
+      expect(satisfies(version, cordisRange, { includePrerelease: true }), version).toBe(true)
+    }
   })
 
   it.each(versionCases)('%s support matches every DSH peer range', (version, expected) => {
@@ -59,8 +71,10 @@ describe('DSH peer version ranges', () => {
   })
 
   it('accepts every exact npm host in the release matrix in both SemVer modes', () => {
-    expect(compatibilityVersions).toHaveLength(25)
-    expect(compatibilityVersions).toEqual(expect.arrayContaining(['0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2']))
+    expect(compatibilityVersions).toHaveLength(28)
+    expect(compatibilityVersions).toEqual(expect.arrayContaining([
+      '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5',
+    ]))
     expect(new Set(compatibilityVersions).size).toBe(compatibilityVersions.length)
     for (const version of compatibilityVersions) {
       expect(satisfies(version, pkg.engines.dsh), version).toBe(true)
