@@ -47,6 +47,7 @@ import {
   composeReferenceText,
 } from '../shared/fence-prompt.ts'
 import { Config, resolveConfig, type GenuiPluginConfig } from './config.ts'
+import { GENUI_PROMPT_ORDER } from './prompt-order.ts'
 import { DEFAULT_SKILL_MODE, type SkillMode } from '../shared/skill-mode.ts'
 import {
   QR_MINT_ROUTE_PATH,
@@ -357,7 +358,7 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   let bundledRaw: string | undefined
   ctx.systemPrompt.section({
     name: 'genui:reference',
-    order: ctx.systemPrompt.getSectionOrder('STRUCTURED_OUTPUT'),
+    order: GENUI_PROMPT_ORDER,
     interpolate: false,
     text: () => COMPONENT_REFERENCE_PLACEHOLDER,
   })
@@ -366,7 +367,7 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   const FENCE_PLACEHOLDER = 'dsh-genui:fence'
   ctx.systemPrompt.section({
     name: 'genui:fence',
-    order: ctx.systemPrompt.getSectionOrder('STRUCTURED_OUTPUT'),
+    order: GENUI_PROMPT_ORDER,
     interpolate: false,
     text: () => FENCE_PLACEHOLDER,
   })

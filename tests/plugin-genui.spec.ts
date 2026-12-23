@@ -6,6 +6,7 @@ import SkillRegistry from '@deepseek-ai/dsh-skill'
 import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { mountSystemPrompt } from './helpers/host-session.ts'
 import * as GenUI from '../src/plugin/index.ts'
+import { GENUI_PROMPT_ORDER } from '../src/plugin/prompt-order.ts'
 import { customPromptCapacity } from '../src/shared/fence-prompt.ts'
 import { MAX_CUSTOM_PROMPT_CHARS, SYSTEM_PROMPT_BUDGET } from '../src/shared/prompt-limits.ts'
 
@@ -303,18 +304,23 @@ describe('genui:fence section', () => {
     expect(index).toBeGreaterThan(0)
   })
 
-  it('uses the named host order and deterministic tie-break for structured output', async () => {
+  it('keeps the retired structured-output allocation before harness paths without asking for the removed host key', async () => {
     const ctx = new Context()
     await mountSystemPrompt(ctx)
-    const order = ctx.systemPrompt.getSectionOrder('STRUCTURED_OUTPUT')
+    // DSH 0.4.0-alpha.1 removed STRUCTURED_OUTPUT from getSectionOrder(); the plugin keeps its numeric placement.
     const getSectionOrder = vi.spyOn(ctx.systemPrompt, 'getSectionOrder')
-    ctx.systemPrompt.section({ name: 'aaa:structured-output', order, text: 'before' })
+    ctx.systemPrompt.section({ name: 'aaa:structured-output', order: GENUI_PROMPT_ORDER - 1, text: 'before' })
+    ctx.systemPrompt.section({ name: 'zzz:local-path', order: GENUI_PROMPT_ORDER + 1, text: 'after' })
 
     await ctx.plugin(GenUI)
     const names = (await ctx.systemPrompt.assemble({})).sections.map(section => section.name)
 
-    expect(getSectionOrder).toHaveBeenCalledWith('STRUCTURED_OUTPUT')
+    expect(GENUI_PROMPT_ORDER).toBe(9900)
+    expect(getSectionOrder).not.toHaveBeenCalledWith('STRUCTURED_OUTPUT')
     expect(names.indexOf('aaa:structured-output')).toBeLessThan(names.indexOf('genui:fence'))
+    expect(names.indexOf('genui:fence')).toBeGreaterThan(-1)
+    expect(names.indexOf('genui:fence')).toBeLessThan(names.indexOf('zzz:local-path'))
+    expect(names.indexOf('genui:reference')).toBeLessThan(names.indexOf('zzz:local-path'))
   })
 
   it.each([
