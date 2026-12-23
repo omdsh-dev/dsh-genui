@@ -72,6 +72,7 @@ import { diagnoseUnknownGenuiFields } from './genui-runtime/diagnostics.ts'
 import { normalizeGenuiSpec } from './genui-runtime/normalize.ts'
 import { sourceFencesOfAssistant, sourceLanguageAt } from './source-fence.ts'
 import { normalizeFenceLanguage } from '../shared/fence-language.ts'
+import { prefetchEnginesForRaw } from './asset-prefetch.ts'
 
 /** 优先用宿主代码块内容的语义标记定位包装节点；隐藏语言或改变类名不能阻断
  * 原始消息的围栏识别。类名也用于仍以这些表面呈现的代码块。 */
@@ -1292,6 +1293,7 @@ export function installDomFenceRenderer(
     }
     const { key, context } = contextOf(row, block, settled)
     const acceptedLanguage = language === 'svg' ? 'svg' : 'dsh-ui'
+    if (acceptedLanguage === 'dsh-ui') prefetchEnginesForRaw(raw)
     const node: ReactNode | null = acceptedLanguage === 'svg' ? renderSvgFence(raw, key) : renderResolvedFenceNode(raw, key, context)
     // Null = no finished component yet (streaming half) or unrepairable: the
     // stock code block stays visible. A settled unrepairable body also gets a
@@ -1334,7 +1336,6 @@ export function installDomFenceRenderer(
     try {
       const handler: GenuiActionHandler = (action, payload) => sendActionForBlock(block, action, payload)
       root.render(wrapFenceNode(payload, context, handler, !settled))
-      if (acceptedLanguage === 'dsh-ui') document.dispatchEvent(new Event('genui:fence-mounted'))
     } catch (error) {
       try {
         root.unmount()
@@ -1673,6 +1674,7 @@ export function installDomFenceRenderer(
       // re-rendered, otherwise the block stays hidden behind an empty box.
       const contentWiped = !isPanelRoot(mount.lastNode) && mount.container.childElementCount === 0
       if (mount.lastRaw !== raw || mount.lastSettled !== settled || contentWiped) {
+        if (mount.language === 'dsh-ui') prefetchEnginesForRaw(raw)
         const anchor = rowOf(block)
         const { key, context } = contextOf(anchor, block, settled, true)
         const node = mount.language === 'svg' ? renderSvgFence(raw, key) : renderResolvedFenceNode(raw, key, context)

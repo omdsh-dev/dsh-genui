@@ -7,4 +7,22 @@
   color-scheme: light;
 }
 
+.framePending {
+  min-height: 180px;
+  border-radius: 8px;
+  background: var(--dsl-g-surface-subtle, var(--dsw-alias-bg-layer-2, rgba(128, 128, 128, 0.08)));
+}
+
+.alert {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-primary, CanvasText);
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-inline-start: 3px solid var(--dsw-alias-state-error-primary, #d94848);
+}
+
 :global(body[data-ds-dark-theme]) .frame { color-scheme: dark; }

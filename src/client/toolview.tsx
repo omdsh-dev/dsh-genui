@@ -19,6 +19,7 @@ import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { isRenderableProcess, processGenuiSpec } from './guard.ts'
 import { toolStateKey } from './interaction-store.ts'
 import { applyPanelOperation } from './panel-store.ts'
+import { prefetchEnginesForSpec } from './asset-prefetch.ts'
 import css from './GenuiBlock.module.css'
 import { useT } from './i18n/index.ts'
 
@@ -46,6 +47,7 @@ export function GenuiToolView({ toolName, block, sessionId }: ToolCallViewProps)
     // never clobber a newer panel fence (real ordering in the fold). Running
     // calls publish nothing — the panel keeps its last content.
     if (spec !== null && spec.items.length > 0) {
+      prefetchEnginesForSpec(spec)
       applyPanelOperation(sessionId, {
         sourceId: JSON.stringify(['render_ui', block.callId]),
         order: ['seq' in block && typeof block.seq === 'number' ? block.seq : 0, -1, 0],

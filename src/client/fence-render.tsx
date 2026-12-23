@@ -15,6 +15,7 @@ import { applyPanelOperation, diagnosePanelBudget, getPanelOperationError, subsc
 import type { GenuiSpec } from './spec.ts'
 import { describeJsonFailure, isCompleteJson, isComponentTail } from '../shared/fence-repair.ts'
 import { resolveFence, resolveFenceSpec, type FenceResolution } from '../shared/fence-resolve.ts'
+import { prefetchEnginesForSpec } from './asset-prefetch.ts'
 
 /** Settled fence source identity (data shape, host-independent). */
 export interface GenuiFenceSource {
@@ -235,6 +236,7 @@ export function renderResolvedFenceNode(raw: string, key: Key, context?: GenuiFe
     }
   }
   if (spec === null) return null
+  prefetchEnginesForSpec(spec)
   if (spec.panel === true) {
     // Publish only with a settled stable source — streaming/identity-less
     // renders keep the panel untouched. Appends additionally gate on a
@@ -264,6 +266,7 @@ export function renderResolvedFenceNode(raw: string, key: Key, context?: GenuiFe
 export function renderGenuiFence(raw: string, key: Key, context?: GenuiFenceContext): ReactNode {
   const spec = resolveGenuiSpec(raw, context)
   if (spec === null) return <FenceFallback key={key} fenceKey={key} raw={raw} />
+  prefetchEnginesForSpec(spec)
   if (spec.panel === true) {
     if (context !== undefined && context.sessionId !== undefined && context.source !== undefined) {
       if (spec.append === true && !isCompleteJson(raw)) return null

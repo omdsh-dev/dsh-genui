@@ -348,6 +348,7 @@ export const ZH: Record<keyof typeof EN, string> = {
   'block.svgLabel': 'SVG 图形',
   'block.visualLabel': '自由展示区',
   'block.visualError': '展示内容运行出错。{message}',
+  'block.visualTimeout': '展示内容加载超时，可能因脚本阻塞或运行异常未能及时响应。',
   'block.visualInvalid': '请提供非空的 HTML 片段，最多 {max} 个字符。',
   'block.svgPreview': '预览',
   'block.svgSource': '源码',

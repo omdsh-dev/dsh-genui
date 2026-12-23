@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { GenuiBlock } from '../src/client/GenuiBlock.tsx'
 import { GENUI_LIMITS } from '../src/client/genui-runtime/limits.ts'
 import { processGenuiSpec } from '../src/client/guard.ts'
+import { VISUAL_LOAD_TIMEOUT_MS } from '../src/client/blocks/visual.tsx'
 import { VISUAL_BRIDGE } from '../src/client/blocks/visual-document.ts'
 import { createGenuiArtifact } from '../src/client/artifact/create.ts'
 import { createStandaloneHtmlDocument } from '../src/client/artifact/html.ts'
@@ -10,7 +11,10 @@ import { artifactFromDocument, cspFromDocument, parseHtml } from './helpers/stan
 import { MarkdownText } from './genui-markdown.tsx'
 import type { GenuiSpec } from '../src/client/spec.ts'
 
-afterEach(cleanup)
+afterEach(() => {
+  vi.useRealTimers()
+  cleanup()
+})
 
 const html = '<details><summary>Seat 12</summary><p>South gate</p></details>'
 const spec = (source: string, title = 'Ticket'): GenuiSpec => ({ items: [{ type: 'visual', title, html: source }] })
@@ -80,5 +84,52 @@ describe('freeform visual', () => {
     expect(cspFromDocument(doc)['frame-src']).toEqual(['about:'])
     const ordinary = createGenuiArtifact({ items: [{ type: 'text', content: 'Hi' }] })
     expect(cspFromDocument(parseHtml(createStandaloneHtmlDocument(ordinary, bundles)))['frame-src']).toBeUndefined()
+  })
+
+  it('marks the frame pending before the first height arrives and clears pending state on resize', () => {
+    const view = render(<GenuiBlock spec={spec(html)} />)
+    const frame = frameIn(view.container)
+    expect(frame.hasAttribute('data-genui-visual-pending')).toBe(true)
+    expect(frame.style.height).toBe('')
+    fireEvent(window, new MessageEvent('message', {
+      source: frame.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'height', value: 41 },
+    }))
+    expect(frame.hasAttribute('data-genui-visual-pending')).toBe(false)
+    expect(frame.style.height).toBe('41px')
+  })
+
+  it('shows a localized timeout alert if neither ready nor height arrives within the timeout window', () => {
+    vi.useFakeTimers()
+    const view = render(<GenuiBlock spec={spec(html)} />)
+    expect(view.queryByRole('alert')).toBeNull()
+    act(() => { vi.advanceTimersByTime(VISUAL_LOAD_TIMEOUT_MS - 1) })
+    expect(view.queryByRole('alert')).toBeNull()
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(view.getByRole('alert').textContent).toMatch(/超时|too long/i)
+
+    // Receiving a late height clears the timeout alert.
+    const frame = frameIn(view.container)
+    fireEvent(window, new MessageEvent('message', {
+      source: frame.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'height', value: 120 },
+    }))
+    expect(view.queryByRole('alert')).toBeNull()
+    expect(frame.style.height).toBe('120px')
+  })
+
+  it('does not show a timeout alert once ready is received from the frame', () => {
+    vi.useFakeTimers()
+    const view = render(<GenuiBlock spec={spec(html)} />)
+    const frame = frameIn(view.container)
+    fireEvent(window, new MessageEvent('message', {
+      source: frame.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'ready' },
+    }))
+    act(() => { vi.advanceTimersByTime(VISUAL_LOAD_TIMEOUT_MS + 1000) })
+    expect(view.queryByRole('alert')).toBeNull()
   })
 })

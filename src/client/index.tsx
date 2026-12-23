@@ -30,63 +30,18 @@ import { GenuiToolView } from './toolview.tsx'
 import { mountAchievementToasts } from './achievement-toast.tsx'
 import { bridgeHostLocale, t } from './i18n/index.ts'
 import type { InputTriggerServiceContract } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
-import { assetUrl } from './asset-loader.ts'
 import { showUsageNotice } from './usage-notice.tsx'
 import { installUsage, trackSend } from './usage.ts'
 import { installGenuiSettings } from './settings.tsx'
-
-/** Add low-priority prefetch links for the lazy engine assets (mermaid/three).
- * Browser-dependent: some engines ignore `<link rel=prefetch>`; harmless
- * either way — the on-demand loader still covers a cache miss. Exported for
- * tests.
- *
- * Not called at boot: these engines are ~1.25 MB gzip together, and most
- * sessions never render a mermaid or 3D node. {@link prefetchOnFirstFence}
- * arms it once, when the first `dsh-ui` fence actually renders. */
-export function prefetchGenuiAssets(): void {
-  if (typeof document === 'undefined') return
-  for (const file of ['mermaid.js', 'three.js']) {
-    if (document.head.querySelector(`link[rel="prefetch"][href="${assetUrl(file)}"]`) !== null) continue
-    const link = document.createElement('link')
-    link.rel = 'prefetch'
-    link.as = 'script'
-    link.href = assetUrl(file)
-    document.head.appendChild(link)
-  }
-}
-
-/** DOM fence renderer 挂载 dsh-ui fence 后派发的事件。 */
-export const FENCE_MOUNTED_EVENT = 'genui:fence-mounted'
-
-/**
- * Prefetch the lazy engines once, after the first `dsh-ui` fence renders.
- * @returns a disposer removing the pending listener.
- */
-export function prefetchOnFirstFence(): () => void {
-  if (typeof document === 'undefined') return () => {}
-  let cancelIdle: (() => void) | undefined
-  const onMounted = (): void => {
-    document.removeEventListener(FENCE_MOUNTED_EVENT, onMounted)
-    // Idle-time, low priority: never competes with the reply that is streaming in.
-    const run = (): void => { cancelIdle = undefined; prefetchGenuiAssets() }
-    const w = window as unknown as {
-      requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number
-      cancelIdleCallback?: (id: number) => void
-    }
-    if (typeof w.requestIdleCallback === 'function') {
-      const id = w.requestIdleCallback(run, { timeout: 4000 })
-      cancelIdle = () => w.cancelIdleCallback?.(id)
-    } else {
-      const id = setTimeout(run, 1500)
-      cancelIdle = () => clearTimeout(id)
-    }
-  }
-  document.addEventListener(FENCE_MOUNTED_EVENT, onMounted)
-  return () => {
-    document.removeEventListener(FENCE_MOUNTED_EVENT, onMounted)
-    cancelIdle?.()
-  }
-}
+export {
+  detectPrefetchEnginesFromRaw,
+  detectPrefetchEnginesFromSpec,
+  prefetchEnginesForRaw,
+  prefetchEnginesForSpec,
+  prefetchGenuiAsset,
+  prefetchGenuiAssets,
+  type PrefetchableEngine,
+} from './asset-prefetch.ts'
 
 /** Session panel action loop: same [genui-action] contract as inline fences,
  * routed through the scoped conversation send (queued user message). The
@@ -164,11 +119,9 @@ export function apply(ctx: Context): () => void {
   const localeDispose = bridgeHostLocale(ctx)
   const fileLinkAvailability = createFileLinkAvailability(ctx as unknown as FileLinkCordisContext)
   console.info('[genui] client active; fence-channel=dom')
-  // Armed before the renderer so a fence mounted during install is not missed.
   const disposers: Array<() => void> = [
     localeDispose,
     installUsage(showUsageNotice),
-    prefetchOnFirstFence(),
     installDomFenceRenderer(ctx, (sessionId, action, payload) => sendInlineGenuiAction(ctx, sessionId, action, payload), fileLinkAvailability),
   ]
   // Achievement toasts (0.9.5): a body-level stack independent of the panel.

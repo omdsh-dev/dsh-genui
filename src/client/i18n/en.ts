@@ -353,6 +353,7 @@ export const EN = {
   'block.svgLabel': 'SVG diagram',
   'block.visualLabel': 'Custom visual',
   'block.visualError': 'This visual could not run. {message}',
+  'block.visualTimeout': 'This visual is taking too long to load. Its content may be blocked or unresponsive.',
   'block.visualInvalid': 'A visual needs a non-empty HTML fragment of up to {max} characters.',
   'block.svgPreview': 'Preview',
   'block.svgSource': 'Source',
