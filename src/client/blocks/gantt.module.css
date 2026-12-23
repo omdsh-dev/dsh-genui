@@ -44,7 +44,7 @@
   padding: 1px 7px;
   border-radius: var(--dsl-g-radius-pill);
   background: color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint), transparent);
-  color: var(--dsl-g-accent);
+  color: var(--dsl-g-ink-accent);
   font-weight: 600;
 }
 
@@ -173,14 +173,14 @@
 }
 
 .dayLabelWeekend {
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsl-g-ink-muted);
 }
 
 .dayLabelToday {
   padding: 2px 7px;
   border-radius: var(--dsl-g-radius-pill);
-  background: var(--dsl-g-accent);
-  color: #fff;
+  background: var(--dsl-g-accent-fill);
+  color: var(--dsl-g-ink-on-accent);
   font-weight: 650;
   line-height: 1.3;
 }
@@ -346,24 +346,33 @@
 .milestone,
 .jumpChip,
 .tooltipProgressFill {
-  --tone-fill: color-mix(in srgb, var(--dsl-g-accent) 86%, #0b1630);
+  --tone-fill: color-mix(in srgb, var(--dsl-g-accent, #4176e6) 86%, #0b1630);
   --bar-fill: var(--event-color, var(--tone-fill));
+  --bar-ink: var(--dsl-g-ink-on-accent, #ffffff);
 }
 
 :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDiamond, .bar, .milestone, .jumpChip, .tooltipProgressFill)[data-tone='success'] {
-  --tone-fill: color-mix(in srgb, var(--dsw-alias-state-success-primary, #16a34a) 78%, #042f14);
+  --tone-fill: color-mix(in srgb, var(--dsw-alias-state-success-primary, #16a34a) 56%, #042f14);
+  --bar-ink: #ffffff;
 }
 
 :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDiamond, .bar, .milestone, .jumpChip, .tooltipProgressFill)[data-tone='warning'] {
-  --tone-fill: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 80%, #451a03);
+  --tone-fill: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 52%, #451a03);
+  --bar-ink: #ffffff;
 }
 
 :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDiamond, .bar, .milestone, .jumpChip, .tooltipProgressFill)[data-tone='danger'] {
   --tone-fill: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 86%, #450a0a);
+  --bar-ink: #ffffff;
+}
+
+body[data-ds-dark-theme] :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDiamond, .bar, .milestone, .jumpChip, .tooltipProgressFill)[data-tone='danger'] {
+  --tone-fill: color-mix(in srgb, var(--dsw-alias-state-error-primary, #f25a5a) 72%, #450a0a);
 }
 
 :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDiamond, .bar, .milestone, .jumpChip, .tooltipProgressFill)[data-tone='muted'] {
   --tone-fill: color-mix(in srgb, var(--dsw-alias-label-secondary, #64748b) 84%, #0f172a);
+  --bar-ink: var(--dsl-g-ink-on-accent, #ffffff);
 }
 
 .swatch,
@@ -410,7 +419,7 @@
   font-size: 11px;
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsl-g-ink-muted);
   white-space: nowrap;
 }
 
@@ -421,7 +430,7 @@
 .taskHint {
   font-size: var(--dsl-g-font-data);
   line-height: 1.25;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsl-g-ink-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -722,9 +731,9 @@
 .tooltipGroup {
   margin-inline-start: auto;
   padding: 1px 6px;
-  border-radius: var(--dsl-g-radius-pill);
-  background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
-  color: var(--dsw-alias-label-secondary);
+  border-radius: var(--dsl-g-radius-pill, 999px);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary, #0f1115) 7%, transparent);
+  color: var(--dsw-alias-label-secondary, #61666b);
   font-size: 11px;
 }
 
@@ -745,8 +754,8 @@
   position: relative;
   inline-size: 4.5rem;
   block-size: 5px;
-  border-radius: var(--dsl-g-radius-pill);
-  background: color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent);
+  border-radius: var(--dsl-g-radius-pill, 999px);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary, #0f1115) 12%, transparent);
   overflow: hidden;
 }
 
@@ -765,8 +774,8 @@
 .tooltipAction {
   margin-block-start: 2px;
   padding-block-start: 5px;
-  border-block-start: 1px solid var(--dsl-g-border);
-  color: var(--dsl-g-accent);
+  border-block-start: 1px solid var(--dsl-g-border, rgba(0, 0, 0, 0.1));
+  color: var(--dsl-g-ink-accent, #2d5cc0);
   font-size: 11px;
   font-weight: 600;
 }

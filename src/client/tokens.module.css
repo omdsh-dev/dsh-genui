@@ -1,0 +1,106 @@
+/* Shared GenUI design tokens (--dsl-g-*).
+   Single source of truth lifted to the document root so inline blocks,
+   session panels, FloatingPortal tooltips/popovers, standalone tool fallbacks,
+   achievement toasts, PlotBlock, and TemplateDrawer all inherit identical
+   tokens without DOM-subtree scoping or JS MutationObserver syncing.
+
+   Base tokens are declared on `:root, body` so that:
+   1. Any element mounted directly under `document.body` or `html` inherits them.
+   2. `body` re-evaluates derived tokens against host `--dsw-*` variables and
+      `--dsh-content-font-size` set on `body` or `body[data-ds-dark-theme]`.
+   3. `body[data-ds-dark-theme]` overrides take precedence via higher specificity. */
+
+:root, body, [data-genui], [data-genui-panel], [data-genui-plot] {
+  /* ── typography scale (host --dsh-content-font-size scales above 17px) ── */
+  --dsl-g-font-stat: max(34px, calc(var(--dsh-content-font-size, 14px) * 2));
+  --dsl-g-font-stat-hero: max(44px, calc(var(--dsh-content-font-size, 14px) * 2.588235294));
+  --dsl-g-font-mega: max(52px, calc(var(--dsh-content-font-size, 14px) * 3.058823529));
+  --dsl-g-font-display: max(28px, calc(var(--dsh-content-font-size, 14px) * 1.647058824));
+  --dsl-g-font-h1: max(24px, calc(var(--dsh-content-font-size, 14px) * 1.411764706));
+  --dsl-g-font-h2: max(19px, calc(var(--dsh-content-font-size, 14px) * 1.117647059));
+  --dsl-g-font-h3: max(16px, calc(var(--dsh-content-font-size, 14px) * 0.941176471));
+  --dsl-g-font-body: max(14.5px, calc(var(--dsh-content-font-size, 14px) * 0.852941176));
+  --dsl-g-font-title: max(13.5px, calc(var(--dsh-content-font-size, 14px) * 0.794117647));
+  --dsl-g-font-meta: max(12.5px, calc(var(--dsh-content-font-size, 14px) * 0.735294118));
+  --dsl-g-font-data: max(12px, calc(var(--dsh-content-font-size, 14px) * 0.705882353));
+}
+
+:root, body {
+  /* ── geometry & radii ── */
+  --dsl-g-radius-surface: 12px;
+  --dsl-g-radius-control: 8px;
+  --dsl-g-radius-sm: 6px;
+  --dsl-g-radius-pill: 999px;
+
+  --dsl-g-font-mono: var(--ds-font-family-code, ui-monospace, 'SF Mono', monospace);
+
+  /* ── spacing ── */
+  --dsl-g-gap-lg: 16px;
+  --dsl-g-gap-xl: 24px;
+  --dsl-g-gap-md: 12px;
+  --dsl-g-gap-sm: 8px;
+  --dsl-g-gap-xs: 4px;
+
+  /* ── motion ── */
+  --dsl-g-dur-fast: 0.15s;
+  --dsl-g-dur-grow: 0.6s;
+  --dsl-g-dur-reveal: 0.25s;
+  --dsl-g-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* ── borders & surfaces ── */
+  --dsl-g-border: var(--dsw-alias-border-l1, var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.12)));
+  --dsl-g-border-strong: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.12));
+  --dsl-g-border-surface: color-mix(in srgb, var(--dsw-alias-label-primary, #0f1115) 12%, transparent);
+  /* Interactive form control boundary: >= 3:1 against adjacent surface (WCAG 2.2 SC 1.4.11). */
+  --dsl-g-border-control: var(--dsw-alias-border-control, color-mix(in srgb, var(--dsw-alias-label-primary, #0f1115) 46%, transparent));
+
+  --dsl-g-tint: 12%;
+  --dsl-g-tint-quiet: 8%;
+  --dsl-g-tint-strong: 14%;
+  --dsl-g-blocks-tint: var(--dsl-g-tint);
+  --dsl-g-blocks-fill: var(--dsl-g-tint-strong);
+  --dsl-g-blocks-border: 30%;
+
+  --dsl-g-accent: var(--dsw-alias-state-business-primary, #4f8ef7);
+  --dsl-g-accent-soft: color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint), transparent);
+  --dsl-g-hover: color-mix(in srgb, var(--dsw-alias-label-primary, #0f1115) 4%, transparent);
+  --dsl-g-hover-strong: color-mix(in srgb, var(--dsw-alias-label-primary, #0f1115) 8%, transparent);
+  --dsl-g-zebra: color-mix(in srgb, var(--dsw-alias-label-primary, #0f1115) 2.5%, transparent);
+
+  /* `--dsh-genui-surface` is the skin hook: a wallpaper/glass theme can pin
+     the surface once on `:root` and reach both cards and Portal overlays. */
+  --dsl-g-surface: var(--dsh-genui-surface, var(--dsw-alias-bg-layer-2,
+    var(--dsw-alias-bg-layer-1, var(--dsw-alias-markdown-code-block, #fff))));
+  --dsl-g-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.10), 0 8px 24px rgba(0, 0, 0, 0.06);
+
+  /* ── semantic text foreground & solid accent fill (WCAG 2.2 AA >= 4.5:1) ── */
+  --dsl-g-accent-fill: color-mix(in srgb, var(--dsl-g-accent) 84%, #0b1220);
+  --dsl-g-ink-on-accent: #ffffff;
+  --dsl-g-ink-accent: color-mix(in srgb, var(--dsl-g-accent) 78%, var(--dsw-alias-label-primary, #0f1115));
+  --dsl-g-ink-success: color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 56%, var(--dsw-alias-label-primary, #0f1115));
+  --dsl-g-ink-warn: color-mix(in srgb, var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, #dd8629)) 58%, var(--dsw-alias-label-primary, #0f1115));
+  --dsl-g-ink-danger: color-mix(in srgb, var(--dsw-alias-state-error-primary, #ec1313) 82%, var(--dsw-alias-label-primary, #0f1115));
+  --dsl-g-ink-muted: color-mix(in srgb, var(--dsw-alias-label-tertiary, #61666b) 70%, var(--dsw-alias-label-primary, #0f1115));
+}
+
+body[data-ds-dark-theme] {
+  --dsl-g-surface: var(--dsh-genui-surface, color-mix(in srgb, var(--dsw-alias-label-primary) 4%,
+    var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, var(--dsw-alias-markdown-code-block, transparent)))));
+  --dsl-g-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 24px rgba(0, 0, 0, 0.18);
+  --dsl-g-border-control: var(--dsw-alias-border-control, color-mix(in srgb, var(--dsw-alias-label-primary, #f9fafb) 42%, transparent));
+  --dsl-g-tint: 18%;
+  --dsl-g-tint-quiet: 12%;
+  --dsl-g-blocks-tint: 28%;
+  --dsl-g-blocks-fill: 28%;
+  --dsl-g-blocks-border: 50%;
+
+  /* Dark semantic inks: lifted toward primary label so 18% washes stay >= 4.5:1;
+     solid accent fill uses the lightened dark accent paired with dark ink. */
+  --dsl-g-accent-fill: var(--dsl-g-accent);
+  --dsl-g-ink-on-accent: #0b1220;
+  --dsl-g-ink-accent: color-mix(in srgb, var(--dsl-g-accent) 76%, var(--dsw-alias-label-primary, #f9fafb));
+  --dsl-g-ink-success: color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 68%, var(--dsw-alias-label-primary, #f9fafb));
+  --dsl-g-ink-warn: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #f59e0b) 74%, var(--dsw-alias-label-primary, #f9fafb));
+  --dsl-g-ink-danger: color-mix(in srgb, var(--dsw-alias-state-error-primary, #f25a5a) 62%, var(--dsw-alias-label-primary, #f9fafb));
+  --dsl-g-ink-muted: color-mix(in srgb, var(--dsw-alias-label-tertiary, #adb2b8) 88%, var(--dsw-alias-label-primary, #f9fafb));
+}

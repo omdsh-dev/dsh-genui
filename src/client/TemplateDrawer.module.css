@@ -43,7 +43,7 @@
 
 .catActive {
   border-color: var(--dsw-alias-state-business-primary, #4f8ef7);
-  color: var(--dsw-alias-state-business-primary, #4f8ef7);
+  color: var(--dsl-g-ink-accent, #2d5cc0);
   background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f8ef7) 14%, transparent);
 }
 
@@ -83,7 +83,7 @@
 
 .cardMeta {
   font-size: 11px;
-  color: var(--dsw-alias-label-tertiary, rgba(255, 255, 255, 0.45));
+  color: var(--dsl-g-ink-muted, rgba(255, 255, 255, 0.72));
 }
 
 .cardDesc {
@@ -128,7 +128,7 @@
 
 .try {
   border-color: var(--dsw-alias-state-business-primary, #4f8ef7);
-  color: var(--dsw-alias-state-business-primary, #4f8ef7);
+  color: var(--dsl-g-ink-accent, #2d5cc0);
   background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f8ef7) 14%, transparent);
 }
 

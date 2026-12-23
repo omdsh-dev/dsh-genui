@@ -11,6 +11,7 @@
 import { renderInline } from './inline.ts'
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
 import { sampleExpr } from './safe-math.ts'
+import './tokens.module.css'
 import css from './PlotBlock.module.css'
 import { useT } from './i18n/index.ts'
 
