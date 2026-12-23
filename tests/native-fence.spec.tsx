@@ -29,6 +29,7 @@ const SVG_RAW = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><t
 
 interface RegisteredHocEntry {
   readonly key: string
+  readonly id: string
   readonly inject?: (sessionId: SessionId) => NativeFenceInjected
   readonly Component: ComponentType<NativeFenceProps>
 }
@@ -104,14 +105,19 @@ function createMockHost(options: {
         }
       },
       register: (
-        opts: { name: string; key?: string; inject?: (sessionId: SessionId) => NativeFenceInjected },
+        opts: { name: string; key?: string; id?: string; inject?: (sessionId: SessionId) => NativeFenceInjected },
         Component: ComponentType<NativeFenceProps>,
       ) => {
-        if (opts.name === NATIVE_FENCE_SLOT && opts.key !== undefined) {
-          const entry: RegisteredHocEntry = { key: opts.key, inject: opts.inject, Component }
-          entries.set(opts.key, entry)
-          return () => {
-            if (entries.get(opts.key!) === entry) entries.delete(opts.key!)
+        if (opts.name === NATIVE_FENCE_SLOT) {
+          if (opts.id === undefined) {
+            throw new Error(`hoc slot "${opts.name}" requires options.id`)
+          }
+          if (opts.key !== undefined) {
+            const entry: RegisteredHocEntry = { key: opts.key, id: opts.id, inject: opts.inject, Component }
+            entries.set(opts.key, entry)
+            return () => {
+              if (entries.get(opts.key!) === entry) entries.delete(opts.key!)
+            }
           }
         }
         return () => {}
@@ -395,10 +401,12 @@ describe('DSH 0.3.0+ 原生 fence HOC 槽位双轨演进与官方 Sidechat', () 
     expect(getPanelSpec('main-1')?.title).toBe('主面板')
   })
 
-  it('双层防重渲染：原生槽位激活时 dom-fence 暂停普通代码块扫描但保留遗留标签文本；且 [data-genui-native-fence] 永远被排除', async () => {
+  it('双层防重渲染：原生槽位激活时 dom-fence 暂停 [data-chat-flow] 内普通代码块扫描但保留遗留标签与外部投影；且 [data-genui-native-fence] 永远被排除', async () => {
     const host = createMockHost({ declareNativeSlot: false })
     const gate = createNativeFenceGate(true)
 
+    const chatFlow = document.createElement('div')
+    chatFlow.setAttribute('data-chat-flow', '')
     const row = document.createElement('div')
     row.setAttribute('data-chat-anchor-key', '14:assistant-step5:0')
     row.setAttribute('data-chat-flow-kind', 'assistant-step')
@@ -410,7 +418,12 @@ describe('DSH 0.3.0+ 原生 fence HOC 槽位双轨演进与官方 Sidechat', () 
     const nativeInnerBlock = stockCodeBlock(TEXT_SPEC, 'dsh-ui')
     nativeWrapper.appendChild(nativeInnerBlock)
     row.append(ordinaryBlock, legacyTag, nativeWrapper)
-    document.body.appendChild(row)
+    chatFlow.appendChild(row)
+
+    const externalHost = document.createElement('section')
+    const externalBlock = stockCodeBlock(TEXT_SPEC, 'dsh-ui')
+    externalHost.appendChild(externalBlock)
+    document.body.append(chatFlow, externalHost)
 
     // hostFenceIndexOf 排除 [data-genui-native-fence] 内的代码块
     expect(hostFenceIndexOf(row, ordinaryBlock)).toBe(0)
@@ -421,12 +434,13 @@ describe('DSH 0.3.0+ 原生 fence HOC 槽位双轨演进与官方 Sidechat', () 
       await new Promise(resolve => setTimeout(resolve, 40))
     })
 
-    // 激活态下：普通代码块不被 dom-fence 接管，遗留 <dsh-ui> 标签文本仍正常接管
+    // 激活态下：[data-chat-flow] 内普通代码块不被 dom-fence 接管；遗留 <dsh-ui> 标签文本与外部投影仍正常接管
     expect(ordinaryBlock.hasAttribute('data-genui-rendered')).toBe(false)
     expect(legacyTag.hasAttribute('data-genui-rendered')).toBe(true)
+    expect(externalBlock.hasAttribute('data-genui-rendered')).toBe(true)
     expect(nativeInnerBlock.hasAttribute('data-genui-rendered')).toBe(false)
 
-    // 模拟槽位折叠（gate 切回 false）：dom-fence 恢复接管普通代码块，但仍绝不接管 [data-genui-native-fence] 内部块
+    // 模拟槽位折叠（gate 切回 false）：dom-fence 恢复接管 [data-chat-flow] 普通代码块，但仍绝不接管 [data-genui-native-fence] 内部块
     await act(async () => {
       gate.setActive(false)
       await new Promise(resolve => setTimeout(resolve, 40))
@@ -434,13 +448,14 @@ describe('DSH 0.3.0+ 原生 fence HOC 槽位双轨演进与官方 Sidechat', () 
     expect(ordinaryBlock.hasAttribute('data-genui-rendered')).toBe(true)
     expect(nativeInnerBlock.hasAttribute('data-genui-rendered')).toBe(false)
 
-    // 模拟槽位延迟声明/重新激活（gate 切回 true）：卸载普通代码块 DOM mount，保留遗留标签 mount
+    // 模拟槽位延迟声明/重新激活（gate 切回 true）：卸载 [data-chat-flow] 普通代码块 DOM mount，保留遗留标签与外部投影 mount
     await act(async () => {
       gate.setActive(true)
       await new Promise(resolve => setTimeout(resolve, 40))
     })
     expect(ordinaryBlock.hasAttribute('data-genui-rendered')).toBe(false)
     expect(legacyTag.hasAttribute('data-genui-rendered')).toBe(true)
+    expect(externalBlock.hasAttribute('data-genui-rendered')).toBe(true)
   })
 
   it('缺失 [data-chat-anchor-key] 时稳定态回退内容哈希 sourceId，并支持 NativeGenuiFence / NativeSvgFence 独立渲染', () => {

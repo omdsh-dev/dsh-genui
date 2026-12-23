@@ -579,63 +579,64 @@ function outermostSurfaceOf(node: Element | null): HTMLElement | null {
  * over the node that changed, and the fence can be that node (an unknown-class
  * surface appended to a row, a tag-text span in a wrapper that arrived whole).
  */
-function findFenceCandidates(scope: ParentNode = document, options: { includeScope?: boolean; tagTextOnly?: boolean } = {}): HTMLElement[] {
+function findFenceCandidates(scope: ParentNode = document, options: { includeScope?: boolean; skipChatFlowCodeBlocks?: boolean } = {}): HTMLElement[] {
   const self = options.includeScope === true && scope instanceof Element ? scope : null
+  const skipChatFlow = options.skipChatFlowCodeBlocks === true
   const surfaceOwners = new WeakMap<Element, Element | null>()
   const labels = new WeakMap<Element, 'dsh-ui' | 'svg' | null>()
   const seen = new Set<HTMLElement>()
   const out: HTMLElement[] = []
-  if (options.tagTextOnly !== true) {
-    const surfaces = codeBlockSurfaces(scope)
-    if (self !== null && (self.matches(CODE_BLOCK_SELECTORS)
-      || [...self.children].some(child => child.hasAttribute('data-code-block-content')))) {
-      surfaces.unshift(self as HTMLElement)
+  const surfaces = codeBlockSurfaces(scope)
+  if (self !== null && (self.matches(CODE_BLOCK_SELECTORS)
+    || [...self.children].some(child => child.hasAttribute('data-code-block-content')))) {
+    surfaces.unshift(self as HTMLElement)
+  }
+  for (const el of surfaces) {
+    if (seen.has(el)) continue
+    if (skipChatFlow && el.closest(CHAT_FLOW_ROOT) !== null) continue
+    const rejection = surfaceRejection(el, surfaceOwners)
+    if (rejection !== null) {
+      if (rejection === 'implausible' && infostringOf(el, labels) === 'dsh-ui') warnImplausibleSurface(el)
+      continue
     }
-    for (const el of surfaces) {
-      if (seen.has(el)) continue
-      const rejection = surfaceRejection(el, surfaceOwners)
-      if (rejection !== null) {
-        if (rejection === 'implausible' && infostringOf(el, labels) === 'dsh-ui') warnImplausibleSurface(el)
-        continue
-      }
-      out.push(el)
-      seen.add(el)
+    out.push(el)
+    seen.add(el)
+  }
+  const pres = [...scope.querySelectorAll<HTMLElement>('pre')]
+  if (self !== null && self.tagName === 'PRE') pres.unshift(self as HTMLElement)
+  // A scan rooted at a changed node has to reach a surface that IS that node,
+  // and `surfaceOf` stops at the scope boundary: move the boundary up one hop
+  // for this scan only. The three checks below are the shared gate's three
+  // verdicts applied to the `<pre>` instead of to the surface it resolves to.
+  const surfaceScope: ParentNode = self === null ? scope : self.parentElement ?? self
+  for (const pre of pres) {
+    // `<pre>` bodies inside a known surface were already handled by the
+    // selector pass. Walking up from them again would climb PAST their own
+    // (non-dsh-ui or dsh-ui) surface into a shared container — e.g. a
+    // markdown root holding both a dsh-ui fence and a python block — and
+    // the backstop would mislabel that whole container as a fence, hiding
+    // every other code block with it (issue #13).
+    if (closestCodeBlockSurface(pre, surfaceOwners) !== null
+      || pre.closest(SURFACE_EXCLUDES) !== null
+      || (skipChatFlow && pre.closest(CHAT_FLOW_ROOT) !== null)) continue
+    const surface = surfaceOf(pre, surfaceScope, labels)
+    if (surface === null) {
+      // Diagnose the issue #19 guard: a labeled ancestor that is NOT a code
+      // surface (prose/multiple code bodies) was skipped on purpose.
+      const rejected = implausibleLabeledAncestorOf(pre, surfaceScope, labels)
+      if (rejected !== null) warnImplausibleSurface(rejected)
+      continue
     }
-    const pres = [...scope.querySelectorAll<HTMLElement>('pre')]
-    if (self !== null && self.tagName === 'PRE') pres.unshift(self as HTMLElement)
-    // A scan rooted at a changed node has to reach a surface that IS that node,
-    // and `surfaceOf` stops at the scope boundary: move the boundary up one hop
-    // for this scan only. The three checks below are the shared gate's three
-    // verdicts applied to the `<pre>` instead of to the surface it resolves to.
-    const surfaceScope: ParentNode = self === null ? scope : self.parentElement ?? self
-    for (const pre of pres) {
-      // `<pre>` bodies inside a known surface were already handled by the
-      // selector pass. Walking up from them again would climb PAST their own
-      // (non-dsh-ui or dsh-ui) surface into a shared container — e.g. a
-      // markdown root holding both a dsh-ui fence and a python block — and
-      // the backstop would mislabel that whole container as a fence, hiding
-      // every other code block with it (issue #13).
-      if (closestCodeBlockSurface(pre, surfaceOwners) !== null
-        || pre.closest(SURFACE_EXCLUDES) !== null) continue
-      const surface = surfaceOf(pre, surfaceScope, labels)
-      if (surface === null) {
-        // Diagnose the issue #19 guard: a labeled ancestor that is NOT a code
-        // surface (prose/multiple code bodies) was skipped on purpose.
-        const rejected = implausibleLabeledAncestorOf(pre, surfaceScope, labels)
-        if (rejected !== null) warnImplausibleSurface(rejected)
-        continue
-      }
-      if (seen.has(surface)) continue
-      // Host DOM drift diagnostic: the fence renders (structural backstop),
-      // but the surface class is unknown to this build — warn once per
-      // renderer install so future drift is never silent again.
-      if (!driftWarned) {
-        driftWarned = true
-        console.warn('[dsh-genui] 围栏表面类名未被已知选择器命中（宿主 DOM 漂移），已按 label+pre 结构识别 dsh-ui 围栏')
-      }
-      out.push(surface)
-      seen.add(surface)
+    if (seen.has(surface) || (skipChatFlow && surface.closest(CHAT_FLOW_ROOT) !== null)) continue
+    // Host DOM drift diagnostic: the fence renders (structural backstop),
+    // but the surface class is unknown to this build — warn once per
+    // renderer install so future drift is never silent again.
+    if (!driftWarned) {
+      driftWarned = true
+      console.warn('[dsh-genui] 围栏表面类名未被已知选择器命中（宿主 DOM 漂移），已按 label+pre 结构识别 dsh-ui 围栏')
     }
+    out.push(surface)
+    seen.add(surface)
   }
   const spans = [...scope.querySelectorAll<HTMLElement>('span')]
   if (self !== null && self.tagName === 'SPAN') spans.unshift(self as HTMLElement)
@@ -963,8 +964,12 @@ export function installDomFenceRenderer(
     documentRows = undefined
   }
 
+  function isNativeCoveredCodeBlock(block: Element): boolean {
+    return nativeGate.isActive() && tagTextBodyOf(block) === null && block.closest(CHAT_FLOW_ROOT) !== null
+  }
+
   function discoverFenceCandidates(scope: ParentNode = document, options: { includeScope?: boolean } = {}): HTMLElement[] {
-    return findFenceCandidates(scope, { ...options, tagTextOnly: nativeGate.isActive() })
+    return findFenceCandidates(scope, { ...options, skipChatFlowCodeBlocks: nativeGate.isActive() })
   }
 
   function documentFenceIndex(block: Element): number {
@@ -1295,7 +1300,7 @@ export function installDomFenceRenderer(
 
   function renderBlock(block: HTMLElement): void {
     if (block.hasAttribute(PROCESSED)) return
-    if (nativeGate.isActive() && tagTextBodyOf(block) === null) return
+    if (isNativeCoveredCodeBlock(block)) return
     const row = rowOf(block)
     const settled = isSettled(block)
     const language = resolveFenceLanguage(block, candidate => sourceLanguages.get(candidate))
@@ -1408,7 +1413,7 @@ export function installDomFenceRenderer(
     // A mid-body text update: the outermost surface the node sits in — the
     // same candidate the scan would pick — plus the structural backstop for
     // hosts whose surface class this build does not know.
-    if (!nativeGate.isActive()) {
+    if (!nativeGate.isActive() || element.closest(CHAT_FLOW_ROOT) === null) {
       const context = element.closest(CODE_CONTEXT)
       if (context !== null) {
         const surface = outermostSurfaceOf(context)
@@ -1813,19 +1818,19 @@ export function installDomFenceRenderer(
     invalidateDocumentTopology()
     if (nativeGate.isActive()) {
       for (const block of Array.from(mounts.keys())) {
-        if (tagTextBodyOf(block) === null) unmountBlock(block)
+        if (isNativeCoveredCodeBlock(block)) unmountBlock(block)
       }
       for (const block of Array.from(diagnostics.keys())) {
-        if (tagTextBodyOf(block) === null) clearDiagnostic(block)
+        if (isNativeCoveredCodeBlock(block)) clearDiagnostic(block)
       }
       for (const block of Array.from(pendingCandidates)) {
-        if (tagTextBodyOf(block) === null) {
+        if (isNativeCoveredCodeBlock(block)) {
           pendingCandidates.delete(block)
           queuedCandidates.delete(block)
         }
       }
       for (const block of Array.from(awaitingSource)) {
-        if (tagTextBodyOf(block) === null) awaitingSource.delete(block)
+        if (isNativeCoveredCodeBlock(block)) awaitingSource.delete(block)
       }
       return
     }

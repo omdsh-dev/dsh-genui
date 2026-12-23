@@ -86,6 +86,7 @@ interface DynamicFenceSlotRegistry {
     options: {
       name: string
       key: string
+      id: string
       inject?: (sessionId: SessionId) => NativeFenceInjected
     },
     component: ComponentType<NativeFenceProps>,
@@ -353,11 +354,13 @@ export function installNativeFenceSlot(
     const disposeDshUi = slots.register!({
       name: NATIVE_FENCE_SLOT,
       key: 'dsh-ui',
+      id: '@changfenhuang/dsh-genui/fence/dsh-ui',
       inject: injectForSession,
     }, NativeGenuiFence)
     const disposeSvg = slots.register!({
       name: NATIVE_FENCE_SLOT,
       key: 'svg',
+      id: '@changfenhuang/dsh-genui/fence/svg',
       inject: injectForSession,
     }, NativeSvgFence)
     return () => {
