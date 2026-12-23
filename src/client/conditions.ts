@@ -24,7 +24,7 @@
  * @module conditions
  */
 import type { GenuiNode, GenuiWhen, GenuiSpec } from './spec.ts'
-import { isTableDetailReachable, tableRowsForDetails } from './table-details.ts'
+import { isTableRowDetailReachable, tableRowsForDetails } from './table-details.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
 
@@ -176,9 +176,12 @@ export function collectHiddenKeys(items: unknown, state: ConditionState): Readon
             })
             break
           case 'table':
-            node.details?.slice(0, tableRowsForDetails(node).length).forEach((detail, rowIndex) => {
-              if (detail !== null && isTableDetailReachable(node, rowIndex)) walk(detail, depth + 1)
-            })
+            if (Array.isArray(node.details)) {
+              const rows = tableRowsForDetails(node)
+              node.details.slice(0, rows.length).forEach((detail, rowIndex) => {
+                if (detail !== null && isTableRowDetailReachable(rows, rowIndex, node.types)) walk(detail, depth + 1)
+              })
+            }
             break
         }
       })

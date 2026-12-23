@@ -31,7 +31,7 @@ import { diagnoseUnknownGenuiFields } from './genui-runtime/diagnostics.ts'
 import type { GenuiDiagnostic } from './genui-runtime/diagnostics.ts'
 import { GENUI_LIMITS } from './genui-runtime/limits.ts'
 import { analyzeSubmissionRegistry } from './submission-registry.ts'
-import { isTableDetailReachable, prepareTableRows, tableRowsForDetails } from './table-details.ts'
+import { isTableRowDetailReachable, prepareTableRows, tableRowsForDetails } from './table-details.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
 import { color, enu, int, num, obj, opt, safeMediaSrc, str } from './genui-runtime/value-utils.ts'
 import { repairMap, validateMap } from './map-data.ts'
@@ -777,7 +777,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
       const details = rawDetails === undefined
         ? undefined
         : rows.map((_row, i) => {
-          if (!isTableDetailReachable({ columns, rows, types }, i)) return null
+          if (!isTableRowDetailReachable(rows, i, types)) return null
           const entry = repairItems(rawDetails[i], ctx, depth + 1)
           return entry.length === 0 ? null : entry
         })
@@ -1768,11 +1768,11 @@ export function countGenuiNodes(value: unknown, cap = Number.POSITIVE_INFINITY):
           if (lo !== undefined && typeof lo.type === 'string') walk([lo])
         }
       } else if (v.type === 'table' && Array.isArray(v.details)) {
-        const rowCount = tableRowsForDetails(v).length
-        for (let rowIndex = 0; rowIndex < Math.min(v.details.length, rowCount); rowIndex++) {
+        const rows = tableRowsForDetails(v)
+        for (let rowIndex = 0; rowIndex < Math.min(v.details.length, rows.length); rowIndex++) {
           if (count >= cap) return
           const detail = v.details[rowIndex]
-          if (Array.isArray(detail) && isTableDetailReachable(v, rowIndex)) walk(detail)
+          if (Array.isArray(detail) && isTableRowDetailReachable(rows, rowIndex, v.types)) walk(detail)
         }
       }
     }
@@ -1847,9 +1847,9 @@ function visitDeclaredGenuiNodes(
         walkNode(item, `${at}.items[${row}]`, depth + 1)
       }
     } else if (v.type === 'table' && Array.isArray(v.details)) {
-      const rowCount = tableRowsForDetails(v).length
-      for (let row = 0; row < Math.min(v.details.length, rowCount); row++) {
-        if (Array.isArray(v.details[row]) && isTableDetailReachable(v, row)) walk(v.details[row], `${at}.details[${row}]`, depth + 1)
+      const rows = tableRowsForDetails(v)
+      for (let row = 0; row < Math.min(v.details.length, rows.length); row++) {
+        if (Array.isArray(v.details[row]) && isTableRowDetailReachable(rows, row, v.types)) walk(v.details[row], `${at}.details[${row}]`, depth + 1)
       }
     }
   }
@@ -2690,12 +2690,11 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
         errors.push(`${at}.details must be an array aligned with rows`)
       }
       if (Array.isArray(v.details)) {
-        const table = { columns: v.columns, rows: v.rows, types: v.types }
-        const rowCount = tableRowsForDetails(table).length
-        if (v.details.length > rowCount) errors.push(`${at}.details must not contain more entries than rows`)
-        for (let i = 0; i < Math.min(v.details.length, rowCount); i++) {
+        const rows = tableRowsForDetails({ columns: v.columns, rows: v.rows, types: v.types })
+        if (v.details.length > rows.length) errors.push(`${at}.details must not contain more entries than rows`)
+        for (let i = 0; i < Math.min(v.details.length, rows.length); i++) {
           const detail = v.details[i]
-          if (detail === null || !isTableDetailReachable(table, i)) continue
+          if (detail === null || !isTableRowDetailReachable(rows, i, v.types)) continue
           if (!Array.isArray(detail)) {
             errors.push(`${at}.details[${i}] must be an array or null`)
             continue

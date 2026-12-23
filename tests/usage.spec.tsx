@@ -392,6 +392,105 @@ describe('card outcomes and distribution', () => {
     expect(JSON.stringify(fetch.mock.calls)).not.toContain('PRIVATE')
   })
 
+  it('auto-disconnects observers after actionable is recorded and reuses getComputedStyle per control', async () => {
+    const fetch = vi.fn((url, init) => request(url, init))
+    vi.stubGlobal('fetch', fetch)
+
+    const ioUnobserve = vi.fn()
+    const ioDisconnect = vi.fn()
+    const observations: Array<(entries: unknown[]) => void> = []
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(cb: (entries: unknown[]) => void) { observations.push(cb) }
+      observe() {}
+      unobserve(target: Element) { ioUnobserve(target) }
+      disconnect() { ioDisconnect() }
+    })
+
+    const moDisconnect = vi.fn()
+    const RealMutationObserver = globalThis.MutationObserver
+    let moCallback: MutationCallback | undefined
+    vi.stubGlobal('MutationObserver', class {
+      private inner: MutationObserver
+      constructor(cb: MutationCallback) {
+        moCallback = cb
+        this.inner = new RealMutationObserver(cb)
+      }
+      observe(target: Node, options?: MutationObserverInit) { this.inner.observe(target, options) }
+      disconnect() {
+        moDisconnect()
+        this.inner.disconnect()
+      }
+      takeRecords() { return this.inner.takeRecords() }
+    })
+
+    dispose = installUsage()
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    moDisconnect.mockClear()
+    ioDisconnect.mockClear()
+    ioUnobserve.mockClear()
+
+    const context = { streamed: false, sessionId: 'LIFECYCLE', source: { id: 'LIFECYCLE', order: [2, 0, 0] as const } }
+    const spec = { items: [{ type: 'quiz', question: 'Q?', options: [{ label: 'OPT_A', correct: true }, { label: 'OPT_B' }] }] }
+    render(<>{renderResolvedFenceNode(JSON.stringify(spec), 'lifecycle', context)}</>)
+
+    const button = screen.getByRole('button', { name: /OPT_A/ }) as HTMLButtonElement
+    const cardRoot = button.closest('[data-genui-artifact]')!
+    const show = (target: Element) => observations.at(-1)!([{ target, isIntersecting: true, intersectionRatio: 1 }])
+
+    // 1. Card becomes visible while button is disabled: unobserve card root, keep observers active.
+    button.disabled = true
+    show(cardRoot)
+    show(button)
+    expect(ioUnobserve).toHaveBeenCalledWith(cardRoot)
+    expect(ioDisconnect).not.toHaveBeenCalled()
+    expect(moDisconnect).not.toHaveBeenCalled()
+
+    // 2. Enable button and verify usable() calls getComputedStyle once per control check, then disconnects.
+    const styleSpy = vi.spyOn(window, 'getComputedStyle')
+    const qsaSpy = vi.spyOn(cardRoot, 'querySelectorAll')
+    styleSpy.mockClear()
+    qsaSpy.mockClear()
+
+    button.disabled = false
+    show(button)
+
+    expect(styleSpy).toHaveBeenCalledTimes(1)
+    expect(ioDisconnect).toHaveBeenCalledTimes(1)
+    expect(moDisconnect).toHaveBeenCalledTimes(1)
+
+    // 3. Subsequent subtree mutations & visibilitychange trigger zero style or DOM queries.
+    styleSpy.mockClear()
+    qsaSpy.mockClear()
+
+    for (let i = 0; i < 20; i++) {
+      const span = document.createElement('span')
+      span.textContent = `m-${i}`
+      cardRoot.appendChild(span)
+    }
+    moCallback?.([], {} as MutationObserver)
+    document.dispatchEvent(new Event('visibilitychange'))
+
+    expect(styleSpy).not.toHaveBeenCalled()
+    expect(qsaSpy).not.toHaveBeenCalled()
+
+    // 4. Interaction and quiz result tracking remain unaffected after observers disconnect.
+    fireEvent.click(button)
+    await flushUsage()
+    const data = await rows()
+    expect(Object.fromEntries(data.map(r => [r.metric, r.count]))).toMatchObject({
+      'card.viewed': 1,
+      'effect.visible': 1,
+      'effect.actionable': 1,
+      'effect.used': 1,
+      'card.interacted': 1,
+      'effect.result': 1,
+      'outcome.quiz': 1,
+    })
+
+    styleSpy.mockRestore()
+    qsaSpy.mockRestore()
+  })
+
   it('observes a distribution only when sharing, once per installation day and version', async () => {
     vi.useFakeTimers()
     store.close()

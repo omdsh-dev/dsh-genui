@@ -1,6 +1,34 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+
+const { readFileSpy, fromMarkdownSpy } = vi.hoisted(() => ({
+  readFileSpy: vi.fn(),
+  fromMarkdownSpy: vi.fn(),
+}))
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  readFileSpy.mockImplementation(actual.readFile)
+  const mocked = {
+    ...actual,
+    readFile: readFileSpy,
+  }
+  return {
+    ...mocked,
+    default: mocked,
+  }
+})
+
+vi.mock('mdast-util-from-markdown', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('mdast-util-from-markdown')>()
+  fromMarkdownSpy.mockImplementation(actual.fromMarkdown)
+  return {
+    ...actual,
+    fromMarkdown: fromMarkdownSpy,
+  }
+})
+
 import { Context } from '@deepseek-ai/cordis'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
@@ -685,5 +713,76 @@ describe('genui:fence section', () => {
 
     await genui.dispose()
     expect(replacementRoutes.size).toBe(0)
+  })
+})
+
+describe('bundled skill caching and AST reference reuse', () => {
+  it('skips fromMarkdown and reads disk once across repeated assemblies in full and compact modes', async () => {
+    vi.resetModules()
+    const freshGenUI = await import('../src/plugin/index.ts')
+    readFileSpy.mockClear()
+    fromMarkdownSpy.mockClear()
+
+    for (const skillMode of ['full', 'compact'] as const) {
+      const ctx = new Context()
+      await ctx.plugin(SystemPrompt)
+      await ctx.plugin(SkillRegistry)
+      const loader = { name: 'skill', parameters: { type: 'object', properties: { name: { type: 'string' } } }, output: { schema: { type: 'object', properties: { content: { type: 'string' } } } } }
+      const definitions = new Map<string, { name: string }>([['skill', loader]])
+      ctx.provide('tools', {
+        register: (tool: { name: string }) => {
+          definitions.set(tool.name, tool)
+          return () => { definitions.delete(tool.name) }
+        },
+        get: (name: string) => definitions.get(name),
+        getAll: () => [...definitions.values()].map(tool => ({ name: tool.name })),
+      } as never)
+      await ctx.plugin(freshGenUI, { skillMode })
+
+      for (let i = 0; i < 4; i++) {
+        const assembly = await ctx.systemPrompt.assemble({})
+        expect(assembly.sections.find(section => section.name === 'genui:reference')?.text).toBe('')
+        expect(assembly.sections.find(section => section.name === 'genui:fence')?.text).toContain('call the skill tool')
+      }
+    }
+
+    expect(fromMarkdownSpy).not.toHaveBeenCalled()
+    expect(readFileSpy.mock.calls.filter(call => String(call[0]).endsWith('SKILL.md'))).toHaveLength(1)
+    expect(readFileSpy.mock.calls.filter(call => String(call[0]).endsWith('SKILL.compact.md'))).toHaveLength(1)
+  })
+
+  it('parses bundled SKILL.md AST at most once when an older custom user skill overrides it across turns', async () => {
+    vi.resetModules()
+    const freshGenUI = await import('../src/plugin/index.ts')
+    fromMarkdownSpy.mockClear()
+
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(SkillRegistry)
+    const candidate = { name: 'genui', description: 'User GenUI guidance', invocation: { modelInvocable: true, userInvocable: true }, source: 'user-dsh', provider: 'test-user', rank: 0, locator: 'user-genui' }
+    ctx.skills.registerProvider(() => ({ name: 'test-user', list: async () => [candidate], get: async () => ({ ...candidate, content: 'Old user skill without computed or map.' }) }))
+    const loader = { name: 'skill', parameters: { type: 'object', properties: { name: { type: 'string' } } }, output: { schema: { type: 'object', properties: { content: { type: 'string' } } } } }
+    const definitions = new Map<string, { name: string }>([['skill', loader]])
+    ctx.provide('tools', {
+      register: (tool: { name: string }) => {
+        definitions.set(tool.name, tool)
+        return () => { definitions.delete(tool.name) }
+      },
+      get: (name: string) => definitions.get(name),
+      getAll: () => [...definitions.values()].map(tool => ({ name: tool.name })),
+    } as never)
+    await ctx.plugin(freshGenUI, { skillMode: 'full' })
+
+    const first = await ctx.systemPrompt.assemble({})
+    const second = await ctx.systemPrompt.assemble({})
+    const third = await ctx.systemPrompt.assemble({})
+
+    const ref1 = first.sections.find(section => section.name === 'genui:reference')?.text
+    const ref2 = second.sections.find(section => section.name === 'genui:reference')?.text
+    const ref3 = third.sections.find(section => section.name === 'genui:reference')?.text
+    expect(ref1).toContain('shownPeople')
+    expect(ref2).toBe(ref1)
+    expect(ref3).toBe(ref1)
+    expect(fromMarkdownSpy).toHaveBeenCalledTimes(1)
   })
 })
