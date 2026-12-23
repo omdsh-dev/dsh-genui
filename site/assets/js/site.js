@@ -152,12 +152,26 @@ const I18N = (() => {
 })();
 
 /* ----------------------------------------------------------- copy helper -- */
+let statusAnnounceTimer = 0;
+
+function announceStatus(message) {
+  const region = $('[data-live-status]');
+  if (!region || !message) return;
+  clearTimeout(statusAnnounceTimer);
+  region.textContent = '';
+  statusAnnounceTimer = setTimeout(() => {
+    region.textContent = message;
+  }, 20);
+}
+
 function markCopied(button) {
+  const copiedText = I18N.lang === 'en' ? 'Copied' : '已复制';
   const label = button.querySelector('[data-copy-label]');
   if (label && !label.classList.contains('sr-only')) {
     if (label.dataset.original === undefined) label.dataset.original = label.textContent;
-    label.textContent = I18N.lang === 'en' ? 'Copied' : '已复制';
+    label.textContent = copiedText;
   }
+  announceStatus(copiedText);
   button.classList.add('is-copied');
   clearTimeout(button._copyTimer);
   button._copyTimer = setTimeout(() => {
@@ -188,6 +202,52 @@ function initCopy() {
   });
 }
 
+/* -------------------------------------------- ARIA tablist keyboard helper -- */
+function initTablist(container, options = {}) {
+  if (!container || container._tablistInit) return null;
+  const selector = options.selector || '[role="tab"]';
+  const tabs = [...container.querySelectorAll(selector)];
+  if (!tabs.length) return null;
+  container._tablistInit = true;
+
+  function activeTab() {
+    return tabs.find((t) => t.getAttribute('aria-selected') === 'true') || tabs[0];
+  }
+
+  function syncTabState(selected) {
+    const current = selected || activeTab();
+    tabs.forEach((t) => {
+      const isSelected = t === current;
+      t.setAttribute('aria-selected', String(isSelected));
+      t.setAttribute('tabindex', isSelected ? '0' : '-1');
+    });
+    return current;
+  }
+
+  syncTabState(activeTab());
+
+  container.addEventListener('keydown', (event) => {
+    const currentIndex = tabs.indexOf(document.activeElement);
+    if (currentIndex === -1) return;
+
+    let nextIndex = -1;
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = tabs.length - 1;
+    else return;
+
+    event.preventDefault();
+    const nextTab = tabs[nextIndex];
+    syncTabState(nextTab);
+    nextTab.focus();
+    if (typeof options.onSelect === 'function') options.onSelect(nextTab);
+    else nextTab.click();
+  });
+
+  return { activeTab, syncTabState };
+}
+
 /* --------------------------------- sliding pill tabs (transitions.dev 16) -- */
 function initSlidingTabs(bar) {
   if (!bar || bar._slidingInit) return;
@@ -196,8 +256,13 @@ function initSlidingTabs(bar) {
   if (!pill || !tabs.length) return;
   bar._slidingInit = true;
 
+  const isTablist = bar.getAttribute('role') === 'tablist';
+
   function activeTab() {
-    return tabs.find((t) => t.getAttribute('aria-selected') === 'true') || tabs[0];
+    if (isTablist) {
+      return tabs.find((t) => t.getAttribute('aria-selected') === 'true') || tabs[0];
+    }
+    return tabs.find((t) => t.getAttribute('aria-current') === 'location') || tabs[0];
   }
 
   function moveTo(tab, animate) {
@@ -217,8 +282,31 @@ function initSlidingTabs(bar) {
 
   function activateTab(tab, animate = true) {
     if (!tab) return;
-    tabs.forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+    if (isTablist) {
+      tabs.forEach((t) => {
+        const isSelected = t === tab;
+        t.setAttribute('aria-selected', String(isSelected));
+        t.setAttribute('tabindex', isSelected ? '0' : '-1');
+      });
+    } else {
+      tabs.forEach((t) => {
+        if (t === tab) t.setAttribute('aria-current', 'location');
+        else t.removeAttribute('aria-current');
+      });
+    }
     moveTo(tab, animate);
+  }
+
+  if (isTablist) {
+    initTablist(bar, {
+      selector: '.t-tab',
+      onSelect: (tab) => {
+        activateTab(tab, true);
+        tab.click();
+      },
+    });
+  } else {
+    activateTab(activeTab(), false);
   }
 
   tabs.forEach((tab) => {
@@ -232,6 +320,193 @@ function initSlidingTabs(bar) {
     document.fonts.ready.then(() => moveTo(activeTab(), false));
   }
   window.addEventListener('resize', () => moveTo(activeTab(), false));
+}
+
+/* ---------------------------------- shared overlay inert & focus manager -- */
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+const openOverlayStack = [];
+let overlayKeyListenerBound = false;
+
+function getFocusableElements(root) {
+  if (!root) return [];
+  return [...root.querySelectorAll(FOCUSABLE_SELECTOR)].filter((el) => {
+    if (el.closest('[inert], [hidden], [aria-hidden="true"]')) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    return true;
+  });
+}
+
+function bindOverlayKeyListener() {
+  if (overlayKeyListenerBound) return;
+  overlayKeyListenerBound = true;
+
+  document.addEventListener('keydown', (event) => {
+    if (!openOverlayStack.length) return;
+
+    if (event.key === 'Escape') {
+      const target =
+        [...openOverlayStack].reverse().find((ctrl) => ctrl.el.contains(document.activeElement)) ||
+        openOverlayStack[openOverlayStack.length - 1];
+      if (!target) return;
+      event.preventDefault();
+      if (typeof target.onEscape === 'function') target.onEscape();
+      else target.close();
+      return;
+    }
+
+    if (event.key === 'Tab') {
+      const modalCtrl = [...openOverlayStack].reverse().find((ctrl) => ctrl.modal);
+      if (!modalCtrl) return;
+      const focusables = getFocusableElements(modalCtrl.el);
+      if (!focusables.length) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !modalCtrl.el.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !modalCtrl.el.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+  });
+}
+
+function createOverlayController(overlay, options = {}) {
+  if (!overlay) return null;
+  bindOverlayKeyListener();
+
+  const modal = Boolean(options.modal);
+  let isOpen = false;
+  let previousFocus = null;
+  let inertedTargets = [];
+
+  function resolveElementOption(opt) {
+    if (typeof opt === 'function') return opt();
+    if (typeof opt === 'string') return overlay.querySelector(opt);
+    return opt || null;
+  }
+
+  function resolveBackgroundTargets() {
+    if (!modal || !options.backgroundTargets) return [];
+    const list = typeof options.backgroundTargets === 'function' ? options.backgroundTargets() : options.backgroundTargets;
+    const elements = [];
+    for (const item of list || []) {
+      if (typeof item === 'string') {
+        document.querySelectorAll(item).forEach((el) => {
+          if (el && el !== overlay && !el.contains(overlay)) elements.push(el);
+        });
+      } else if (item && item !== overlay && !item.contains(overlay)) {
+        elements.push(item);
+      }
+    }
+    return elements;
+  }
+
+  function setClosedAttributes() {
+    overlay.inert = true;
+    overlay.setAttribute('aria-hidden', 'true');
+  }
+
+  function open(openOpts = {}) {
+    if (!isOpen) {
+      const active = openOpts.trigger || document.activeElement;
+      if (active && active instanceof HTMLElement && !overlay.contains(active) && active !== document.body) {
+        previousFocus = active;
+      } else {
+        previousFocus = null;
+      }
+    }
+
+    overlay.inert = false;
+    overlay.removeAttribute('inert');
+    overlay.setAttribute('aria-hidden', 'false');
+
+    if (modal && !isOpen) {
+      inertedTargets = [];
+      resolveBackgroundTargets().forEach((el) => {
+        if (!el.inert) {
+          el.inert = true;
+          inertedTargets.push(el);
+        }
+      });
+    }
+
+    if (!isOpen) {
+      isOpen = true;
+      openOverlayStack.push(controller);
+    }
+
+    if (openOpts.focus !== false) {
+      const target = resolveElementOption(options.initialFocus) || getFocusableElements(overlay)[0];
+      if (target && typeof target.focus === 'function') {
+        target.focus();
+      }
+    }
+  }
+
+  function close(closeOpts = {}) {
+    const stackIdx = openOverlayStack.indexOf(controller);
+    if (stackIdx !== -1) openOverlayStack.splice(stackIdx, 1);
+
+    const wasOpen = isOpen;
+    isOpen = false;
+    setClosedAttributes();
+
+    if (inertedTargets.length) {
+      inertedTargets.forEach((el) => {
+        el.inert = false;
+        el.removeAttribute('inert');
+      });
+      inertedTargets = [];
+    }
+
+    if (wasOpen && closeOpts.restoreFocus !== false) {
+      const fallback = resolveElementOption(options.returnFocus);
+      const target =
+        previousFocus && previousFocus.isConnected && !previousFocus.closest('[inert]')
+          ? previousFocus
+          : fallback;
+      previousFocus = null;
+      if (target && typeof target.focus === 'function') {
+        target.focus();
+      }
+    } else {
+      previousFocus = null;
+    }
+  }
+
+  const controller = {
+    el: overlay,
+    modal,
+    onEscape: options.onEscape,
+    open,
+    close,
+    get isOpen() {
+      return isOpen;
+    },
+  };
+
+  if (options.initialClosed !== false) {
+    setClosedAttributes();
+  }
+
+  return controller;
 }
 
 /* ---------------------------- Geometry-exact Single-Element Scroll Morph -- */
@@ -352,7 +627,10 @@ function initScrollDock() {
 }
 
 window.__SITE_MARK_COPIED__ = markCopied;
+window.__SITE_ANNOUNCE__ = announceStatus;
+window.__INIT_TABLIST__ = initTablist;
 window.__INIT_SLIDING_TABS__ = initSlidingTabs;
+window.__CREATE_OVERLAY_CONTROLLER__ = createOverlayController;
 
 document.addEventListener('DOMContentLoaded', () => {
   THEME.init();
