@@ -9,8 +9,13 @@
  * @module @changfenhuang/dsh-genui/client/blocks/diagram
  */
 import { renderInline } from '../../inline.ts'
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import css from '../../GenuiBlock.module.css'
+import zoomCss from '../mermaid-zoom.module.css'
+import { MermaidZoomDialog } from '../mermaid-zoom.tsx'
+import { exportSvgElementAsPng, exportSvgElementAsSvg } from '../chart-export.ts'
+import { useCardResult } from '../../card-result.ts'
+import { track } from '../../usage.ts'
 import type { GenuiDiagram } from '../../spec.ts'
 import type { AnswersState } from '../state.ts'
 import { GENUI_LIMITS } from '../../genui-runtime/index.ts'
@@ -221,6 +226,10 @@ function nextUid(): string {
 /** 渲染可选择的图解，并通过共享字段保存所选节点。 */
 export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: AnswersState | undefined }) {
   const uid = useMemo(nextUid, [])
+  const outcome = useCardResult()
+  const svgRef = useRef<SVGSVGElement | null>(null)
+  const [zoomed, setZoomed] = useState(false)
+  const [zoomHtml, setZoomHtml] = useState('')
   const [localSelection, setLocalSelection] = useState<{ scope: string | undefined; id: string }>({ scope: node.id, id: '' })
   const storedSelection = node.id === undefined ? undefined : answers?.fields[node.id]
   const scopedSelection = localSelection.scope === node.id ? localSelection.id : ''
@@ -293,14 +302,40 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
   const legendH = 24 + legendRows * LEGEND_ROW_H
   const canvasH = contentH + legendH + 12
 
+  const openZoom = useCallback(() => {
+    const svg = svgRef.current
+    if (svg === null) return
+    setZoomHtml(svg.outerHTML)
+    setZoomed(true)
+    track('chart.zoom')
+  }, [])
+  const exportSvg = useCallback(() => {
+    const svg = svgRef.current
+    const ok = svg !== null && exportSvgElementAsSvg(svg, node.title ?? node.kind ?? 'diagram')
+    track(ok ? 'export.svg' : 'export.svg_failed')
+    if (ok) outcome('export')
+  }, [node.title, node.kind, outcome])
+  const exportPng = useCallback(async () => {
+    const svg = svgRef.current
+    const ok = svg !== null && await exportSvgElementAsPng(svg, node.title ?? node.kind ?? 'diagram')
+    track(ok ? 'export.png' : 'export.png_failed')
+    if (ok) outcome('export')
+  }, [node.title, node.kind, outcome])
+
   return (
-    <figure className="genui-diagram" data-genui-diagram>
+    <figure className={`genui-diagram ${zoomCss.chartBox}`} data-genui-diagram>
       {node.title !== undefined && (
         <figcaption id={captionId} style={{ fontFamily: 'inherit', fontSize: 'var(--dsl-g-font-h3)', fontWeight: 600, lineHeight: 1.4, marginBottom: 10, color: palette.ink }}>
           {renderInline(node.title)}
         </figcaption>
       )}
+      <div className={zoomCss.chartActions}>
+        <button type="button" className={zoomCss.chartActionBtn} aria-label={t('block.chartExportSvg')} onClick={exportSvg}>SVG</button>
+        <button type="button" className={zoomCss.chartActionBtn} aria-label={t('block.chartExportPng')} onClick={() => void exportPng()}>PNG</button>
+        <button type="button" className={zoomCss.chartActionBtn} aria-label={t('block.chartZoomOpen')} aria-haspopup="dialog" onClick={openZoom}>⤢</button>
+      </div>
       <svg
+        ref={svgRef}
         role="group"
         aria-labelledby={titleId}
         aria-describedby={descId}
@@ -374,6 +409,14 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
           )}
         </section>
       )}
+      <MermaidZoomDialog
+        html={zoomHtml}
+        title={node.title ?? t('block.chartZoomTitle')}
+        open={zoomed}
+        onClose={() => setZoomed(false)}
+        onExportSvg={exportSvg}
+        onExportPng={exportPng}
+      />
     </figure>
   )
 }

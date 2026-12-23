@@ -1,11 +1,62 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { getLocale, t } from '../i18n/index.ts'
 import { renderInline } from '../inline.ts'
 import { GENUI_LIMITS } from '../genui-runtime/limits.ts'
+import { genuiVisualHtml } from '../media-overrides.ts'
+import { MAX_STANDALONE_VISUAL_BYTES } from '../artifact/media.ts'
 import type { GenuiVisual } from '../spec.ts'
 import { buildVisualDocument, VISUAL_BRIDGE } from './visual-document.ts'
 import blockCss from '../GenuiBlock.module.css'
 import css from './visual.module.css'
+
+function VisualFileFrame({ src, title }: { src: string; title: string }) {
+  const embedded = genuiVisualHtml(src)
+  const [state, setState] = useState<{ status: 'loading' | 'ready' | 'degraded'; html?: string }>(
+    () => embedded !== undefined ? { status: 'ready', html: embedded } : { status: 'loading' },
+  )
+
+  useEffect(() => {
+    if (embedded !== undefined) {
+      setState({ status: 'ready', html: embedded })
+      return
+    }
+    let alive = true
+    const load = async (): Promise<void> => {
+      try {
+        const base = new URL(document.baseURI)
+        const url = new URL(src, base)
+        if (url.protocol !== base.protocol || url.host !== base.host) {
+          if (alive) setState({ status: 'degraded' })
+          return
+        }
+        const response = await fetch(url.href, { credentials: 'same-origin' })
+        if (!response.ok) {
+          if (alive) setState({ status: 'degraded' })
+          return
+        }
+        const bytes = new Uint8Array(await response.arrayBuffer())
+        if (bytes.byteLength > MAX_STANDALONE_VISUAL_BYTES) {
+          if (alive) setState({ status: 'degraded' })
+          return
+        }
+        const html = new TextDecoder().decode(bytes)
+        if (alive) setState(html.trim() ? { status: 'ready', html } : { status: 'degraded' })
+      } catch {
+        if (alive) setState({ status: 'degraded' })
+      }
+    }
+    void load()
+    return () => { alive = false }
+  }, [src, embedded])
+
+  if (state.status === 'ready' && state.html !== undefined) {
+    return <VisualFrame key={state.html} html={state.html} title={title} />
+  }
+  if (state.status === 'loading') {
+    return <div className={blockCss.echartHint}>{t('block.visualLoading')}</div>
+  }
+  return <div role="status" data-genui-visual-degraded>{t('block.visualOfflineNotice')}</div>
+}
 
 function VisualFrame({ html, title }: { html: string; title: string }) {
   const frameRef = useRef<HTMLIFrameElement>(null)
@@ -57,10 +108,13 @@ function VisualFrame({ html, title }: { html: string; title: string }) {
 }
 
 export function VisualNode({ node }: { node: GenuiVisual }) {
+  const title = node.title || t('block.visualLabel')
   return <div data-genui-visual>
     {node.title && <div className={blockCss.echartTitle}>{renderInline(node.title)}</div>}
     {typeof node.html === 'string' && node.html.length <= GENUI_LIMITS.maxCode && node.html.trim()
-      ? <VisualFrame key={node.html} html={node.html} title={node.title || t('block.visualLabel')} />
-      : <div role="alert">{t('block.visualInvalid', { max: GENUI_LIMITS.maxCode })}</div>}
+      ? <VisualFrame key={node.html} html={node.html} title={title} />
+      : typeof node.src === 'string' && node.src.trim()
+        ? <VisualFileFrame key={node.src} src={node.src} title={title} />
+        : <div role="alert">{t('block.visualInvalid', { max: GENUI_LIMITS.maxCode })}</div>}
   </div>
 }

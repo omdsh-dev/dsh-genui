@@ -298,11 +298,17 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   ctx.effect(() => () => usage.close(), 'dsh-genui: usage store')
   installDshGoNative(ctx, fenceSectionEnabled, usage.count)
   const qrCfg = live()
-  const qrStore = new QrScanTokenStore(qrCfg.qrScanTtlMs ?? DEFAULT_QR_SCAN_TTL_MS)
-  const qrPublicOrigin = qrCfg.publicOrigin === '' ? undefined : normalizePublicOrigin(qrCfg.publicOrigin)
+  // Validate initial static publicOrigin eagerly (preserves startup diagnostics),
+  // while reading live() on each mint so volatile settings hot-reload without remounting.
+  if (qrCfg.publicOrigin !== '') normalizePublicOrigin(qrCfg.publicOrigin)
+  const qrStore = new QrScanTokenStore(() => live().qrScanTtlMs ?? DEFAULT_QR_SCAN_TTL_MS)
   const qrDeps = {
     store: qrStore,
-    ...(qrPublicOrigin === undefined ? {} : { publicOrigin: qrPublicOrigin }),
+    publicOrigin: (): string | undefined => {
+      const raw = live().publicOrigin
+      if (!raw) return undefined
+      try { return normalizePublicOrigin(raw) } catch { return undefined }
+    },
     agentIdOf: (sessionId: string): string | undefined => {
       const agents = ctx.get('agents') as { get?(id: string): { id?: string } | undefined } | undefined
       const agent = agents?.get?.(sessionId)
@@ -336,9 +342,29 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
     interpolate: false,
     text: () => FENCE_PLACEHOLDER,
   })
+  let configFlagDay = ''
+  const seenConfigFlags = new Set<string>()
+  const recordConfigFlags = (cfg: ReturnType<typeof live>): void => {
+    const day = new Date().toISOString().slice(0, 10)
+    if (day !== configFlagDay) {
+      configFlagDay = day
+      seenConfigFlags.clear()
+    }
+    const fenceKey = cfg.fenceSection === false
+      ? 'config.fence.false' as const
+      : `config.fence.${cfg.fenceSection}` as const
+    const skillKey = `config.skill.${cfg.skillMode}` as const
+    for (const key of [fenceKey, skillKey] as const) {
+      if (!seenConfigFlags.has(key)) {
+        seenConfigFlags.add(key)
+        usage.count(key)
+      }
+    }
+  }
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const assembly = await next()
     const cfg = live()
+    recordConfigFlags(cfg)
     const skills = ctx.reflect.get('skills') as SkillRegistry | undefined
     const tools = ctx.reflect.get('tools') as (Pick<ToolRuntime, 'get'> & {
       /** Host 0.2.3-alpha.3 replaced `schemas()` with `getAll()`. */

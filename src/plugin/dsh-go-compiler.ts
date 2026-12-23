@@ -6,15 +6,145 @@ import { tableCellText, tableToCsv, tableToMarkdown } from '../client/table-expo
 import { nativeSubmission } from './dsh-go-submission.ts'
 import { isGroupedMultiChoice } from '../client/submission-registry.ts'
 import { X_POST_LIMIT, linkedInFold, xCharStatus } from '../client/social-text.ts'
+import { isHostMetric, type CountHost, type NativeUnsupportedReason } from '../shared/usage.ts'
 import { emptyNativeState } from './dsh-go-types.ts'
 import type { NativeState, NativeView } from './dsh-go-types.ts'
 
 export type NativeSurface = 'tool' | 'fence' | 'panel'
 export interface NativeAction { node: GenuiNode; key: string; kind?: 'tab' | 'accordion' | 'reset' | 'choices-submit' }
+export interface NativeDegradation {
+  key: string
+  kind: 'unmapped' | 'unsupported'
+  componentType?: string
+  reason?: NativeUnsupportedReason
+  blocking: boolean
+}
 export const nativeIdentity = (spec: GenuiSpec): string => createHash('sha256').update(JSON.stringify(spec)).digest('hex').slice(0,24)
 const text = (value: string): NativeView => ({ type:'text',text:value })
 const stack = (children: NativeView[]): NativeView => ({ type:'stack',children })
 const tone = (value: string | undefined): string | undefined => ({success:'good',warning:'warn',error:'bad',danger:'bad'} as Record<string,string>)[value ?? ''] ?? value
+
+/** Record closed-vocabulary native compilation degradation counters. */
+export function reportNativeDegradations(degradations: readonly NativeDegradation[], count?: CountHost): void {
+  if (!count || !degradations.length) return
+  for (const d of degradations) {
+    if (d.kind === 'unmapped' && d.componentType) {
+      const metric = `native.unmapped.${d.componentType}`
+      if (isHostMetric(metric)) count(metric)
+    } else if (d.kind === 'unsupported' && d.reason) {
+      const metric = `native.unsupported.${d.reason}`
+      if (isHostMetric(metric)) count(metric)
+    }
+  }
+}
+
+const UNSUPPORTED_MESSAGES: Record<NativeUnsupportedReason, { zh: string; en: string }> = {
+  options_limit: {
+    zh: '选项过多或含重复/换行，请在网页版查看完整选项',
+    en: 'too many options or unsupported labels — open in the web client',
+  },
+  panel_only: {
+    zh: '此交互请打开 GenUI 原生面板',
+    en: 'use the GenUI native panel for this interaction',
+  },
+  table_details_or_graphic: {
+    zh: '展开明细或图形列请在网页版查看',
+    en: 'view expandable details or graphic columns in the web client',
+  },
+  table_cell_value: {
+    zh: '表格包含原生端暂不支持的复杂单元格，请在网页版查看',
+    en: 'table contains complex cells — open in the web client',
+  },
+  chart_stacked: {
+    zh: '堆叠图表请在网页版查看',
+    en: 'stacked charts are available in the web client',
+  },
+  chart_labels_or_values: {
+    zh: '图表含重复标签或非数值数据，请在网页版查看',
+    en: 'chart has duplicate labels or unsupported values — open in the web client',
+  },
+  chart_multiple_donut: {
+    zh: '多序列环形图请在网页版查看',
+    en: 'multi-series donut charts are available in the web client',
+  },
+  choices_none_selectable: {
+    zh: '没有可选项',
+    en: 'no selectable option remains',
+  },
+  tabs_limit: {
+    zh: '标签页超过 8 个，请在网页版查看全部标签',
+    en: 'more than 8 tabs — open in the web client',
+  },
+  accordion_limit: {
+    zh: '折叠项超过 8 个，请在网页版查看全部内容',
+    en: 'more than 8 accordion items — open in the web client',
+  },
+  copy_empty: {
+    zh: '没有可复制的内容',
+    en: 'no content to copy',
+  },
+  clipboard_limit: {
+    zh: '内容超出原生剪贴板容量，请在网页版复制',
+    en: 'content exceeds native clipboard limit — copy in the web client',
+  },
+  link_invalid: {
+    zh: '链接格式不支持原生跳转，请在网页版打开',
+    en: 'link cannot be opened natively — open in the web client',
+  },
+  image_unsupported: {
+    zh: '外链或大图暂不支持原生展示，请在网页版查看',
+    en: 'external or large image — view in the web client',
+  },
+  submit_unsupported_input: {
+    zh: '此表单需要原生界面尚未提供的输入项',
+    en: 'this form requires an input the native App does not provide',
+  },
+  visual_web_only: {
+    zh: '请在网页版对话中查看自由展示区',
+    en: 'open this visual in the web conversation',
+  },
+}
+
+/** Extract a compact, readable plain-text summary from an unmapped component. */
+function summarizeUnmappedNode(item: GenuiNode): string {
+  const rec = item as unknown as Record<string, unknown>
+  const parts: string[] = []
+  const pushStr = (value: unknown, max = 120) => {
+    if (typeof value !== 'string') return
+    const trimmed = value.replace(/\s+/gu, ' ').trim()
+    if (!trimmed) return
+    parts.push(trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed)
+  }
+  pushStr(rec.title)
+  pushStr(rec.label)
+  pushStr(rec.caption)
+  pushStr(rec.subtitle)
+  pushStr(rec.name)
+  pushStr(rec.question)
+  pushStr(rec.description, 160)
+  pushStr(rec.content, 160)
+  // Extract up to 3 item/task/node/location labels when present.
+  const listKey = ['tasks', 'events', 'locations', 'nodes', 'items', 'meshes'].find(k => Array.isArray(rec[k]))
+  if (listKey) {
+    const arr = rec[listKey] as unknown[]
+    const labels: string[] = []
+    for (const entry of arr.slice(0, 3)) {
+      if (typeof entry === 'string' && entry.trim()) labels.push(entry.trim().slice(0, 40))
+      else if (entry && typeof entry === 'object') {
+        const e = entry as Record<string, unknown>
+        const label = e.title ?? e.label ?? e.name ?? e.id
+        if (typeof label === 'string' && label.trim()) labels.push(label.trim().slice(0, 40))
+      }
+    }
+    if (labels.length) {
+      const more = arr.length > labels.length ? ` (+${arr.length - labels.length})` : ''
+      parts.push(`${labels.join(' · ')}${more}`)
+    }
+  }
+  const unique = [...new Set(parts)].filter(Boolean)
+  const joined = unique.join(' — ')
+  return joined.length > 360 ? `${joined.slice(0, 359)}…` : joined
+}
 
 /** Keep full grading feedback within the App's 2000 UTF-16 units per text node. */
 function feedbackBlocks(value: string): NativeView[] {
@@ -31,24 +161,34 @@ function feedbackBlocks(value: string): NativeView[] {
 
 /** The original web spec stays authoritative; native limitations are visible. */
 export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: NativeState = emptyNativeState(), locale = 'zh', generation?: string) {
-  const identity = generation ?? nativeIdentity(spec), actions = new Map<string,NativeAction>(), issues: string[] = []
+  const identity = generation ?? nativeIdentity(spec), actions = new Map<string,NativeAction>(), issues: string[] = [], degradations: NativeDegradation[] = []
   const en = locale.startsWith('en')
   // A notice is content, not a failure: on a model card one node the App cannot
   // draw must not cost the reader the whole card (that is what turned a table
   // or an image into 「这部分 · 在网页版查看」 and made every sibling inert).
   const note = (zh: string,enText: string): NativeView => ({type:'text',tone:'muted',text:en ? enText:zh})
-  const unsupported = (key: string,reason: string): NativeView => {
-    if (surface === 'fence') return note(`（${reason}）`, `(${reason})`)
-    issues.push(`${key}: ${reason}`)
-    return {type:'callout',tone:'warn',text:en ? `Unavailable in the native view: ${reason}` : `原生界面暂不支持：${reason}`}
+  const unsupported = (key: string,diagnostic: string,reason?: NativeUnsupportedReason): NativeView => {
+    const localized = reason ? (en ? UNSUPPORTED_MESSAGES[reason].en : UNSUPPORTED_MESSAGES[reason].zh) : diagnostic
+    degradations.push({key,kind:'unsupported',...(reason ? {reason}:{}),blocking:surface !== 'fence'})
+    if (surface === 'fence') return note(`（${localized}）`, `(${localized})`)
+    issues.push(`${key}: ${diagnostic}`)
+    return {type:'callout',tone:'warn',text:en ? `Unavailable in the native view: ${localized}` : `原生界面暂不支持：${localized}`}
   }
-  // Web added a component the native compiler never learned. The raw type name
-  // told the reader nothing (`原生界面暂不支持：choices`); name it and say where
-  // it does work instead of printing a bare identifier. The native panel
-  // compiles through this same switch, so the remedy is always the web client.
-  const unmapped = (key: string,type: string): NativeView => {
+  // Web added a component the native compiler never learned. Extract a compact
+  // plain-text summary (title, subtitle, first few labels) so the reader still
+  // gets key context alongside the web-client pointer.
+  const unmapped = (key: string,item: GenuiNode): NativeView => {
+    const type = item.type
     const label = en ? `the "${type}" component` : `「${type}」组件`
-    return unsupported(key,en ? `${label} — open this conversation in the web client to use it`:`${label} — 请在网页版对话中查看完整内容`)
+    const summary = summarizeUnmappedNode(item)
+    const guidance = en ? `${label} — open this conversation in the web client to view it` : `${label} — 请在网页版对话中查看完整内容`
+    degradations.push({key,kind:'unmapped',componentType:type,blocking:surface !== 'fence'})
+    if (surface === 'fence') {
+      return summary ? stack([text(summary), note(`（${guidance}）`, `(${guidance})`)]) : note(`（${guidance}）`, `(${guidance})`)
+    }
+    issues.push(`${key}: ${guidance}`)
+    const body = summary ? `${summary}\n${guidance}` : guidance
+    return {type:'callout',tone:'warn',text:en ? `Unavailable in the native view: ${body}` : `原生界面暂不支持：${body}`}
   }
   const action = (node: GenuiNode,key: string,kind?: NativeAction['kind']): string => {
     const id = `g${identity}.${key}${kind ? `.${kind}`:''}`
@@ -57,13 +197,17 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
   }
   // A fence settles on one visible reply, so per-node interactions it cannot
   // carry become a readable pointer instead of killing the card.
-  const panelOnly = (key: string) => surface === 'fence'
-    ? note('（此交互请打开 GenUI 原生面板）','(open the GenUI native panel for this interaction)')
-    : unsupported(key,en ? 'use the GenUI native panel for this interaction':'此交互请打开 GenUI 原生面板')
+  const panelOnly = (key: string) => {
+    degradations.push({key,kind:'unsupported',reason:'panel_only',blocking:surface !== 'fence'})
+    if (surface === 'fence') return note('（此交互请打开 GenUI 原生面板）','(open the GenUI native panel for this interaction)')
+    const msg = en ? UNSUPPORTED_MESSAGES.panel_only.en : UNSUPPORTED_MESSAGES.panel_only.zh
+    issues.push(`${key}: ${msg}`)
+    return {type:'callout',tone:'warn',text:en ? `Unavailable in the native view: ${msg}` : `原生界面暂不支持：${msg}`}
+  }
   const labeled = (label: string | undefined,body: NativeView) => label ? stack([text(label),body]):body
   /** Native `options` carries `{label,value?}` only, so option text stays a plain label. */
   const options = (item: GenuiNode,key: string,labels: string[],selected: string[] = [],multi = false): NativeView => {
-    if (labels.length > 8 || new Set(labels).size !== labels.length || labels.some(l => l.length > 80 || /[\r\n]/u.test(l))) return unsupported(key,'options labels/limit')
+    if (labels.length > 8 || new Set(labels).size !== labels.length || labels.some(l => l.length > 80 || /[\r\n]/u.test(l))) return unsupported(key,'options labels/limit','options_limit')
     if (surface === 'tool' || (surface === 'fence' && labels.some(l => l.includes('、')))) return panelOnly(key)
     return {type:'options',id:surface === 'panel' ? action(item,key):key,options:labels.map(label => ({label,value:label})),...(multi ? {multi:true}:{}),...(surface === 'panel' ? {selected}:{})}
   }
@@ -122,7 +266,8 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
       }
       case 'table': {
         if (item.export && surface !== 'panel') return panelOnly(key)
-        if (item.details?.some(Boolean) || item.types?.some(t => !['text','num','delta','badge','index'].includes(t))) return unsupported(key,'table details/graphic cells')
+        const hasDetailsOrGraphic = Boolean(item.details?.some(Boolean) || item.types?.some(t => !['text','num','delta','badge','index'].includes(t)))
+        if (hasDetailsOrGraphic && surface === 'tool') return unsupported(key,'table details/graphic cells','table_details_or_graphic')
         const scalar = (v: typeof item.rows[number][number]) => typeof v === 'object' && v !== null && GENUI_COMPUTED_CELL in v ? v.value:v
         const display = (v: typeof item.rows[number][number]) => typeof v === 'object' && v !== null && GENUI_COMPUTED_CELL in v ? v.formatted:v
         let rows = item.rows
@@ -130,29 +275,37 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
         if (q) rows = rows.filter(row => (item.filterColumn === undefined ? row:[row[item.filterColumn]]).some(v => tableCellText(v).toLowerCase().includes(q)))
         const sort = item.sortField ? item.columns.indexOf(state.fields[item.sortField] ?? ''):-1
         if (sort >= 0) rows = [...rows].sort((a,b) => typeof scalar(a[sort]!) === 'number' && typeof scalar(b[sort]!) === 'number' ? Number(scalar(a[sort]!))-Number(scalar(b[sort]!)):tableCellText(a[sort]).localeCompare(tableCellText(b[sort])))
-        if (rows.some(r => r.some(v => typeof display(v) !== 'string' && typeof display(v) !== 'number'))) return unsupported(key,'table cell value')
-        const values = rows.map((r,i) => r.map((v,j) => item.types?.[j] === 'index' ? i+1:display(v)))
+        if (!hasDetailsOrGraphic && rows.some(r => r.some(v => typeof display(v) !== 'string' && typeof display(v) !== 'number'))) return unsupported(key,'table cell value','table_cell_value')
+        const values = rows.map((r,i) => r.map((v,j) => {
+          if (item.types?.[j] === 'index') return i+1
+          const d = display(v)
+          return typeof d === 'string' || typeof d === 'number' ? d : tableCellText(v)
+        }))
         if (item.total) values.push(item.columns.map((_,j) => j === 0 ? en ? 'Total':'合计':rows.every(r => typeof scalar(r[j]!) === 'number') ? rows.reduce((sum,r) => sum+Number(scalar(r[j]!)),0):''))
+        const degradedNote = hasDetailsOrGraphic
+          ? (degradations.push({key,kind:'unsupported',reason:'table_details_or_graphic',blocking:false}), [note('（展开明细或图形列请在网页版查看）','(View expandable details or graphic columns in the web client)')])
+          : []
         // Model cards have no table. Keep the same indices and totals as the panel.
         if (surface === 'fence') {
           const lines = [item.columns, ...values].map(row => row.join(' · ')).join('\n')
-          return lines.length <= 2000 ? text(lines) : panelOnly(key)
+          if (lines.length > 2000) return panelOnly(key)
+          return degradedNote.length ? stack([text(lines), ...degradedNote]) : text(lines)
         }
         const table: NativeView = {type:'table',columns:item.columns,rows:values}
-        if (!item.export) return table
+        if (!item.export) return degradedNote.length ? stack([table, ...degradedNote]) : table
         const exports = [
           {type:'copy' as const,label:en ? 'Copy Markdown':'复制 Markdown',text:tableToMarkdown(item.columns,item.rows)},
           {type:'copy' as const,label:en ? 'Copy CSV':'复制 CSV',text:tableToCsv(item.rows)},
         ]
-        return stack([table,...exports.map((copy,i) => node(copy,`${key}.export${i}`))])
+        return stack([table,...degradedNote,...exports.map((copy,i) => node(copy,`${key}.export${i}`))])
       }
       case 'chart': {
-        if (item.stacked) return unsupported(key,'stacked chart')
+        if (item.stacked) return unsupported(key,'stacked chart','chart_stacked')
         const series = item.series?.length ? item.series:[{label:'',data:item.data}]
         const q = item.filter ? state.fields[item.filter]?.toLowerCase() ?? '':''
         const categories = [...new Set(series.flatMap(s => s.data.map(p => p.label)))].filter(l => !q || l.toLowerCase().includes(q))
-        if (series.some(s => new Set(s.data.map(p => p.label)).size !== s.data.length || s.data.some(p => p.value !== null && typeof p.value !== 'number'))) return unsupported(key,'chart labels/values')
-        if (item.kind === 'donut' && series.length > 1) return unsupported(key,'multiple donut series')
+        if (series.some(s => new Set(s.data.map(p => p.label)).size !== s.data.length || s.data.some(p => p.value !== null && typeof p.value !== 'number'))) return unsupported(key,'chart labels/values','chart_labels_or_values')
+        if (item.kind === 'donut' && series.length > 1) return unsupported(key,'multiple donut series','chart_multiple_donut')
         return {type:'chart',kind:item.kind === 'line' || item.kind === 'donut' ? item.kind:item.horizontal ? 'hbar':'bar',categories,series:series.map(s => ({name:s.label,values:categories.map(l => s.data.find(p => p.label === l)?.value ?? null)}))}
       }
       case 'button': return !item.action ? text(item.label):surface === 'panel' ? {type:'actions',items:[{label:item.label,action:action(item,key),...(item.tone === 'primary' ? {style:'primary'}:{})}]}:choices(item,key,[item.label])
@@ -185,7 +338,7 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
             ...(row.meta !== undefined ? {trailing:row.meta}:{}),
           }))}]
           : []
-        if (!enabled.length) return stack([...costs,unsupported(key,en ? 'no selectable option remains':'没有可选项')])
+        if (!enabled.length) return stack([...costs,unsupported(key,en ? 'no selectable option remains':'没有可选项','choices_none_selectable')])
         const max = multi ? Math.max(1,Math.min(item.max ?? enabled.length,enabled.length)):1
         const hint = multi ? (item.max !== undefined ? (en ? `Pick up to ${max}.`:`最多选 ${max} 项。`):(en ? 'Pick any that apply.':'可多选。')):(en ? 'Pick one option.':'单选。')
         // A tool card cannot be tapped at all.
@@ -236,28 +389,28 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
       }
       case 'tabs': {
         if (surface !== 'panel') return panelOnly(key)
-        if (item.tabs.length > 8) return unsupported(key,'tabs option limit')
+        if (item.tabs.length > 8) return unsupported(key,'tabs option limit','tabs_limit')
         const selected = state.tabs[key] ?? 0, tab = item.tabs[selected] ?? item.tabs[0]
         return stack([{type:'options',id:action(item,key,'tab'),options:item.tabs.map((t,i) => ({label:t.label,value:String(i)})),selected:[String(selected)]},...children(tab?.items ?? [],`${key}.t${selected}`)])
       }
       case 'accordion': {
         if (surface !== 'panel') return panelOnly(key)
-        if (item.items.length > 8) return unsupported(key,'accordion option limit')
+        if (item.items.length > 8) return unsupported(key,'accordion option limit','accordion_limit')
         const selected = state.choices[key] ?? []
         return stack([{type:'options',id:action(item,key,'accordion'),multi:true,selected,options:item.items.map((s,i) => ({label:s.title,value:String(i)}))},...item.items.flatMap((s,i) => selected.includes(String(i)) ? [text(s.title),...children(s.items,`${key}.a${i}`)]:[])])
       }
-      case 'copy': return surface === 'fence' ? text(item.text.length > 400 ? `${item.text.slice(0,400)}…`:item.text) : surface !== 'panel' ? panelOnly(key):!item.text.length ? unsupported(key,en ? 'no content to copy':'没有可复制的内容'):item.text.length > 8000 ? unsupported(key,'clipboard limit'):{type:'actions',items:[{label:item.label ?? (en ? 'Copy':'复制'),action:action(item,key)}]}
+      case 'copy': return surface === 'fence' ? text(item.text.length > 400 ? `${item.text.slice(0,400)}…`:item.text) : surface !== 'panel' ? panelOnly(key):!item.text.length ? unsupported(key,en ? 'no content to copy':'没有可复制的内容','copy_empty'):item.text.length > 8000 ? unsupported(key,'clipboard limit','clipboard_limit'):{type:'actions',items:[{label:item.label ?? (en ? 'Copy':'复制'),action:action(item,key)}]}
       case 'link': {
         if (!item.href) return text(item.label)
         if (surface === 'tool') return panelOnly(key)
-        try {const url = new URL(item.href);if (url.protocol !== 'https:' || url.username || url.password || item.href.length > 2048) return unsupported(key,'link scheme/credentials')} catch {return unsupported(key,'link URL')}
+        try {const url = new URL(item.href);if (url.protocol !== 'https:' || url.username || url.password || item.href.length > 2048) return unsupported(key,'link scheme/credentials','link_invalid')} catch {return unsupported(key,'link URL','link_invalid')}
         if (surface === 'fence') return text(item.label)
         return {type:'actions',items:[{label:item.label,action:action(item,key)}]}
       }
       case 'image':
         // A model card cannot embed a bitmap; say what the picture was.
         if (surface === 'fence') return text([item.alt ?? item.caption ?? (en ? 'image':'图片'),en ? '(image in the web client)':'(图片请在网页版查看)'].join(' · '))
-        if (!/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/u.test(item.src) || item.src.length > 65536) return unsupported(key,'image needs embedded PNG/JPEG/GIF/WebP')
+        if (!/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/u.test(item.src) || item.src.length > 65536) return unsupported(key,'image needs embedded PNG/JPEG/GIF/WebP','image_unsupported')
         return {type:'image',src:item.src,...(item.alt ? {alt:item.alt}:{}),...(item.caption ? {caption:item.caption}:{})}
       case 'qrcode':
         // The native card has no QR renderer; name the code so siblings stay usable.
@@ -267,7 +420,7 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
         if (surface !== 'panel') return panelOnly(key)
         const {registry,resolved:submission} = nativeSubmission(spec,state,item.groups)
         const members = (item.groups ?? [...registry.members.keys()]).flatMap(k => registry.members.get(k) ? [registry.members.get(k)!]:[])
-        if (item.groups && members.some(m => m.kind === 'field' && m.fieldType !== 'select')) return unsupported(key,en ? 'this form requires an input the native App does not provide':'此表单需要原生界面尚未提供的输入项')
+        if (item.groups && members.some(m => m.kind === 'field' && m.fieldType !== 'select')) return unsupported(key,en ? 'this form requires an input the native App does not provide':'此表单需要原生界面尚未提供的输入项','submit_unsupported_input')
         if (!item.action && !submission.localGradeEligible) return text(item.label)
         return state.feedback[key] ? stack([...feedbackBlocks(state.feedback[key]!),{type:'actions',items:[{label:en ? 'Try again':'重新作答',action:action(item,key,'reset')}]}]):{type:'actions',items:[{label:item.label ?? (en ? 'Submit':'提交'),action:action(item,key)}]}
       }
@@ -289,17 +442,17 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
         return stack([text([item.author.name,item.author.headline].filter(Boolean).join(' · ')),text(item.text.slice(0,2000)),{type:'text',tone:'muted',text:fold.truncated ? en ? `≈ First ${fold.visibleChars} of ${fold.totalChars} characters visible before "see more" (estimate; LinkedIn doesn't publish the cut-off)`:`≈ “see more”前可见 ${fold.totalChars} 字符中的前 ${fold.visibleChars} 个（估算；LinkedIn 未公布折叠位置）`:en ? `≈ No "see more" fold (estimate; LinkedIn doesn't publish the cut-off)`:'≈ 全文可见，无“see more”（估算；LinkedIn 未公布折叠位置）'}])
       }
       case 'code': return text(item.code)
-      case 'visual': return labeled(item.title, unsupported(key, en ? 'open this visual in the web conversation' : '请在网页版对话中查看自由展示区'))
+      case 'visual': return labeled(item.title, unsupported(key, en ? 'open this visual in the web conversation' : '请在网页版对话中查看自由展示区', 'visual_web_only'))
       case 'json': return text(JSON.stringify(item.value,null,2))
       case 'avatar': return text(item.name)
       case 'breadcrumb': return text(item.items.join(' › '))
       case 'icon': return text(item.label ?? item.name)
       case 'arrow': return text([item.dir === 'right' ? '→':'↓',item.label].filter(Boolean).join(' '))
-      default: return unmapped(key,item.type)
+      default: return unmapped(key,item)
     }
   }
   const resolved = spec.computed?.length ? resolveComputedSpec(spec,evaluateComputed(spec,state.fields)):spec
-  return {view:{...stack(children(resolved.items,'n')),...(spec.title ? {title:spec.title}:{})},actions,issues,identity}
+  return {view:{...stack(children(resolved.items,'n')),...(spec.title ? {title:spec.title}:{})},actions,issues,degradations,identity}
 }
 
 /** The published native budgets; refuse truncation of meaningful content. */
@@ -325,13 +478,22 @@ export function fitsNativeView(view: NativeView,surface: NativeSurface): boolean
 }
 
 /** Fixed stack root is deliberately unknown to the web component vocabulary. */
-export function dualNativeFence(spec: GenuiSpec): Record<string,unknown> | null {
+export function dualNativeFence(spec: GenuiSpec, count?: CountHost): Record<string,unknown> | null {
   if (spec.panel || spec.append) return null
   const r = compileDshGo(spec,'fence')
-  if (r.issues.length || !fitsNativeView(r.view,'fence')) return null
+  reportNativeDegradations(r.degradations, count)
+  if (r.issues.length) return null
+  if (!fitsNativeView(r.view,'fence')) {
+    count?.('native.budget_exceeded.fence')
+    return null
+  }
   // The App settles the whole model card after one visible reply.
   const answers = (v: NativeView): number => Number(v.type === 'options' || v.type === 'confirm') + ((v.children ?? []) as NativeView[]).reduce((sum,c) => sum+answers(c),0)
   if (answers(r.view) > 1) return null
   const dual = {...spec,...r.view}
-  return new TextEncoder().encode(JSON.stringify(dual)).length <= 16384 ? dual:null
+  if (new TextEncoder().encode(JSON.stringify(dual)).length > 16384) {
+    count?.('native.budget_exceeded.fence')
+    return null
+  }
+  return dual
 }

@@ -74,3 +74,73 @@ export async function inlineStandaloneMedia(spec: GenuiSpec, baseURI: string, fe
   }
   return media
 }
+
+/** Max size in bytes for a single file-based visual HTML inlined into standalone HTML (512 KiB). */
+export const MAX_STANDALONE_VISUAL_BYTES = 512 * 1024
+
+export interface StandaloneVisualSkip {
+  src: string
+  reason: 'cross-origin' | 'too-large' | 'invalid-type' | 'fetch-failed'
+}
+
+/** Collect every file-based visual `src` in a spec. */
+export function collectGenuiVisualRefs(spec: GenuiSpec): Array<{ src: string; set: (next: string) => void }> {
+  const refs: Array<{ src: string; set: (next: string) => void }> = []
+  walkGenuiNodes(spec, node => {
+    if (node.type === 'visual' && typeof node.src === 'string' && node.src.trim() !== '') {
+      refs.push({ src: node.src, set: next => { node.src = next } })
+    }
+  })
+  return refs
+}
+
+/**
+ * Inline same-origin file-based visual HTML documents with `credentials: 'same-origin'`
+ * and a 512 KiB per-file byte ceiling. Cross-origin, oversized, non-HTML, or failed
+ * fetches are skipped non-blockingly and reported in `skipped`.
+ */
+export async function inlineStandaloneVisuals(
+  spec: GenuiSpec,
+  baseURI: string,
+  fetchImpl = fetch,
+  maxBytes = MAX_STANDALONE_VISUAL_BYTES,
+): Promise<{ visuals: Map<string, string>; skipped: StandaloneVisualSkip[] }> {
+  const base = new URL(baseURI)
+  const sources = new Set(collectGenuiVisualRefs(spec).map(ref => ref.src))
+  const visuals = new Map<string, string>()
+  const skipped: StandaloneVisualSkip[] = []
+
+  for (const src of sources) {
+    try {
+      const url = new URL(src, base)
+      if (url.protocol !== base.protocol || url.host !== base.host) {
+        skipped.push({ src, reason: 'cross-origin' })
+        continue
+      }
+      const response = await fetchImpl(url.href, { credentials: 'same-origin' })
+      if (!response.ok) {
+        skipped.push({ src, reason: 'fetch-failed' })
+        continue
+      }
+      const mime = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() ?? ''
+      if (mime !== '' && mime !== 'text/html' && mime !== 'application/xhtml+xml' && mime !== 'text/plain') {
+        skipped.push({ src, reason: 'invalid-type' })
+        continue
+      }
+      const contentLength = Number(response.headers.get('content-length') ?? '')
+      if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+        skipped.push({ src, reason: 'too-large' })
+        continue
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      if (bytes.byteLength > maxBytes) {
+        skipped.push({ src, reason: 'too-large' })
+        continue
+      }
+      visuals.set(src, new TextDecoder().decode(bytes))
+    } catch {
+      skipped.push({ src, reason: 'fetch-failed' })
+    }
+  }
+  return { visuals, skipped }
+}

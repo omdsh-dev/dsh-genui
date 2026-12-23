@@ -59,6 +59,11 @@ export type PathOp =
   | { op: 'set'; path: string[]; value: unknown }
   | { op: 'unset'; path: string[] }
 
+/** Default and allowed bounds for QR scan session TTL (ms). */
+export const DEFAULT_QR_SCAN_TTL_MS = 600_000
+export const MIN_QR_SCAN_TTL_MS = 30_000
+export const MAX_QR_SCAN_TTL_MS = 3_600_000
+
 /** The editable fields, resolved for rendering. */
 export interface GenuiSettingsValue {
   fenceSection: FenceSection
@@ -71,6 +76,8 @@ export interface GenuiSettingsValue {
   mermaidHeight: number
   mermaidOverflow: MermaidOverflowMode
   mermaidMaxWidth: number
+  publicOrigin: string
+  qrScanTtlMs: number
 }
 
 /** Normalize a raw host value into the page's draft shape. */
@@ -80,6 +87,8 @@ export function settingsValueOf(raw: Record<string, unknown> | undefined): Genui
   const mode = raw?.promptMode
   const prompt = raw?.customPrompt
   const mermaid = normalizeMermaidSize(raw)
+  const rawOrigin = raw?.publicOrigin
+  const rawTtl = raw?.qrScanTtlMs
   return {
     fenceSection: (FENCE_SECTIONS as readonly unknown[]).includes(section) ? section as FenceSection : DEFAULT_FENCE_SECTION,
     skillMode: (SKILL_MODES as readonly unknown[]).includes(skillMode) ? skillMode as SkillMode : DEFAULT_SKILL_MODE,
@@ -91,6 +100,8 @@ export function settingsValueOf(raw: Record<string, unknown> | undefined): Genui
     mermaidHeight: mermaid.height,
     mermaidOverflow: mermaid.overflow,
     mermaidMaxWidth: mermaid.maxWidth,
+    publicOrigin: typeof rawOrigin === 'string' ? rawOrigin : '',
+    qrScanTtlMs: typeof rawTtl === 'number' && Number.isFinite(rawTtl) ? rawTtl : DEFAULT_QR_SCAN_TTL_MS,
   }
 }
 
@@ -104,10 +115,42 @@ export type GenuiSettingsDraft = Partial<GenuiSettingsValue>
  */
 export function settingsOps(current: GenuiSettingsValue, next: GenuiSettingsValue): PathOp[] {
   const ops: PathOp[] = []
-  for (const key of ['fenceSection', 'skillMode', 'renderUiTool', 'fenceFeedback', 'customPrompt', 'promptMode', 'mermaidHeightMode', 'mermaidHeight', 'mermaidOverflow', 'mermaidMaxWidth'] as const) {
+  for (const key of ['fenceSection', 'skillMode', 'renderUiTool', 'fenceFeedback', 'customPrompt', 'promptMode', 'mermaidHeightMode', 'mermaidHeight', 'mermaidOverflow', 'mermaidMaxWidth', 'publicOrigin', 'qrScanTtlMs'] as const) {
     if (current[key] !== next[key]) ops.push({ op: 'set', path: [key], value: next[key] })
   }
   return ops
+}
+
+/** Validation result for QR scan settings (`publicOrigin` + `qrScanTtlMs`). */
+export interface QrSettingsCheck {
+  originValid: boolean
+  originLocalhost: boolean
+  ttlValid: boolean
+  ok: boolean
+}
+
+/** Validate `publicOrigin` (empty or bare `http(s)://host[:port]`) and `qrScanTtlMs`. */
+export function checkQrSettings(value: Pick<GenuiSettingsValue, 'publicOrigin' | 'qrScanTtlMs'>): QrSettingsCheck {
+  const trimmed = value.publicOrigin.trim()
+  let originValid = true
+  let originLocalhost = false
+  if (trimmed !== '') {
+    try {
+      const parsed = new URL(trimmed)
+      const isHttp = parsed.protocol === 'http:' || parsed.protocol === 'https:'
+      const hasExtra = (parsed.pathname !== '/' && parsed.pathname !== '') || parsed.search !== '' || parsed.hash !== '' || parsed.username !== '' || parsed.password !== ''
+      originValid = isHttp && !hasExtra
+      if (originValid) {
+        const host = parsed.hostname.toLowerCase()
+        originLocalhost = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]'
+      }
+    } catch {
+      originValid = false
+    }
+  }
+  const ttl = value.qrScanTtlMs
+  const ttlValid = Number.isInteger(ttl) && ttl >= MIN_QR_SCAN_TTL_MS && ttl <= MAX_QR_SCAN_TTL_MS
+  return { originValid, originLocalhost, ttlValid, ok: originValid && ttlValid }
 }
 
 /** Validation result for the custom prompt under the draft configuration. */
@@ -150,6 +193,7 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
   const dirty = draft !== undefined && settingsOps(saved, value).length > 0
   const check = checkPrompt(value)
   const sizeValid = isValidMermaidSize({ height: value.mermaidHeight, maxWidth: value.mermaidMaxWidth })
+  const qrCheck = checkQrSettings(value)
   const ready = snapshot.status === 'ready'
   const writable = snapshot.writable
   const disabled = !ready || !writable || state.phase === 'saving'
@@ -164,9 +208,10 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
   }
 
   const save = (): void => {
-    if (!dirty || !check.ok || !sizeValid || disabled) return
+    if (!dirty || !check.ok || !sizeValid || !qrCheck.ok || disabled) return
     setState({ phase: 'saving' })
-    const ops = settingsOps(saved, value)
+    const normalizedNext: GenuiSettingsValue = { ...value, publicOrigin: value.publicOrigin.trim() }
+    const ops = settingsOps(saved, normalizedNext)
     void form.mutate(ops, snapshot.revision).then((ok) => {
       track(ok ? 'settings.saved' : 'settings.failed')
       if (ok) {
@@ -445,13 +490,56 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
         {!sizeValid ? <p className={styles.error} role="alert">{t('settings.mermaidSizeInvalid', { minHeight: MIN_MERMAID_HEIGHT, maxHeight: MAX_MERMAID_HEIGHT, minWidth: MIN_MERMAID_MAX_WIDTH, maxWidth: MAX_MERMAID_MAX_WIDTH })}</p> : null}
       </section>
 
+      <section className={styles.section} aria-labelledby="genui-settings-qr">
+        <h3 id="genui-settings-qr" className={styles.sectionTitle}>{t('settings.qrTitle')}</h3>
+        <p className={styles.hint}>{t('settings.qrHint')}</p>
+        <div className={styles.row}>
+          <label className={styles.rowText} htmlFor="genui-settings-public-origin">
+            <span className={styles.rowLabel}>{t('settings.publicOriginLabel')}</span>
+            <span className={styles.hint}>{t('settings.publicOriginHint')}</span>
+          </label>
+          <input
+            id="genui-settings-public-origin"
+            className={`${styles.textInput} ${qrCheck.originValid ? '' : styles.invalid}`}
+            type="url"
+            value={value.publicOrigin}
+            placeholder={t('settings.publicOriginPlaceholder')}
+            disabled={disabled}
+            aria-invalid={!qrCheck.originValid}
+            onChange={(event: ChangeEvent<HTMLInputElement>) => edit('publicOrigin', event.target.value)}
+          />
+        </div>
+        {!qrCheck.originValid ? <p className={styles.error} role="alert">{t('settings.publicOriginInvalid')}</p> : null}
+        {qrCheck.originValid && qrCheck.originLocalhost ? <p className={styles.notice} role="note">{t('settings.publicOriginLocalhostWarn')}</p> : null}
+        <div className={styles.row}>
+          <label className={styles.rowText} htmlFor="genui-settings-qr-ttl">
+            <span className={styles.rowLabel}>{t('settings.qrScanTtlLabel')}</span>
+            <span className={styles.hint}>{t('settings.qrScanTtlHint', { min: MIN_QR_SCAN_TTL_MS, max: MAX_QR_SCAN_TTL_MS })}</span>
+          </label>
+          <input
+            id="genui-settings-qr-ttl"
+            className={`${styles.number} ${qrCheck.ttlValid ? '' : styles.invalid}`}
+            type="number"
+            inputMode="numeric"
+            min={MIN_QR_SCAN_TTL_MS}
+            max={MAX_QR_SCAN_TTL_MS}
+            step={10_000}
+            value={Number.isFinite(value.qrScanTtlMs) ? value.qrScanTtlMs : ''}
+            disabled={disabled}
+            aria-invalid={!qrCheck.ttlValid}
+            onChange={(event: ChangeEvent<HTMLInputElement>) => edit('qrScanTtlMs', event.target.value === '' ? Number.NaN : Number(event.target.value))}
+          />
+        </div>
+        {!qrCheck.ttlValid ? <p className={styles.error} role="alert">{t('settings.qrScanTtlInvalid', { min: MIN_QR_SCAN_TTL_MS, max: MAX_QR_SCAN_TTL_MS })}</p> : null}
+      </section>
+
       <section className={styles.section} aria-labelledby="genui-usage-title">
         <UsageControl disabled={!ready || !writable} />
         {ready && <UsageSummary writable={writable} />}
       </section>
 
       <footer className={styles.footer}>
-        <button type="button" className={styles.primary} disabled={disabled || !dirty || !check.ok || !sizeValid} onClick={save}>
+        <button type="button" className={styles.primary} disabled={disabled || !dirty || !check.ok || !sizeValid || !qrCheck.ok} onClick={save}>
           {state.phase === 'saving' ? t('settings.saving') : t('settings.save')}
         </button>
         <button type="button" className={styles.secondary} disabled={disabled || !dirty} onClick={discard}>

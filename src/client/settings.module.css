@@ -180,6 +180,29 @@
   cursor: not-allowed;
 }
 
+.textInput {
+  box-sizing: border-box;
+  width: 240px;
+  max-width: 100%;
+  flex: none;
+  padding: 6px 10px;
+  border: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2));
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-2));
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+}
+
+.textInput:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+
+.textInput:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .textarea:focus-visible,
 .primary:focus-visible,
 .secondary:focus-visible,

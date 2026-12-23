@@ -8,11 +8,13 @@ import type { GenuiBlockProps } from '../blocks/state.ts'
 import { analyzeGenuiPortability } from './portability.ts'
 import { createGenuiArtifact } from './create.ts'
 import { downloadGenuiArtifactHtml, downloadGenuiArtifactJson } from './download.ts'
+import { requestPanelTemplates } from '../panel-store.ts'
 import { GenuiExportError } from './types.ts'
 import css from './ArtifactExport.module.css'
 
 interface ArtifactExportMenuProps {
   getArtifact: () => ReturnType<typeof createGenuiArtifact>
+  sessionId?: string | undefined
 }
 
 /** 导出入口的图标字形：托盘 + 下箭头（“导出为文件”），14px 描边、随文字取色。 */
@@ -27,7 +29,7 @@ function ExportGlyph() {
 }
 
 /** 提供 JSON 和 HTML 的本地化导出菜单。 */
-function ArtifactExportMenu({ getArtifact }: ArtifactExportMenuProps) {
+function ArtifactExportMenu({ getArtifact, sessionId }: ArtifactExportMenuProps) {
   const t = useT()
   const rootRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
@@ -100,6 +102,20 @@ function ArtifactExportMenu({ getArtifact }: ArtifactExportMenuProps) {
           <button type="button" role="menuitem" className={css.item} disabled={report.customTypes.length > 0} onClick={() => void exportAs('html')}>{t('artifact.exportHtml')}</button>
           {report.customTypes.length > 0 && <span className={css.menuNotice}>{t('artifact.unsupportedCustom', { types: report.customTypes.join(', ') })}</span>}
           <button type="button" role="menuitem" className={css.item} onClick={() => void exportAs('json')}>{t('artifact.exportJson')}</button>
+          {sessionId !== undefined && sessionId !== '' && (
+            <button
+              type="button"
+              role="menuitem"
+              className={css.item}
+              onClick={() => {
+                setOpen(false)
+                track('template.open')
+                requestPanelTemplates(sessionId)
+              }}
+            >
+              {t('artifact.openTemplates')}
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -139,7 +155,7 @@ export function ExportableGenuiBlock(props: ExportableGenuiBlockProps) {
     <div ref={card} data-genui-artifact onClickCapture={interact} onChangeCapture={interact}>
       <CardResult.Provider value={result}>
         <GenuiBlock {...blockProps} onStateSnapshot={captureState} />
-        {exportEnabled && <ArtifactExportMenu getArtifact={getArtifact} />}
+        {exportEnabled && <ArtifactExportMenu getArtifact={getArtifact} sessionId={props.sessionId} />}
       </CardResult.Provider>
     </div>
   )

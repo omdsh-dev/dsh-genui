@@ -8,6 +8,7 @@ import { renderInline } from '../inline.ts'
 import { useEffect, useId, useRef, useState } from 'react'
 import css from '../GenuiBlock.module.css'
 import { GENUI_LIMITS } from '../genui-runtime/index.ts'
+import { track } from '../usage.ts'
 import { useT } from '../i18n/index.ts'
 import { parseDecimalNumber } from '../safe-math.ts'
 import { isDatePickerValueValid } from '../date-picker.ts'
@@ -265,6 +266,7 @@ export function SliderNode({ node, onAction, answers }: {
   const initial = Number.isFinite(restored) ? restored : node.value ?? node.min ?? 0
   const [value, setValue] = useState<number>(initial)
   const mounted = useRef(false)
+  const dragTracked = useRef(false)
   useEffect(() => {
     if (mounted.current) return
     mounted.current = true
@@ -290,9 +292,15 @@ export function SliderNode({ node, onAction, answers }: {
         onChange={e => {
           const v = Number(e.currentTarget.value)
           setValue(v)
+          if (!dragTracked.current) {
+            dragTracked.current = true
+            track('local.slider_adjust')
+          }
           if (id !== undefined) answers?.setField(id, String(v))
           send(v)
         }}
+        onPointerUp={() => { dragTracked.current = false }}
+        onKeyUp={() => { dragTracked.current = false }}
       />
       <span className={css.sliderValue}>{value}</span>
     </label>

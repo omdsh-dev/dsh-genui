@@ -1,7 +1,7 @@
 import { assetUrl } from '../asset-loader.ts'
 import { bytesToBase64 } from './base64.ts'
 import { parseGenuiArtifact } from './parse.ts'
-import { collectGenuiMediaRefs, inlineStandaloneMedia, isDesktopMediaUrl } from './media.ts'
+import { collectGenuiMediaRefs, inlineStandaloneMedia, inlineStandaloneVisuals, isDesktopMediaUrl } from './media.ts'
 import { analyzeGenuiPortability } from './portability.ts'
 import { GenuiExportError, type GenuiArtifactV1, type GenuiStandaloneAsset } from './types.ts'
 import { STANDALONE_THEME_CSS } from './standalone-theme.ts'
@@ -96,12 +96,20 @@ function mediaPayload(media: ReadonlyMap<string, string> | undefined): string {
   return `<script type="application/json" id="genui-media">${json}</script>`
 }
 
+/** 序列化内联 visual HTML 表，避免 "</script>" 提前闭合 script 标签。 */
+function visualsPayload(visuals: ReadonlyMap<string, string> | undefined): string {
+  if (visuals === undefined || visuals.size === 0) return ''
+  const json = JSON.stringify(Object.fromEntries(visuals)).replace(/</g, '\\u003c')
+  return `<script type="application/json" id="genui-visuals">${json}</script>`
+}
+
 /** 使用已下载的运行文件生成完整的独立 HTML 文档。 */
 export function createStandaloneHtmlDocument(
   artifact: GenuiArtifactV1,
   bundles: ReadonlyMap<string, Uint8Array>,
   baseURI = document.baseURI,
   media?: ReadonlyMap<string, string>,
+  visuals?: ReadonlyMap<string, string>,
 ): string {
   const htmlArtifact = { ...artifact, spec: resolveMediaUrls(artifact.spec, baseURI) }
   const encodedArtifact = bytesToBase64(new TextEncoder().encode(JSON.stringify(htmlArtifact)))
@@ -128,6 +136,7 @@ export function createStandaloneHtmlDocument(
   <main id="genui-root"></main>
   <script type="application/octet-stream" id="genui-artifact">${encodedArtifact}</script>
   ${mediaPayload(media)}
+  ${visualsPayload(visuals)}
   ${engines}
   ${bundleElement('runtime', runtime)}
   <script>${bootstrapSource()}</script>
@@ -152,7 +161,8 @@ export async function buildStandaloneHtml(rawArtifact: GenuiArtifactV1): Promise
   const baseURI = typeof document === 'undefined' ? 'about:blank' : document.baseURI
   const spec = baseURI === 'about:blank' ? artifact.spec : resolveMediaUrls(artifact.spec, baseURI)
   const media = baseURI === 'about:blank' ? undefined : await inlineStandaloneMedia(spec, baseURI)
+  const visuals = baseURI === 'about:blank' ? undefined : (await inlineStandaloneVisuals(spec, baseURI)).visuals
   const names = [...report.requiredAssets.map(name => `${name}.js`), 'standalone-runtime.js']
   const results = await Promise.all(names.map(async name => [name, await cachedBundle(name, name === 'standalone-runtime.js' ? 'runtime' : name.slice(0, -3) as GenuiStandaloneAsset)] as const))
-  return createStandaloneHtmlDocument({ ...artifact, spec }, new Map(results), baseURI, media)
+  return createStandaloneHtmlDocument({ ...artifact, spec }, new Map(results), baseURI, media, visuals)
 }

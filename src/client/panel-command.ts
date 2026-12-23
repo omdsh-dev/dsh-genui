@@ -19,6 +19,7 @@ import type { InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigge
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { GenuiSpec } from './spec.ts'
+import { GENUI_NATIVE_TYPES } from './genui-runtime/schema.ts'
 import { requestPanelExpand, setLocalPanel } from './panel-store.ts'
 import { t } from './i18n/index.ts'
 
@@ -30,6 +31,43 @@ type PanelInputTriggerSource = InputTriggerSource & {
   ) => Promise<ReturnType<typeof panelClaim> | undefined>
 }
 
+const PANEL_GROUPS: ReadonlyArray<{
+  readonly key: 'single' | 'composite' | 'data' | 'interactive' | 'media' | 'advanced'
+  readonly members: readonly string[]
+}> = [
+  { key: 'single', members: ['text', 'button', 'input', 'select', 'checkbox', 'link', 'badge', 'stat', 'progress', 'divider', 'avatar', 'spacer', 'icon', 'arrow'] },
+  { key: 'composite', members: ['row', 'col', 'grid', 'card', 'list', 'tabs', 'accordion', 'hero', 'blocks', 'carousel', 'popover'] },
+  { key: 'data', members: ['table', 'chart', 'echart', 'plot', 'callout', 'steps', 'timeline', 'keyvalue', 'diff', 'json', 'code', 'gantt', 'schedule', 'entity-card'] },
+  { key: 'interactive', members: ['radio', 'switch', 'textarea', 'slider', 'choices', 'date-picker', 'segmented-control', 'submit', 'copy', 'editor'] },
+  { key: 'media', members: ['image', 'image-group', 'compare', 'audio', 'video', 'qrcode', 'svg', 'x-post', 'linkedin-post'] },
+  { key: 'advanced', members: ['mermaid', 'diagram', 'scene3d', 'map', 'file-tree', 'breadcrumb', 'visual', 'quiz'] },
+]
+
+/** Partition GENUI_NATIVE_TYPES dynamically so counts never drift from the runtime schema. */
+function groupedNativeTypes(): Record<'single' | 'composite' | 'data' | 'interactive' | 'media' | 'advanced', string[]> {
+  const assigned = new Set<string>()
+  const groups = {
+    single: [] as string[],
+    composite: [] as string[],
+    data: [] as string[],
+    interactive: [] as string[],
+    media: [] as string[],
+    advanced: [] as string[],
+  }
+  for (const group of PANEL_GROUPS) {
+    for (const type of group.members) {
+      if (GENUI_NATIVE_TYPES.has(type) && !assigned.has(type)) {
+        groups[group.key].push(type)
+        assigned.add(type)
+      }
+    }
+  }
+  for (const type of GENUI_NATIVE_TYPES) {
+    if (!assigned.has(type)) groups.advanced.push(type)
+  }
+  return groups
+}
+
 /**
  * Default panel content published by `/panel`: the component overview.
  *
@@ -37,6 +75,8 @@ type PanelInputTriggerSource = InputTriggerSource & {
  * rather than the one that happened to be active at module load.
  */
 export function defaultPanelSpec(): GenuiSpec {
+  const groups = groupedNativeTypes()
+  const total = GENUI_NATIVE_TYPES.size
   return {
     title: t('panel.title.default'),
     items: [
@@ -44,20 +84,20 @@ export function defaultPanelSpec(): GenuiSpec {
       { type: 'text', size: 'muted', content: t('panel.default.subtitle') },
       {
         type: 'grid', cols: 4, items: [
-          { type: 'stat', label: t('panel.default.stat.components'), value: '38' },
-          { type: 'stat', label: t('panel.default.stat.single'), value: '12' },
-          { type: 'stat', label: t('panel.default.stat.composite'), value: '8' },
-          { type: 'stat', label: t('panel.default.stat.advanced'), value: '18' },
+          { type: 'stat', label: t('panel.default.stat.components'), value: String(total) },
+          { type: 'stat', label: t('panel.default.stat.single'), value: String(groups.single.length) },
+          { type: 'stat', label: t('panel.default.stat.composite'), value: String(groups.composite.length + groups.data.length) },
+          { type: 'stat', label: t('panel.default.stat.advanced'), value: String(groups.interactive.length + groups.media.length + groups.advanced.length) },
         ],
       },
       {
         type: 'list', items: [
-          { title: t('panel.default.group.single'), desc: 'text button input select checkbox link badge stat progress divider avatar spacer' },
-          { title: t('panel.default.group.composite'), desc: 'row col grid card list table chart tabs' },
-          { title: t('panel.default.group.data'), desc: 'plot callout steps keyvalue diff json code' },
-          { title: t('panel.default.group.interactive'), desc: 'radio switch textarea accordion copy' },
-          { title: t('panel.default.group.advanced'), desc: 'mermaid scene3d timeline file-tree breadcrumb' },
-          { title: t('panel.default.group.teaching'), desc: 'quiz' },
+          { title: t('panel.default.group.single', { count: groups.single.length }), desc: groups.single.join(' ') },
+          { title: t('panel.default.group.composite', { count: groups.composite.length }), desc: groups.composite.join(' ') },
+          { title: t('panel.default.group.data', { count: groups.data.length }), desc: groups.data.join(' ') },
+          { title: t('panel.default.group.interactive', { count: groups.interactive.length }), desc: groups.interactive.join(' ') },
+          { title: t('panel.default.group.media', { count: groups.media.length }), desc: groups.media.join(' ') },
+          { title: t('panel.default.group.advanced', { count: groups.advanced.length }), desc: groups.advanced.join(' ') },
         ],
       },
       { type: 'callout', tone: 'info', title: t('panel.default.callout.title'), content: t('panel.default.callout.body') },

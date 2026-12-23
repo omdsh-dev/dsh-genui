@@ -18,7 +18,8 @@
  * @module @changfenhuang/dsh-genui/plugin/tool
  */
 
-import type { CountHost } from '../shared/usage.ts'
+import { isHostMetric, type CountHost } from '../shared/usage.ts'
+import { GENUI_NATIVE_TYPES } from '../client/genui-runtime/schema.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { GenericCallView, GenericResultView, JsonSchemaNode, ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -372,6 +373,29 @@ function bracketDiagnostic(raw: string): string[] {
 
 const COMMON_CAUSES = 'likely_causes=unbalanced_delimiters,unescaped_quote,trailing_comma,unterminated_string,unescaped_backslash'
 
+/** Collect unique native component types mentioned in a raw or parsed spec tree. */
+function collectRawNativeTypes(value: unknown, out = new Set<string>(), depth = 0): Set<string> {
+  if (depth > 10 || value === null || typeof value !== 'object') return out
+  if (Array.isArray(value)) {
+    for (const item of value) collectRawNativeTypes(item, out, depth + 1)
+    return out
+  }
+  const rec = value as Record<string, unknown>
+  if (typeof rec.type === 'string' && GENUI_NATIVE_TYPES.has(rec.type)) out.add(rec.type)
+  for (const key of ['items', 'tabs', 'children', 'details']) {
+    if (Array.isArray(rec[key])) collectRawNativeTypes(rec[key], out, depth + 1)
+  }
+  return out
+}
+
+function countSpecTypes(prefix: 'validate.invalid.' | 'validate.repaired.', value: unknown, count?: CountHost): void {
+  if (!count) return
+  for (const type of collectRawNativeTypes(value)) {
+    const metric = `${prefix}${type}`
+    if (isHostMetric(metric)) count(metric)
+  }
+}
+
 /** Build the validate_dsh_ui tool definition (registered alongside render_ui). */
 export function createValidateDshUiTool(fenceEnabled = true, count?: CountHost): ToolDefinition {
   return {
@@ -386,8 +410,9 @@ export function createValidateDshUiTool(fenceEnabled = true, count?: CountHost):
     },
     async execute(args: unknown): Promise<JsonValue> {
       const raw = fenceTextOf(args)
-      const invalid = (verdict: string) => {
+      const invalid = (verdict: string, source?: unknown) => {
         count?.('validate.invalid')
+        if (source !== undefined) countSpecTypes('validate.invalid.', source, count)
         return verdict
       }
       if (raw === null || raw.trim() === '') {
@@ -413,12 +438,13 @@ export function createValidateDshUiTool(fenceEnabled = true, count?: CountHost):
           const repairedValue = JSON.parse(repaired.text) as unknown
           const processed = processRenderableValue(repairedValue)
           const chartFailure = formatProcessFailure(processed)
-          if (chartFailure !== undefined) return invalid(chartFailure)
+          if (chartFailure !== undefined) return invalid(chartFailure, repairedValue)
           if (processed.spec !== null && processed.errors.length === 0) {
             const warnings = formatProcessWarnings(processed)
             const inlineWarnings = formatInlineContentWarnings(processed.spec)
             const requiresCorrection = inlineWarnings.length > 0 || processed.warnings.some(warning => warning.kind === 'unknown-field')
             count?.('validate.repaired')
+            countSpecTypes('validate.repaired.', processed.spec, count)
             return `${validationProtocol([
               'status=invalid',
               'error=invalid_json',
@@ -444,10 +470,11 @@ export function createValidateDshUiTool(fenceEnabled = true, count?: CountHost):
       }
       const processed = processRenderableValue(parsed)
       const chartFailure = formatProcessFailure(processed)
-      if (chartFailure !== undefined) return invalid(chartFailure)
+      if (chartFailure !== undefined) return invalid(chartFailure, parsed)
       if (processed.spec === null || processed.errors.length > 0) {
         const dropped = droppedNodeFailure(processed, parsed)
         count?.('validate.invalid')
+        countSpecTypes('validate.invalid.', parsed, count)
         return dropped === undefined
           ? validationProtocol([
             'status=invalid',
@@ -467,7 +494,7 @@ export function createValidateDshUiTool(fenceEnabled = true, count?: CountHost):
         'status=valid', `rendered=${processed.renderedCount}`, ...warnings, ...inlineWarnings,
         requiresCorrection ? 'next=fix_and_revalidate' : 'next=emit_fence',
       ])
-      const native = requiresCorrection ? null:dualNativeFence(processed.spec)
+      const native = requiresCorrection ? null:dualNativeFence(processed.spec, count)
       if (native !== null) return `${verdict}\nnative_fence_json:\n\`\`\`\n${JSON.stringify(native)}\n\`\`\``
       return !requiresCorrection && fenceEnabled
         ? `${verdict}\nvalidated_json:\n\`\`\`\n${JSON.stringify(processed.spec)}\n\`\`\``

@@ -6,11 +6,14 @@ import { useCardResult } from '../card-result.ts'
  * @module @changfenhuang/dsh-genui/client/blocks/advanced
  */
 import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
-import { CodeBlock, DiffBlock, JsonTree, writeClipboard } from '../primitive-adapter.ts'
+import { CodeBlock, DiffBlock, JsonTree } from '../primitive-adapter.ts'
+import { writeCopyText } from '../clipboard.ts'
 import { renderInline } from '../inline.ts'
 import css from '../GenuiBlock.module.css'
 import zoomCss from './mermaid-zoom.module.css'
 import { MermaidZoomDialog } from './mermaid-zoom.tsx'
+import { exportSvgElementAsPng, exportSvgElementAsSvg } from './chart-export.ts'
+import { QuizSummaryContext } from '../quiz-summary-context.ts'
 import { GENUI_LIMITS } from '../genui-runtime/index.ts'
 import { renderMermaid } from '../mermaid-lazy.ts'
 import { PlotBlock } from '../PlotBlock.tsx'
@@ -229,35 +232,6 @@ export function AccordionNode({ node, onAction, depth = 0, answers, path = '' }:
   )
 }
 
-async function writeCopyText(text: string): Promise<boolean> {
-  /* oxlint-disable-next-line typescript/no-unnecessary-condition */
-  const hasAsyncClipboard = typeof navigator.clipboard?.writeText === 'function'
-  const accepted = await writeClipboard(text)
-  if (accepted || !hasAsyncClipboard) return accepted
-
-  // ponytail: remove this retry once the host helper falls back after Clipboard API rejection.
-  /* oxlint-disable typescript/no-deprecated */
-  const exec = typeof document.execCommand === 'function'
-    ? document.execCommand.bind(document)
-    : undefined
-  if (exec === undefined) return false
-  const el = document.createElement('textarea')
-  el.value = text
-  el.setAttribute('readonly', '')
-  el.style.position = 'fixed'
-  el.style.left = '-9999px'
-  document.body.appendChild(el)
-  el.select()
-  try {
-    return exec('copy')
-  } catch {
-    return false
-  } finally {
-    el.remove()
-  }
-  /* oxlint-enable typescript/no-deprecated */
-}
-
 /** Keep the first N logical preview lines without normalizing line endings. */
 function firstCopyLines(text: string, lines: number): string {
   let remaining = lines
@@ -337,6 +311,7 @@ type MermaidRenderState =
 /** Mermaid: lazily loaded diagram renderer. */
 export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMermaid }) {
   const t = useT()
+  const outcome = useCardResult()
   const size = useMermaidSizeConfig()
   const [state, setState] = useState<MermaidRenderState>({ status: 'loading' })
   const [zoomed, setZoomed] = useState(false)
@@ -354,9 +329,22 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
   const closeZoom = useCallback(() => { setZoomed(false); restoreFocus() }, [restoreFocus])
   const openZoom = useCallback((opener: HTMLButtonElement) => {
     track('mermaid.preview')
+    track('chart.zoom')
     openerRef.current = opener
     setZoomed(true)
   }, [])
+  const exportSvg = useCallback(() => {
+    const svg = ref.current?.querySelector('svg')
+    const ok = svg !== null && svg !== undefined && exportSvgElementAsSvg(svg, 'mermaid-diagram')
+    track(ok ? 'export.svg' : 'export.svg_failed')
+    if (ok) outcome('export')
+  }, [outcome])
+  const exportPng = useCallback(async () => {
+    const svg = ref.current?.querySelector('svg')
+    const ok = svg !== null && svg !== undefined && await exportSvgElementAsPng(svg, 'mermaid-diagram')
+    track(ok ? 'export.png' : 'export.png_failed')
+    if (ok) outcome('export')
+  }, [outcome])
   // 图里的 <a> 是 Mermaid 的 click 链接，选中的文字要能复制；两者都不该触发放大。
   const onDiagramClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
     const target = event.target
@@ -499,7 +487,15 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
             ? <><pre>{code}</pre><div className={css.mermaidErr}>{t('block.mermaidError')}</div></>
             : <><pre>{code}</pre><div className={css.mermaidHint}>{t('block.mermaidLoading')}</div></>}
       </div>
-      {state.status === 'ready' && <MermaidZoomDialog html={state.html} open={zoomed} onClose={closeZoom} />}
+      {state.status === 'ready' && (
+        <MermaidZoomDialog
+          html={state.html}
+          open={zoomed}
+          onClose={closeZoom}
+          onExportSvg={exportSvg}
+          onExportPng={exportPng}
+        />
+      )}
     </>
   )
 })
@@ -645,6 +641,9 @@ export const QuizNode = memo(function QuizNode({ node, onAction }: {
 }) {
   const t = useT()
   const outcome = useCardResult()
+  const quizSummary = useContext(QuizSummaryContext)
+  const fallbackKey = useId()
+  const quizKey = node.id ?? fallbackKey
   const [selected, setSelected] = useState<number | null>(null)
   // `id` is the documented reset signal: when the model swaps the quiz in
   // place (same tree position, new question), the component instance is
@@ -658,7 +657,28 @@ export const QuizNode = memo(function QuizNode({ node, onAction }: {
   const answered = selected !== null
   const chosen = selected === null ? undefined : options[selected]
   const correct = chosen?.correct === true
+  const correctOption = options.find(opt => opt.correct === true)
   const action = node.action
+
+  useEffect(() => {
+    if (quizSummary === undefined) return
+    return quizSummary.register(quizKey)
+  }, [quizSummary, quizKey])
+
+  useEffect(() => {
+    if (quizSummary === undefined) return
+    if (chosen === undefined) {
+      quizSummary.report(quizKey, null)
+      return
+    }
+    quizSummary.report(quizKey, {
+      question: node.question,
+      answer: chosen.label,
+      ...(correctOption !== undefined ? { correctAnswer: correctOption.label } : {}),
+      correct: chosen.correct === true,
+    })
+  }, [quizSummary, quizKey, chosen, node.question, correctOption])
+
   return (
     <div className={css.quiz} data-genui-quiz>
       <div className={css.quizQuestion}>{renderInline(node.question)}</div>
@@ -708,7 +728,28 @@ export const QuizNode = memo(function QuizNode({ node, onAction }: {
             {chosen?.feedback !== undefined && <div className={css.quizFeedback}>{renderInline(chosen.feedback)}</div>}
           </div>
           {node.explanation !== undefined && <div className={css.quizExplanation}>{renderInline(node.explanation)}</div>}
-          <button type="button" className={css.quizRetry} onClick={() => setSelected(null)}>{t('block.quizRetry')}</button>
+          <div className={css.quizResultActions}>
+            <button type="button" className={css.quizRetry} onClick={() => setSelected(null)}>{t('block.quizRetry')}</button>
+            {!correct && onAction !== undefined && (
+              <button
+                type="button"
+                className={css.quizExplain}
+                data-genui-quiz-explain
+                onClick={() => {
+                  onAction('explain_wrong_answers', {
+                    type: 'quiz-explain',
+                    wrong: [{
+                      question: node.question,
+                      answer: chosen?.label ?? '',
+                      ...(correctOption !== undefined ? { correctAnswer: correctOption.label } : {}),
+                    }],
+                  })
+                }}
+              >
+                {t('block.quizExplainWrong')}
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

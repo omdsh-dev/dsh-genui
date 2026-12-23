@@ -31,7 +31,7 @@ import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { ExportableGenuiBlock } from './artifact/ExportableGenuiBlock.tsx'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { TemplateDrawer } from './TemplateDrawer.tsx'
-import { clearSessionPanel, getPanelExpandToken, getPanelSpec, getPanelStateKey, setLocalPanel, subscribePanel, subscribePanelExpand } from './panel-store.ts'
+import { clearSessionPanel, getPanelExpandToken, getPanelSpec, getPanelStateKey, getPanelTemplateToken, setLocalPanel, subscribePanel, subscribePanelExpand, subscribePanelTemplates } from './panel-store.ts'
 import { useT } from './i18n/index.ts'
 import css from './GenuiBlock.module.css'
 
@@ -69,6 +69,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   const t = useT()
   const spec = useSyncExternalStore(subscribePanel, () => getPanelSpec(sessionId))
   const expandToken = useSyncExternalStore(subscribePanelExpand, () => getPanelExpandToken(sessionId))
+  const templateToken = useSyncExternalStore(subscribePanelTemplates, () => getPanelTemplateToken(sessionId))
   const [collapsed, setCollapsed] = useState(true)
   // Custom body height from the resize drag; null = the CSS default (360px).
   const [bodyHeight, setBodyHeight] = useState<number | null>(null)
@@ -116,6 +117,13 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   useEffect(() => {
     if (expandToken > 0) setCollapsed(false)
   }, [expandToken])
+
+  useEffect(() => {
+    if (templateToken > 0) {
+      setCollapsed(false)
+      setDrawer('templates')
+    }
+  }, [templateToken])
 
   // Session teardown: the dock is session-scoped, so unmount means the host
   // pruned or destroyed the session's scope. Release the session's panel
@@ -178,7 +186,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
     handle.addEventListener('pointercancel', onUp)
   }, [bodyHeight])
 
-  if (!hasSpec) return null
+  if (!hasSpec && drawer === null) return null
 
   const showFlash = (text: string): void => {
     setFlash(text)
@@ -246,7 +254,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
           className={css.panelClose}
           aria-label={t('panel.close.aria')}
           title={t('panel.close.aria')}
-          onClick={() => { track('panel.clear'); setLocalPanel(sessionId, null) }}
+          onClick={() => { track('panel.clear'); setDrawer(null); setLocalPanel(sessionId, null) }}
         >
           <span aria-hidden>✕</span>
         </button>

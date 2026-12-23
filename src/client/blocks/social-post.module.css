@@ -62,7 +62,7 @@
 .xMedia { margin-top: 12px; border-radius: 16px; }
 .xQuote { margin-top: 12px; padding: 12px; border: 1px solid var(--social-border); border-radius: 16px; }
 .xQuoteText { margin-top: 2px; font-size: 15px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.xFooter { display: flex; justify-content: flex-end; margin-top: 8px; }
+.xFooter { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
 .counter { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 16px; color: var(--social-muted); font-variant-numeric: tabular-nums; }
 .counterTrack { fill: none; stroke: var(--social-border); stroke-width: 2; }
 .counterFill { fill: none; stroke: #1d9bf0; stroke-width: 2; stroke-linecap: round; }
@@ -72,7 +72,23 @@
 .counter[data-level='over'] .counterText { color: #f4212e; font-weight: 700; }
 .counter[data-level='invalid'] .counterFill { stroke: #f4212e; }
 .counter[data-level='invalid'] .counterText { color: #f4212e; font-weight: 700; }
-.summary { padding: 8px 16px 12px 68px; font-size: 13px; color: #f4212e; font-weight: 600; }
+.threadFooter { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 16px 12px 68px; border-top: 1px solid var(--social-border); }
+.summary { flex: 1 1 auto; font-size: 13px; color: #f4212e; font-weight: 600; }
+.copyBtn {
+  padding: 3px 10px;
+  border: 1px solid var(--dsl-g-border, #c6ced8);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--social-muted);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.copyBtn:hover { border-color: var(--social-link, var(--dsl-g-accent)); color: var(--social-text); }
+.copyBtn:focus-visible { outline: 2px solid var(--dsl-g-accent, #0a66c2); outline-offset: 2px; }
+.copyBtnDone { border-color: var(--dsl-g-accent, #0a66c2); color: var(--dsl-g-accent, #0a66c2); font-weight: 600; }
+.visuallyHidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 /* ---------------- LinkedIn ---------------- */
 .linkedinWrap { display: grid; gap: 8px; max-width: 555px; min-width: 0; }

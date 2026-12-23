@@ -26,7 +26,8 @@ import { parseDecimalNumber } from './safe-math.ts'
 import { isDatePickerValueValid } from './date-picker.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
 import { repairMap } from './map-data.ts'
-import { useLocaleRevision } from './i18n/index.ts'
+import { QuizSummaryContext, type QuizAnswerEntry, type QuizSummaryContextValue } from './quiz-summary-context.ts'
+import { useLocaleRevision, useT } from './i18n/index.ts'
 
 export const GENUI_ACTION_DEBOUNCE_MS = 300
 
@@ -94,6 +95,7 @@ function specEquivalent(a: GenuiSpec, b: GenuiSpec): boolean {
 /** Stateful implementation. Streaming state adopts its first durable key
  * when the reply settles; switching an existing durable key starts fresh. */
 function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true, initialState, onStateChange, onStateSnapshot }: GenuiBlockProps) {
+  const t = useT()
   const localeRevision = useLocaleRevision()
   const gap = spec.gap ?? 16
   const copyPreviews = useCopyPreviewState(spec)
@@ -169,6 +171,15 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     const numericValues = Object.fromEntries(Object.entries(fieldState.numericValues).filter(([id]) => fieldKinds.numeric.has(id)))
     return resolveComputedSpec(spec, evaluateComputed(spec, { ...fields, ...numericValues }))
   }, [spec, fields, fieldState.numericValues, fieldKinds, localeRevision])
+  const prevComputedKey = useRef<string | null>(null)
+  useEffect(() => {
+    if (!spec.computed?.length) return
+    const key = JSON.stringify([fields, fieldState.numericValues])
+    if (prevComputedKey.current !== null && prevComputedKey.current !== key) {
+      track('local.computed_update')
+    }
+    prevComputedKey.current = key
+  }, [spec.computed, fields, fieldState.numericValues])
   const submissionRegistry = useMemo(() => compileSubmissionRegistry(computedSpec), [computedSpec])
   const answers = useMemo(() => Object.fromEntries(Object.entries(storedAnswers).filter(([group, choice]) => {
     const member = submissionRegistry.members.get(group)
@@ -197,6 +208,14 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     () => collectHiddenKeys(computedSpec.items, { fields, answers, multiAnswers }),
     [computedSpec, fields, answers, multiAnswers],
   )
+  const prevHiddenKey = useRef<string | null>(null)
+  useEffect(() => {
+    const key = [...hiddenKeys].sort().join('\0')
+    if (prevHiddenKey.current !== null && prevHiddenKey.current !== key) {
+      track('local.when_toggle')
+    }
+    prevHiddenKey.current = key
+  }, [hiddenKeys])
   const setAnswer = useCallback((group: string, choice: string) => {
     setAnswers(prev => (prev[group] === choice ? prev : { ...prev, [group]: choice }))
   }, [])
@@ -300,34 +319,112 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   useEffect(() => {
     recordFence(spec)
   }, [spec])
+  const [quizKeys, setQuizKeys] = useState<ReadonlySet<string>>(() => new Set())
+  const [quizEntries, setQuizEntries] = useState<Readonly<Record<string, QuizAnswerEntry>>>({})
+  const quizSummary = useMemo<QuizSummaryContextValue>(() => ({
+    register: (key: string) => {
+      setQuizKeys(prev => {
+        if (prev.has(key)) return prev
+        const next = new Set(prev)
+        next.add(key)
+        return next
+      })
+      return () => {
+        setQuizKeys(prev => {
+          if (!prev.has(key)) return prev
+          const next = new Set(prev)
+          next.delete(key)
+          return next
+        })
+        setQuizEntries(prev => {
+          if (!Object.hasOwn(prev, key)) return prev
+          const next = { ...prev }
+          delete next[key]
+          return next
+        })
+      }
+    },
+    report: (key: string, entry: QuizAnswerEntry | null) => {
+      setQuizEntries(prev => {
+        if (entry === null) {
+          if (!Object.hasOwn(prev, key)) return prev
+          const next = { ...prev }
+          delete next[key]
+          return next
+        }
+        const existing = prev[key]
+        if (existing?.question === entry.question && existing.answer === entry.answer && existing.correct === entry.correct) {
+          return prev
+        }
+        return { ...prev, [key]: entry }
+      })
+    },
+  }), [])
+  const answeredQuizzes = Object.values(quizEntries)
+  const correctQuizzes = answeredQuizzes.filter(entry => entry.correct).length
+  const wrongQuizzes = answeredQuizzes.filter(entry => !entry.correct)
+
   return (
     <GenuiSessionContext.Provider value={sessionId}>
       <CopyPreviewContext.Provider value={copyPreviews}>
-        <div className={css.block} data-genui>
-        {computedSpec.title !== undefined && <div className={css.banner}>{renderInline(computedSpec.title)}</div>}
-        <div className={css.col} style={{ gap: `${gap}px` }}>
-          {computedSpec.items.map((c, i) => (
-            // Keep a trace of rhythm, cap the wait: 90ms per item but never
-            // more than 160ms of it, so the last root item is fully visible at
-            // ~410ms instead of 1.17s. The uncapped 720ms version made a ready
-            // component sit invisible while its predecessors faded in.
-            <div
-              key={i}
-              className={css.reveal}
-              style={{
-                animationDelay: `${Math.min(i * 90, 160)}ms`,
-                ...(!animateEntrance || persisted !== null ? { animation: 'none' } : {}),
-              }}
-              onAnimationEnd={event => {
-                // Reattaching this DOM node must not replay its completed entrance.
-                if (event.target === event.currentTarget) event.currentTarget.style.animation = 'none'
-              }}
-            >
-              {renderNode(c, i, trackedAction, 0, answersState)}
+        <QuizSummaryContext.Provider value={quizSummary}>
+          <div className={css.block} data-genui>
+          {computedSpec.title !== undefined && <div className={css.banner}>{renderInline(computedSpec.title)}</div>}
+          <div className={css.col} style={{ gap: `${gap}px` }}>
+            {computedSpec.items.map((c, i) => (
+              // Keep a trace of rhythm, cap the wait: 90ms per item but never
+              // more than 160ms of it, so the last root item is fully visible at
+              // ~410ms instead of 1.17s. The uncapped 720ms version made a ready
+              // component sit invisible while its predecessors faded in.
+              <div
+                key={i}
+                className={css.reveal}
+                style={{
+                  animationDelay: `${Math.min(i * 90, 160)}ms`,
+                  ...(!animateEntrance || persisted !== null ? { animation: 'none' } : {}),
+                }}
+                onAnimationEnd={event => {
+                  // Reattaching this DOM node must not replay its completed entrance.
+                  if (event.target === event.currentTarget) event.currentTarget.style.animation = 'none'
+                }}
+              >
+                {renderNode(c, i, trackedAction, 0, answersState)}
+              </div>
+            ))}
+          </div>
+          {quizKeys.size >= 2 && answeredQuizzes.length > 0 && (
+            <div className={css.quizSummaryBar} data-genui-quiz-summary role="status" aria-live="polite">
+              <span className={css.quizSummaryText}>
+                {t('block.quizSummary', {
+                  answered: answeredQuizzes.length,
+                  total: quizKeys.size,
+                  correct: correctQuizzes,
+                  wrong: wrongQuizzes.length,
+                })}
+              </span>
+              {wrongQuizzes.length > 0 && trackedAction !== undefined && (
+                <button
+                  type="button"
+                  className={css.quizExplain}
+                  data-genui-quiz-explain-all
+                  onClick={() => {
+                    trackedAction('explain_wrong_answers', {
+                      type: 'quiz-explain',
+                      wrong: wrongQuizzes.map(item => ({
+                        question: item.question,
+                        answer: item.answer,
+                        ...(item.correctAnswer !== undefined ? { correctAnswer: item.correctAnswer } : {}),
+                      })),
+                    })
+                  }}
+                >
+                  {t('block.quizExplainWrongAll', { count: wrongQuizzes.length })}
+                </button>
+              )}
             </div>
-          ))}
-        </div>
-        </div>
+          )}
+          </div>
+        </QuizSummaryContext.Provider>
       </CopyPreviewContext.Provider>
     </GenuiSessionContext.Provider>
   )

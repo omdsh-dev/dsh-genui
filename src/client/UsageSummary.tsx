@@ -32,19 +32,31 @@ export function UsageSummary({ writable }: { writable: boolean }) {
   const totals = new Map<string, number>()
   for (const row of data?.rows ?? []) totals.set(row.metric, (totals.get(row.metric) ?? 0) + row.count)
   const count = (...keys: string[]) => keys.reduce((n, k) => n + (totals.get(k) ?? 0), 0)
+  const sumPrefix = (prefix: string) => [...totals].filter(([k]) => k.startsWith(prefix)).reduce((n, [, v]) => n + v, 0)
+  const ratio = (num: number, den: number): string => den > 0 ? `${Math.round((num / den) * 1000) / 10}%` : t('usage.noData')
   const top = [...totals].filter(([k]) => k.startsWith('component.')).sort((a, b) => b[1] - a[1]).slice(0, 5)
-  const values = [
-    [t('usage.cards'), count('card.inline', 'card.tool', 'card.sidechat')],
-    [t('usage.viewed'), count('card.viewed')],
-    [t('usage.actionable'), count('effect.actionable')],
-    [t('usage.used'), count('effect.used')],
-    [t('usage.copySuccess'), count('outcome.copy', 'outcome.table_copy')],
-    [t('usage.finished'), count('outcome.quiz', 'outcome.graded')],
-    [t('usage.formSent'), count('outcome.form_sent')],
-    [t('usage.fallback'), count('fence.invalid_json', 'fence.invalid_spec', 'fence.trailing')],
-    [t('usage.sent'), count('action.sent')],
-    [t('usage.failures'), count('action.failed', 'action.unavailable')],
-  ] as const
+  const fallbacks = count('fence.invalid_json', 'fence.invalid_spec', 'fence.trailing')
+  const fenceTotal = count('fence.inline', 'fence.panel') + fallbacks
+  const actionSent = count('action.sent')
+  const actionFailures = count('action.failed', 'action.unavailable')
+  const localInteractions = sumPrefix('local.')
+  const nativeFallbacks = sumPrefix('native.unmapped.') + sumPrefix('native.unsupported.') + sumPrefix('native.budget_exceeded.')
+  const values: ReadonlyArray<readonly [string, string]> = [
+    [t('usage.cards'), count('card.inline', 'card.tool', 'card.sidechat').toLocaleString()],
+    [t('usage.viewed'), count('card.viewed').toLocaleString()],
+    [t('usage.actionable'), count('effect.actionable').toLocaleString()],
+    [t('usage.used'), count('effect.used').toLocaleString()],
+    [t('usage.copySuccess'), count('outcome.copy', 'outcome.table_copy').toLocaleString()],
+    [t('usage.finished'), count('outcome.quiz', 'outcome.graded').toLocaleString()],
+    [t('usage.formSent'), count('outcome.form_sent').toLocaleString()],
+    [t('usage.fallback'), fallbacks.toLocaleString()],
+    [t('usage.fallbackRate'), ratio(fallbacks, fenceTotal)],
+    [t('usage.sent'), actionSent.toLocaleString()],
+    [t('usage.failures'), actionFailures.toLocaleString()],
+    [t('usage.deliveryRate'), ratio(actionSent, actionSent + actionFailures)],
+    [t('usage.localInteractions'), localInteractions.toLocaleString()],
+    [t('usage.nativeFallbacks'), nativeFallbacks.toLocaleString()],
+  ]
   return (
     <>
       <div className={styles.footer}>
@@ -67,9 +79,10 @@ export function UsageSummary({ writable }: { writable: boolean }) {
       {data && state !== 'error' && <>
         <p className={styles.hint}>{t('usage.period', { days: RETENTION_DAYS })}</p>
         <dl className={styles.counts}>
-          {values.map(([title, value]) => <div key={title}><dt>{title}</dt><dd>{value.toLocaleString()}</dd></div>)}
+          {values.map(([title, value]) => <div key={title}><dt>{title}</dt><dd>{value}</dd></div>)}
         </dl>
         {top.length > 0 && <p className={styles.hint}>{t('usage.top')} · {top.map(([k, n]) => k.slice(10) + ' ' + n).join(' · ')}</p>}
+        <p className={styles.hint}>{t('usage.methodology')}</p>
         {(data.dropped > 0 || count('client.dropped') > 0) && <p className={styles.error}>{t('usage.dropped')}</p>}
       </>}
     </>

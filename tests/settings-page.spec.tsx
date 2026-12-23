@@ -178,9 +178,9 @@ describe('GenUI settings page', () => {
   })
 
   it('normalizes host values and validates prompts purely', () => {
-    expect(settingsValueOf(undefined)).toEqual({ fenceSection: 'full', skillMode: 'full', renderUiTool: true, fenceFeedback: true, customPrompt: '', promptMode: 'append', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720 })
+    expect(settingsValueOf(undefined)).toEqual({ fenceSection: 'full', skillMode: 'full', renderUiTool: true, fenceFeedback: true, customPrompt: '', promptMode: 'append', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720, publicOrigin: '', qrScanTtlMs: 600_000 })
     expect(settingsValueOf({ fenceSection: 'strict', renderUiTool: false, fenceFeedback: false, customPrompt: 'x', promptMode: 'override' }))
-      .toEqual({ fenceSection: 'strict', skillMode: 'full', renderUiTool: false, fenceFeedback: false, customPrompt: 'x', promptMode: 'override', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720 })
+      .toEqual({ fenceSection: 'strict', skillMode: 'full', renderUiTool: false, fenceFeedback: false, customPrompt: 'x', promptMode: 'override', mermaidHeightMode: 'auto', mermaidHeight: 520, mermaidOverflow: 'scroll', mermaidMaxWidth: 720, publicOrigin: '', qrScanTtlMs: 600_000 })
     const base = settingsValueOf(undefined)
     expect(settingsValueOf({ skillMode: 'compact' }).skillMode).toBe('compact')
     expect(settingsValueOf({ skillMode: 'bogus' }).skillMode).toBe('full')

@@ -2,10 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { Agent, request } from 'node:https'
 import type { DatabaseSync } from 'node:sqlite'
-import { CLIENT_METRICS, HOST_METRICS, type HostMetric } from '../shared/usage.ts'
+import { REMOTE_V1_METRICS, type HostMetric } from '../shared/usage.ts'
 
 const endpoint = 'https://cczh-usage.taekchef.workers.dev/v1/genui/days'
-const allowed = new Set([...CLIENT_METRICS, ...HOST_METRICS])
+// Gate remote uploads to the collector's v1 allowlist so newly added local
+// metrics never cause a 400 rejection of an entire daily batch before the
+// remote worker vocabulary is updated.
+const allowed = REMOTE_V1_METRICS
 const version: string = createRequire(import.meta.url)('@changfenhuang/dsh-genui/package.json').version
 const os = ({ darwin: 'mac', win32: 'win', linux: 'linux' } as Record<string, string>)[process.platform] ?? 'other'
 const interval = 5 * 60_000

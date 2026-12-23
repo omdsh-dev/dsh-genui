@@ -500,6 +500,7 @@ export function diagnosePanelBudget(sessionId: string, sourceId: string): void {
 export function clearSessionPanel(sessionId: string): void {
   const had = sessions.delete(sessionId)
   const hadToken = expandTokens.delete(sessionId)
+  const hadTemplateToken = templateTokens.delete(sessionId)
   const prefix = `${sessionId}\u0000`
   for (const key of diagnosedOverflow) {
     if (key.startsWith(prefix)) diagnosedOverflow.delete(key)
@@ -507,9 +508,10 @@ export function clearSessionPanel(sessionId: string): void {
   for (const key of diagnosedBlocked) {
     if (key.startsWith(prefix)) diagnosedBlocked.delete(key)
   }
-  if (!had && !hadToken) return
+  if (!had && !hadToken && !hadTemplateToken) return
   for (const fn of listeners) fn()
   for (const fn of expandListeners) fn()
+  for (const fn of templateListeners) fn()
 }
 
 /* ---------------- reads / subscription ---------------- */
@@ -575,5 +577,29 @@ export function subscribePanelExpand(listener: () => void): () => void {
   expandListeners.add(listener)
   return () => {
     expandListeners.delete(listener)
+  }
+}
+
+/* ---------------- template drawer requests ---------------- */
+
+const templateTokens = new Map<string, number>()
+const templateListeners = new Set<() => void>()
+
+/** Request the panel dock to open directly on the Template Center for a session. */
+export function requestPanelTemplates(sessionId: string): void {
+  templateTokens.set(sessionId, (templateTokens.get(sessionId) ?? 0) + 1)
+  for (const fn of templateListeners) fn()
+}
+
+/** Current template-drawer request token for a session. */
+export function getPanelTemplateToken(sessionId: string): number {
+  return templateTokens.get(sessionId) ?? 0
+}
+
+/** Subscribe to template-drawer requests. Returns the disposer. */
+export function subscribePanelTemplates(listener: () => void): () => void {
+  templateListeners.add(listener)
+  return () => {
+    templateListeners.delete(listener)
   }
 }

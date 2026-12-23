@@ -279,3 +279,51 @@
   font-size: var(--dsl-g-font-meta, 12.5px);
   text-align: center;
 }
+
+.chartBox {
+  position: relative;
+}
+
+.chartActions {
+  position: absolute;
+  top: var(--dsl-g-gap-xs, 4px);
+  right: var(--dsl-g-gap-xs, 4px);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.chartActionBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--dsl-g-border, color-mix(in srgb, currentColor 22%, transparent));
+  border-radius: var(--dsl-g-radius-control, 6px);
+  background: var(--dsw-alias-bg-layer, color-mix(in srgb, Canvas 92%, transparent));
+  color: var(--dsw-alias-label-secondary, CanvasText);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chartActionBtn:hover {
+  border-color: var(--dsl-g-accent);
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+.chartActionBtn:focus-visible {
+  outline: 2px solid var(--dsl-g-accent);
+  outline-offset: 2px;
+}
+
+.surface :global(img) {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}

@@ -10,10 +10,13 @@
 import { track } from './usage.ts'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { t } from './i18n/index.ts'
+import { GENUI_NATIVE_TYPES } from './genui-runtime/schema.ts'
 
 interface ErrorBoundaryProps {
   /** What the block is, shown in the fallback alert (fence / tool / panel). */
   label?: string
+  /** Optional native component type for closed-vocabulary error attribution. */
+  componentType?: string
   children: ReactNode
 }
 
@@ -51,6 +54,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
     track('render.error')
+    if (this.props.componentType && GENUI_NATIVE_TYPES.has(this.props.componentType)) {
+      track('render.error.' + this.props.componentType)
+    }
     console.error('[dsh-genui] render failed:', error, info.componentStack ?? '')
   }
 

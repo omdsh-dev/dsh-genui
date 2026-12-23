@@ -15,6 +15,8 @@ import { panelStateKey } from './interaction-store.ts'
 import { buildAchievementsSpec } from './achievements.ts'
 import { getAchievementSnapshot, subscribeAchievements } from './achievement-store.ts'
 import { useSyncExternalStore } from 'react'
+import { BUILTIN_TEMPLATE_IDS } from '../shared/usage.ts'
+import { track } from './usage.ts'
 import { UsageControl } from './usage-notice.tsx'
 import css from './TemplateDrawer.module.css'
 
@@ -128,7 +130,17 @@ export function TemplateDrawer({ onUse, tab }: TemplateDrawerProps) {
             <div className={css.detail} data-genui-template-preview>
               <div className={css.toolbar}>
                 <span className={css.toolbarTitle}>{selected.name}</span>
-                <button type="button" className={css.try} onClick={() => onUse(selected.instruction)}>
+                <button
+                  type="button"
+                  className={css.try}
+                  onClick={() => {
+                    const shortId = selected.id.startsWith('tpl-') ? selected.id.slice(4) : selected.id
+                    if ((BUILTIN_TEMPLATE_IDS as readonly string[]).includes(shortId)) {
+                      track(`template.insert.${shortId}`)
+                    }
+                    onUse(selected.instruction)
+                  }}
+                >
                   {t('tpl.try')}
                 </button>
                 <button type="button" className={css.copy} onClick={() => void copy(selected.instruction)}>

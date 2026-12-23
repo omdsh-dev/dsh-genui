@@ -3,7 +3,7 @@ import { GenuiBlock } from '../GenuiBlock.tsx'
 import { GenuiActionContext } from '../action-context.ts'
 import { ErrorBoundary } from '../ErrorBoundary.tsx'
 import { parseGenuiArtifact } from '../artifact/parse.ts'
-import { setGenuiMediaOverrides } from '../media-overrides.ts'
+import { setGenuiMediaOverrides, setGenuiVisualOverrides } from '../media-overrides.ts'
 import { setLocale } from '../i18n/runtime.ts'
 import './katex-style.ts'
 import './bootstrap-types.ts'
@@ -15,8 +15,8 @@ import './bootstrap-types.ts'
  * keyed by the URL the spec kept. A malformed payload is not fatal: the spec
  * still carries its original sources.
  */
-function readMediaOverrides(): Map<string, string> | undefined {
-  const element = document.querySelector<HTMLScriptElement>('#genui-media')
+function readJsonMap(selector: string): Map<string, string> | undefined {
+  const element = document.querySelector<HTMLScriptElement>(selector)
   const encoded = element?.textContent?.trim()
   if (encoded === undefined || encoded === '') return undefined
   try {
@@ -32,7 +32,8 @@ function readMediaOverrides(): Map<string, string> | undefined {
 
 /** 挂载独立 artifact，并返回卸载该界面的函数。 */
 function mount(root: HTMLElement, rawArtifact: unknown): () => void {
-  setGenuiMediaOverrides(readMediaOverrides())
+  setGenuiMediaOverrides(readJsonMap('#genui-media'))
+  setGenuiVisualOverrides(readJsonMap('#genui-visuals'))
   const artifact = parseGenuiArtifact(rawArtifact)
   if (artifact === null) throw new Error('invalid GenUI artifact')
   setLocale(artifact.presentation.locale)

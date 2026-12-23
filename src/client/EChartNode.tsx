@@ -12,8 +12,13 @@
  * @module @changfenhuang/dsh-genui/client/EChartNode
  */
 import { renderInline } from './inline.ts'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import css from './GenuiBlock.module.css'
+import zoomCss from './blocks/mermaid-zoom.module.css'
+import { MermaidZoomDialog } from './blocks/mermaid-zoom.tsx'
+import { downloadDataUrl, resolveChartBackground } from './blocks/chart-export.ts'
+import { useCardResult } from './card-result.ts'
+import { track } from './usage.ts'
 import { createChart as lazyCreateChart, type EChartsInstance } from './echarts-lazy.ts'
 import { echartEngineFor } from './echarts-engine.ts'
 import { obj } from './genui-runtime/value-utils.ts'
@@ -479,9 +484,42 @@ function themeAwareOption(node: GenuiEChart, el: HTMLElement | null, change?: 'f
 
 export function EChartNode({ node }: { node: GenuiEChart }) {
   const t = useT()
+  const outcome = useCardResult()
   const ref = useRef<HTMLDivElement | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [zoomed, setZoomed] = useState(false)
+  const [zoomImage, setZoomImage] = useState<string | null>(null)
   const instanceRef = useRef<EChartsInstance | null>(null)
+
+  const capturePng = useCallback((): string | null => {
+    const bg = resolveChartBackground(ref.current)
+    const fromInstance = instanceRef.current?.getDataURL?.({ type: 'png', pixelRatio: 2, backgroundColor: bg })
+    if (typeof fromInstance === 'string' && fromInstance.startsWith('data:')) return fromInstance
+    const canvas = ref.current?.querySelector('canvas')
+    if (canvas !== null && canvas !== undefined) {
+      try {
+        return canvas.toDataURL('image/png')
+      } catch {
+        return null
+      }
+    }
+    return null
+  }, [])
+
+  const exportPng = useCallback(() => {
+    const dataUrl = capturePng()
+    const ok = dataUrl !== null && downloadDataUrl(dataUrl, node.title ?? node.preset ?? 'echart', 'png')
+    track(ok ? 'export.png' : 'export.png_failed')
+    if (ok) outcome('export')
+  }, [capturePng, node.title, node.preset, outcome])
+
+  const openZoom = useCallback(() => {
+    const dataUrl = capturePng()
+    if (dataUrl === null) return
+    setZoomImage(dataUrl)
+    setZoomed(true)
+    track('chart.zoom')
+  }, [capturePng])
 
   useEffect(() => {
     let alive = true
@@ -557,8 +595,14 @@ export function EChartNode({ node }: { node: GenuiEChart }) {
   }
 
   return (
-    <div className={css.echartWrap} data-genui-echart>
+    <div className={`${css.echartWrap} ${zoomCss.chartBox}`} data-genui-echart>
       {node.title !== undefined && <div className={css.echartTitle}>{renderInline(node.title)}</div>}
+      {status === 'ready' && (
+        <div className={zoomCss.chartActions}>
+          <button type="button" className={zoomCss.chartActionBtn} aria-label={t('block.chartExportPng')} onClick={exportPng}>PNG</button>
+          <button type="button" className={zoomCss.chartActionBtn} aria-label={t('block.chartZoomOpen')} aria-haspopup="dialog" onClick={openZoom}>⤢</button>
+        </div>
+      )}
       <div
         ref={ref}
         className={css.echartCanvas}
@@ -567,6 +611,14 @@ export function EChartNode({ node }: { node: GenuiEChart }) {
         aria-label={node.title ?? 'ECharts chart'}
       />
       {status === 'loading' && <div className={css.echartHint}>{t('echart.loading')}</div>}
+      <MermaidZoomDialog
+        title={node.title ?? t('block.chartZoomTitle')}
+        open={zoomed}
+        onClose={() => setZoomed(false)}
+        onExportPng={exportPng}
+      >
+        {zoomImage !== null ? <img src={zoomImage} alt={node.title ?? 'ECharts chart'} /> : null}
+      </MermaidZoomDialog>
     </div>
   )
 }

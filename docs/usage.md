@@ -43,8 +43,14 @@ CSV 表头为 `day,metric,count`，如 `2026-01-02,card.inline,3`。JSON 为 `{ 
 | 哪些卡片和组件被使用？ | `card.inline`、`card.tool`、`card.sidechat` 统计首次挂载。每张卡每种 `component.<type>` 计一次，含嵌套与条件隐藏节点。首次进入前台视口或实际操作计 `card.viewed`。首次点击或更改卡内控件计 `card.interacted`，排除空白和导出菜单。 |
 | 如何识别升级？ | 首次显示说明时，如发现旧版配置、本机计数或浏览器中已有 GenUI 存储键，计 `onboarding.upgrade`。否则计 `onboarding.first_seen`，仅表示首次观察，不能断定新安装。 |
 | 动作发送是否顺利？ | `action.sent / (action.sent + action.failed + action.unavailable)`。按 `action.inline`、`action.panel`、`action.sidechat` 看尝试入口。控件发出动作记 `control.<type>`，滑块防抖后计。发送完成只表示宿主发送调用兑现。成功耗时按 <250ms、250ms–<1s、1s–<5s、≥5s 分桶。 |
-| 校验和自动纠错有用吗？ | `validate.valid/warning/repaired/invalid` 是互斥的工具执行结果，repaired 表示给出了可修复的 JSON，仍需模型采纳。另看 `render_ui.valid/invalid` 与 `feedback.repair/delivery/failed`。工具重复展示不会增加调用数。 |
-| 哪些功能需要排查？ | `panel.*`、`template.*`、`achievements.open`、`settings.*`、`export.*`、`mermaid.*`、`render.error`、`qr.*`、`native.*`。例如二维码链接生成、确认后投递分开计数，未点击的扫码预览不会记投递。 |
+| 校验和自动纠错有用吗？ | `validate.valid/warning/repaired/invalid` 是互斥的工具执行结果，repaired 表示给出了可修复的 JSON，仍需模型采纳。按组件类型归因的校验失败记在 `validate.invalid.<type>`，前端渲染边界错误记在 `render.error.<type>`。另看 `render_ui.valid/invalid` 与 `feedback.repair/delivery/failed`。工具重复展示不会增加调用数。 |
+| 哪些功能需要排查？ | `panel.*`、`template.*`（含内置模板插入分布 `template.insert.<id>`）、`achievements.open`、`settings.*`、`export.*`、`mermaid.*`、`chart.zoom` / `chart.export_png` / `chart.export_svg`、`render.error`、`qr.*`、`native.*`（含 `native.unmapped.<type>`、`native.unsupported.<reason>`、`native.budget_exceeded.<surface>`）。例如二维码链接生成、确认后投递分开计数，未点击的扫码预览不会记投递。 |
+| 本地高频交互与配置档位如何观察？ | 仅在浏览器本地完成的 7 类高频交互分别记为 `local.table_sort`、`local.table_filter`、`local.tabs_switch`、`local.accordion_toggle`、`local.slider_change`、`local.plot_param`、`local.compare_drag`（均不含具体输入值或关键词）。配置档位按日去重记 `config.fence.<tier>` 与 `config.skill.<mode>`。 |
+
+### 设置页派生比率与远端 v1 白名单门控
+
+- **派生比率与防误读**：**设置 → GenUI → 使用统计** 在基础计数之上提供一组本地计算的派生比率（围栏回退率、校验修复率、动作成功率、可见互动率、表单发送率），分母为零时统一显示「—」。宿主实时事件与浏览器可见/交互事件口径不同，不可直接跨端相除，设置页底部保留防误读提示。
+- **远端 v1 收集器兼容门控**：上述新增的细分归因、本地高频交互、模板插入分布、图表放大/导出、`dsh-go` 原生降级和配置档位指标全部落盘本机 SQLite，并在设置页摘要及本机 JSON/CSV 导出中完整可见；向开发者收集器（`v1/genui/days`）自动上报时，仍由 `REMOTE_V1_METRICS` 白名单门控，确保与现有 v1 收集器校验规则保持 100% 兼容，不会触发 400 拒收。
 
 完整允许列表见 [src/shared/usage.ts](../src/shared/usage.ts)。不收集正文、表单值、代码、动作名、URL、错误文本、用户或会话 ID。浏览器每页最多记住 4096 个去重键，仅在内存中使用。重载、历史回放和缓存淘汰可再次计数。随机标识可用于估算上报安装的回访，无法代表独立用户和全部安装。
 

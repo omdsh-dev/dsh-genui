@@ -21,6 +21,7 @@ import { useT } from '../i18n/index.ts'
 import { renderInline } from '../inline.ts'
 import { safeMediaSrc } from '../genui-runtime/value-utils.ts'
 import { genuiMediaSrc } from '../media-overrides.ts'
+import { track } from '../usage.ts'
 import type { GenuiCompare, GenuiComparePanel } from '../spec.ts'
 import css from './compare.module.css'
 
@@ -91,6 +92,7 @@ function Frame({ side, height, onOpen, expanded = false }: {
 function Slider({ before, after, height }: { before: Panel; after: Panel; height: number }): ReactNode {
   const t = useT()
   const [pos, setPos] = useState(50)
+  const trackedRef = useRef(false)
   const broken = before.src === undefined || after.src === undefined
   return (
     <div className={css.slider} style={{ height }}>
@@ -122,7 +124,15 @@ function Slider({ before, after, height }: { before: Panel; after: Panel; height
         step={1}
         value={pos}
         aria-label={`${t('block.compareHint')} (${before.label} / ${after.label})`}
-        onChange={event => setPos(Number(event.currentTarget.value))}
+        onChange={event => {
+          setPos(Number(event.currentTarget.value))
+          if (!trackedRef.current) {
+            trackedRef.current = true
+            track('local.compare_drag')
+          }
+        }}
+        onPointerUp={() => { trackedRef.current = false }}
+        onKeyUp={() => { trackedRef.current = false }}
       />
     </div>
   )

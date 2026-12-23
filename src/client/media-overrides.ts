@@ -15,6 +15,9 @@
 /** Export-time replacements: original media URL → embedded data URL. */
 let overrides: ReadonlyMap<string, string> | undefined
 
+/** Export-time replacements: original visual file URL → embedded HTML string. */
+let visualOverrides: ReadonlyMap<string, string> | undefined
+
 /** Install (or clear) the export media map; only the standalone runtime sets it. */
 export function setGenuiMediaOverrides(next: ReadonlyMap<string, string> | undefined): void {
   overrides = next
@@ -23,4 +26,14 @@ export function setGenuiMediaOverrides(next: ReadonlyMap<string, string> | undef
 /** Resolve one media source, preferring the embedded copy when the page has one. */
 export function genuiMediaSrc(src: string): string {
   return overrides?.get(src) ?? src
+}
+
+/** Install (or clear) the export visual HTML map; only the standalone runtime sets it. */
+export function setGenuiVisualOverrides(next: ReadonlyMap<string, string> | undefined): void {
+  visualOverrides = next
+}
+
+/** Resolve one file-based visual HTML source when embedded in a standalone export. */
+export function genuiVisualHtml(src: string): string | undefined {
+  return visualOverrides?.get(src)
 }

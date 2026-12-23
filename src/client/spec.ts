@@ -1040,10 +1040,11 @@ export interface GenuiSvg {
   height?: number
 }
 
-/** A freeform, self-contained HTML fragment in its own browsing context. */
+/** A freeform, self-contained HTML fragment (inline `html` or same-origin file `src`) in its own browsing context. */
 export interface GenuiVisual {
   type: 'visual'
-  html: string
+  html?: string
+  src?: string
   title?: string
 }
 

@@ -17,9 +17,15 @@ const MAX_SCALE = 8
 
 interface MermaidZoomDialogProps {
   /** The same sanitized SVG string the card already shows; never re-rendered. */
-  readonly html: string
+  readonly html?: string | undefined
+  /** Optional React content to display in the zoom stage (for non-HTML charts/images). */
+  readonly children?: ReactNode
+  /** Optional custom dialog title (defaults to block.mermaidZoom). */
+  readonly title?: string | undefined
   readonly open: boolean
   readonly onClose: () => void
+  readonly onExportPng?: (() => void | Promise<void>) | undefined
+  readonly onExportSvg?: (() => void | Promise<void>) | undefined
 }
 
 interface DragState {
@@ -38,7 +44,7 @@ interface DragState {
  * single-image viewer makes) and works unchanged in a standalone artifact.
  * Only CSS transforms move the diagram: no second mermaid.render, no bitmap.
  */
-export function MermaidZoomDialog({ html, open, onClose }: MermaidZoomDialogProps): ReactNode {
+export function MermaidZoomDialog({ html, children, title, open, onClose, onExportPng, onExportSvg }: MermaidZoomDialogProps): ReactNode {
   const t = useT()
   const id = useId()
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -276,11 +282,17 @@ export function MermaidZoomDialog({ html, open, onClose }: MermaidZoomDialogProp
     >
       <div ref={shellRef} className={`${css.shell}${fullscreen ? ` ${css.fullscreen}` : ''}`} data-genui-mermaid-shell>
         <div className={css.head}>
-          <h3 className={css.title} id={`${id}-title`}>{t('block.mermaidZoom')}</h3>
+          <h3 className={css.title} id={`${id}-title`}>{title ?? t('block.mermaidZoom')}</h3>
           <div className={css.tools}>
             <button type="button" className={css.tool} aria-label={t('block.mermaidZoomOut')} onClick={() => zoomBy(1 / STEP)}>−</button>
             <button type="button" className={css.tool} aria-label={t('block.mermaidZoomIn')} onClick={() => zoomBy(STEP)}>+</button>
             <button type="button" className={css.tool} aria-label={t('block.mermaidZoomReset')} onClick={reset}>{t('block.mermaidZoomReset')}</button>
+            {onExportSvg !== undefined && (
+              <button type="button" className={css.tool} aria-label={t('block.chartExportSvg')} onClick={() => void onExportSvg()}>SVG</button>
+            )}
+            {onExportPng !== undefined && (
+              <button type="button" className={css.tool} aria-label={t('block.chartExportPng')} onClick={() => void onExportPng()}>PNG</button>
+            )}
             <button
               ref={fullscreenButtonRef}
               type="button"
@@ -308,12 +320,22 @@ export function MermaidZoomDialog({ html, open, onClose }: MermaidZoomDialogProp
             onPointerCancel={onPointerUp}
             onLostPointerCapture={onLostPointerCapture}
           >
-            <div
-              className={css.surface}
-              data-genui-mermaid-surface
-              style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})` }}
-              dangerouslySetInnerHTML={{ __html: html }}
-            />
+            {children !== undefined ? (
+              <div
+                className={css.surface}
+                data-genui-mermaid-surface
+                style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})` }}
+              >
+                {children}
+              </div>
+            ) : (
+              <div
+                className={css.surface}
+                data-genui-mermaid-surface
+                style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})` }}
+                dangerouslySetInnerHTML={{ __html: html ?? '' }}
+              />
+            )}
           </div>
         )}
         <p className={css.hint}>{t(fullscreen ? 'block.mermaidZoomHintFullscreen' : 'block.mermaidZoomHint')}</p>

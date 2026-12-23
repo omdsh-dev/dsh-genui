@@ -1,4 +1,3 @@
-import { useCardResult } from '../card-result.ts'
 /**
  * Chart family: categorical palette, the sortable table, and the bars / line
  * / donut renderers. All local-first; no model round trips.
@@ -11,8 +10,13 @@ import { useCardResult } from '../card-result.ts'
  * true zero line so negative values are drawn, not clamped away.
  * @module @changfenhuang/dsh-genui/client/blocks/charts
  */
-import { Fragment, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent, ReactNode, RefObject } from 'react'
+import { track } from '../usage.ts'
+import { useCardResult } from '../card-result.ts'
+import { MermaidZoomDialog } from './mermaid-zoom.tsx'
+import zoomCss from './mermaid-zoom.module.css'
+import { exportSvgElementAsPng, exportSvgElementAsSvg } from './chart-export.ts'
 import { writeClipboard } from '../primitive-adapter.ts'
 import { renderInline } from '../inline.ts'
 // Aliased: `t` is already used throughout this module as a tick-value
@@ -275,6 +279,13 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
   // Local filtering (bound control): the model ships the full data set once and
   // the reader narrows it live — no round trip, no re-generation.
   const needle = filterValue?.trim().toLowerCase()
+  const prevNeedle = useRef<string | undefined>(needle)
+  useEffect(() => {
+    if (prevNeedle.current !== needle) {
+      prevNeedle.current = needle
+      if (needle !== undefined && needle !== '') track('local.table_filter')
+    }
+  }, [needle])
   const filtered = needle === undefined || needle === ''
     ? rows.map((row, index) => ({ row, index }))
     : rows.map((row, index) => ({ row, index })).filter(({ row }) => {
@@ -314,6 +325,7 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
 
   const numeric = numericColumns(visibleRows, columns.length)
   const toggleSection = (index: number): void => {
+    track('local.table_expand')
     setCollapsed(prev => {
       const next = new Set(prev)
       if (next.has(index)) next.delete(index)
@@ -322,6 +334,7 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
     })
   }
   const toggleDetail = (index: number): void => {
+    track('local.table_expand')
     setExpanded(prev => {
       const next = new Set(prev)
       if (next.has(index)) next.delete(index)
@@ -330,6 +343,7 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
     })
   }
   const clickHeader = (i: number): void => {
+    track('local.table_sort')
     setSort(prev => prev !== null && prev.col === i
       ? prev.dir === 1 ? { col: i, dir: -1 } : null
       : { col: i, dir: 1 })
@@ -643,11 +657,66 @@ export const ChartNode = memo(function ChartNode({ chart, filterValue }: {
    *  categories only (label substring), so a chart is explorable locally. */
   filterValue?: string | undefined
 }) {
+  const t = useT()
+  const outcome = useCardResult()
+  const boxRef = useRef<HTMLDivElement | null>(null)
+  const [zoomed, setZoomed] = useState(false)
+  const [zoomSvg, setZoomSvg] = useState<string | undefined>(undefined)
   const filtered = useMemo(() => applyChartFilter(chart, filterValue), [chart, filterValue])
   const kind = filtered.kind ?? 'bars'
-  if (kind === 'donut') return <DonutNode chart={filtered} />
-  if (kind === 'line') return <LineChartNode chart={filtered} />
-  return <BarsNode chart={filtered} />
+  const isSvgKind = kind === 'line' || kind === 'donut'
+
+  const openZoom = useCallback(() => {
+    const svg = isSvgKind ? boxRef.current?.querySelector('svg') : null
+    setZoomSvg(svg ? svg.outerHTML : undefined)
+    setZoomed(true)
+    track('chart.zoom')
+  }, [isSvgKind])
+
+  const exportSvg = useCallback(() => {
+    const svg = boxRef.current?.querySelector('svg')
+    const ok = svg !== null && svg !== undefined && exportSvgElementAsSvg(svg, `chart-${kind}`)
+    track(ok ? 'export.svg' : 'export.svg_failed')
+    if (ok) outcome('export')
+  }, [kind, outcome])
+
+  const exportPng = useCallback(async () => {
+    const svg = boxRef.current?.querySelector('svg')
+    const ok = svg !== null && svg !== undefined && await exportSvgElementAsPng(svg, `chart-${kind}`)
+    track(ok ? 'export.png' : 'export.png_failed')
+    if (ok) outcome('export')
+  }, [kind, outcome])
+
+  const content = kind === 'donut'
+    ? <DonutNode chart={filtered} />
+    : kind === 'line'
+      ? <LineChartNode chart={filtered} />
+      : <BarsNode chart={filtered} />
+
+  return (
+    <div ref={boxRef} className={zoomCss.chartBox}>
+      <div className={zoomCss.chartActions}>
+        {isSvgKind && (
+          <>
+            <button type="button" className={zoomCss.chartActionBtn} aria-label={t('block.chartExportSvg')} onClick={exportSvg}>SVG</button>
+            <button type="button" className={zoomCss.chartActionBtn} aria-label={t('block.chartExportPng')} onClick={() => void exportPng()}>PNG</button>
+          </>
+        )}
+        <button type="button" className={zoomCss.chartActionBtn} aria-label={t('block.chartZoomOpen')} aria-haspopup="dialog" onClick={openZoom}>⤢</button>
+      </div>
+      {content}
+      <MermaidZoomDialog
+        html={zoomSvg}
+        title={t('block.chartZoomTitle')}
+        open={zoomed}
+        onClose={() => setZoomed(false)}
+        onExportSvg={isSvgKind ? exportSvg : undefined}
+        onExportPng={isSvgKind ? exportPng : undefined}
+      >
+        {zoomSvg === undefined ? content : undefined}
+      </MermaidZoomDialog>
+    </div>
+  )
 })
 
 /** Keep the categories whose label matches the bound filter (case-insensitive).

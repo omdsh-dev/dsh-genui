@@ -53,12 +53,27 @@ export type QrScanClaim =
 export class QrScanTokenStore {
   private readonly tokens = new Map<string, QrScanRecord>()
 
+  private readonly resolveTtlMs: () => number
+
   /**
-   * @param ttlMs - positive token lifetime in milliseconds.
+   * @param ttlMs - positive token lifetime in milliseconds, or a getter for live config.
    * @param now - clock injection for tests; defaults to `Date.now`.
    */
-  constructor(readonly ttlMs: number = DEFAULT_QR_SCAN_TTL_MS, private readonly now: () => number = () => Date.now()) {
-    if (!Number.isFinite(ttlMs) || ttlMs <= 0) throw new Error('genui: qrScanTtlMs must be a positive finite number of milliseconds')
+  constructor(ttlMs: number | (() => number) = DEFAULT_QR_SCAN_TTL_MS, private readonly now: () => number = () => Date.now()) {
+    if (typeof ttlMs === 'number') {
+      if (!Number.isFinite(ttlMs) || ttlMs <= 0) throw new Error('genui: qrScanTtlMs must be a positive finite number of milliseconds')
+      this.resolveTtlMs = () => ttlMs
+    } else {
+      const initial = ttlMs()
+      if (!Number.isFinite(initial) || initial <= 0) throw new Error('genui: qrScanTtlMs must be a positive finite number of milliseconds')
+      this.resolveTtlMs = ttlMs
+    }
+  }
+
+  /** Effective token lifetime in milliseconds. */
+  get ttlMs(): number {
+    const value = this.resolveTtlMs()
+    return Number.isFinite(value) && value > 0 ? value : DEFAULT_QR_SCAN_TTL_MS
   }
 
   /** Mint one token bound to a session and message, pruning expired entries. */
@@ -181,8 +196,8 @@ export function requestOrigin(req: IncomingMessage): string | undefined {
 /** Dependencies shared by the mint and scan route handlers. */
 export interface QrScanRouteDeps {
   readonly store: QrScanTokenStore
-  /** Fixed origin configured as `publicOrigin`; omitted derives it from the mint request. */
-  readonly publicOrigin?: string
+  /** Fixed origin configured as `publicOrigin` (or live getter); omitted derives it from the mint request. */
+  readonly publicOrigin?: string | (() => string | undefined)
   /** Resolve the live agent id for a session when available (stored on the token). */
   readonly agentIdOf?: (sessionId: string) => string | undefined
   /** Deliver one claimed scan; resolves after the session accepts the message. */
@@ -273,7 +288,8 @@ export function createQrMintHandler(deps: QrScanRouteDeps): (req: IncomingMessag
       sendJson(res, 400, { error: 'invalid-once', message: 'once must be a boolean when present' })
       return
     }
-    const origin = deps.publicOrigin ?? requestOrigin(req)
+    const configuredOrigin = typeof deps.publicOrigin === 'function' ? deps.publicOrigin() : deps.publicOrigin
+    const origin = configuredOrigin ?? requestOrigin(req)
     if (origin === undefined) {
       sendJson(res, 400, { error: 'origin-unavailable', message: 'cannot determine the public origin; configure publicOrigin' })
       return
