@@ -1699,6 +1699,7 @@ function repairCanonicalGenuiSpec(
   if (!Array.isArray(v.items)) return null
   return {
     ...opt('title', str(v.title, GENUI_LIMITS.maxString)),
+    ...opt('stateId', typeof v.stateId === 'string' && v.stateId.trim() !== '' ? v.stateId.trim().slice(0, 128) : undefined),
     ...opt('gap', num(v.gap, 0, 96)),
     ...opt('panel', v.panel === true ? true : undefined),
     ...opt('append', v.append === true ? true : undefined),

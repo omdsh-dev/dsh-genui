@@ -338,6 +338,7 @@ const diagramThemeSchema = recordSchema([], {
 /** Root GenUI specification metadata used by diagnostics. */
 export const GENUI_SPEC_SCHEMA = schema(['items'], {
   title: 'string',
+  stateId: 'string',
   gap: 'number',
   panel: 'boolean',
   append: 'boolean',

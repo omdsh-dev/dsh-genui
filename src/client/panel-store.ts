@@ -24,7 +24,7 @@ import type { GenuiSpec } from './spec.ts'
 import { countGenuiNodes, isRenderableProcess, processGenuiSpec } from './guard.ts'
 import { obj } from './genui-runtime/value-utils.ts'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
-import { fingerprint } from './interaction-store.ts'
+import { fingerprint, panelStateKey } from './interaction-store.ts'
 import { mergePanelSpecs } from '../shared/panel-merge.ts'
 export { mergePanelSpecs } from '../shared/panel-merge.ts'
 
@@ -500,6 +500,7 @@ export function diagnosePanelBudget(sessionId: string, sourceId: string): void {
 export function clearSessionPanel(sessionId: string): void {
   const had = sessions.delete(sessionId)
   const hadToken = expandTokens.delete(sessionId)
+  const hadNotice = panelNotices.delete(sessionId)
   const prefix = `${sessionId}\u0000`
   for (const key of diagnosedOverflow) {
     if (key.startsWith(prefix)) diagnosedOverflow.delete(key)
@@ -507,9 +508,10 @@ export function clearSessionPanel(sessionId: string): void {
   for (const key of diagnosedBlocked) {
     if (key.startsWith(prefix)) diagnosedBlocked.delete(key)
   }
-  if (!had && !hadToken) return
+  if (!had && !hadToken && !hadNotice) return
   for (const fn of listeners) fn()
   for (const fn of expandListeners) fn()
+  for (const fn of noticeListeners) fn()
 }
 
 /* ---------------- reads / subscription ---------------- */
@@ -520,9 +522,14 @@ export function getPanelSpec(sessionId: string): GenuiSpec | null {
   return stateOf(sessionId).snapshot
 }
 
-/** 返回面板状态标识；追加沿用基项标识，替换操作使用自身内容标识。 */
+/** 返回面板状态标识；显式 stateId 优先，其次追加沿用基项标识、替换使用自身内容标识。 */
 export function getPanelStateKey(sessionId: string): string | undefined {
-  const identity = stateOf(sessionId).stateIdentity
+  const state = stateOf(sessionId)
+  const stateId = state.snapshot?.stateId
+  if (typeof stateId === 'string' && stateId.trim() !== '') {
+    return panelStateKey(sessionId, '', stateId)
+  }
+  const identity = state.stateIdentity
   return identity === null ? undefined : `p:${sessionId}:${identity}`
 }
 
@@ -575,5 +582,40 @@ export function subscribePanelExpand(listener: () => void): () => void {
   expandListeners.add(listener)
   return () => {
     expandListeners.delete(listener)
+  }
+}
+
+/* ---------------- panel action notices (/panel failures) ---------------- */
+
+/** Visible panel-level notice (e.g. `/panel <instruction>` send failure + retry). */
+export interface PanelNotice {
+  readonly kind: 'error'
+  readonly message: string
+  readonly retry?: () => void | Promise<void>
+}
+
+const panelNotices = new Map<string, PanelNotice>()
+const noticeListeners = new Set<() => void>()
+
+/** Set or clear a session's panel notice. */
+export function setPanelNotice(sessionId: string, notice: PanelNotice | null): void {
+  if (notice === null) {
+    if (!panelNotices.delete(sessionId)) return
+  } else {
+    panelNotices.set(sessionId, notice)
+  }
+  for (const fn of noticeListeners) fn()
+}
+
+/** Current panel notice for a session (useSyncExternalStore getSnapshot). */
+export function getPanelNotice(sessionId: string): PanelNotice | null {
+  return panelNotices.get(sessionId) ?? null
+}
+
+/** Subscribe to panel notice changes. Returns the disposer. */
+export function subscribePanelNotice(listener: () => void): () => void {
+  noticeListeners.add(listener)
+  return () => {
+    noticeListeners.delete(listener)
   }
 }

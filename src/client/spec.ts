@@ -148,6 +148,10 @@ export interface GenuiMap {
 export interface GenuiSpec {
   /** Short title shown as the card banner. */
   title?: string
+  /** Optional stable draft identity within a session: cards sharing the same
+   *  `stateId` in the same session carry over uncommitted field drafts and valid
+   *  selections across multi-turn edits. Absent = content-fingerprint isolation. */
+  stateId?: string
   /** Vertical gap between root items in px. */
   gap?: number
   /** Panel-only flag: `true` routes the fence to the session panel dock

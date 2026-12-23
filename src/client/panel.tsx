@@ -31,7 +31,7 @@ import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { ExportableGenuiBlock } from './artifact/ExportableGenuiBlock.tsx'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { TemplateDrawer } from './TemplateDrawer.tsx'
-import { clearSessionPanel, getPanelExpandToken, getPanelSpec, getPanelStateKey, setLocalPanel, subscribePanel, subscribePanelExpand } from './panel-store.ts'
+import { clearSessionPanel, getPanelExpandToken, getPanelNotice, getPanelSpec, getPanelStateKey, setLocalPanel, setPanelNotice, subscribePanel, subscribePanelExpand, subscribePanelNotice } from './panel-store.ts'
 import { useT } from './i18n/index.ts'
 import css from './GenuiBlock.module.css'
 
@@ -69,6 +69,8 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   const t = useT()
   const spec = useSyncExternalStore(subscribePanel, () => getPanelSpec(sessionId))
   const expandToken = useSyncExternalStore(subscribePanelExpand, () => getPanelExpandToken(sessionId))
+  const notice = useSyncExternalStore(subscribePanelNotice, () => getPanelNotice(sessionId))
+  const [retryingNotice, setRetryingNotice] = useState(false)
   const [collapsed, setCollapsed] = useState(true)
   // Custom body height from the resize drag; null = the CSS default (360px).
   const [bodyHeight, setBodyHeight] = useState<number | null>(null)
@@ -292,6 +294,36 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
                 )}
             </GenuiActionContext.Provider>
           ) : null}
+        </div>
+      )}
+      {notice !== null && (
+        <div className={css.panelError} role="alert">
+          <span className={css.panelErrorText}>{notice.message}</span>
+          <span className={css.panelErrorActions}>
+            {notice.retry !== undefined && (
+              <button
+                type="button"
+                className={css.actionRetryBtn}
+                disabled={retryingNotice}
+                aria-busy={retryingNotice || undefined}
+                onClick={() => {
+                  if (retryingNotice) return
+                  setRetryingNotice(true)
+                  void Promise.resolve(notice.retry?.()).finally(() => setRetryingNotice(false))
+                }}
+              >
+                {retryingNotice ? t('block.action.sending') : t('block.action.retry')}
+              </button>
+            )}
+            <button
+              type="button"
+              className={css.panelErrorDismiss}
+              aria-label={t('panel.notice.dismiss')}
+              onClick={() => setPanelNotice(sessionId, null)}
+            >
+              ✕
+            </button>
+          </span>
         </div>
       )}
       {flash !== null && (

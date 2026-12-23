@@ -153,6 +153,8 @@ describe('browser to SQLite', () => {
     await flushUsage()
     expect(await rows()).not.toContainEqual(expect.objectContaining({ metric: 'card.interacted' }))
     fireEvent.click(button)
+    // 响应期状态锁会阻止未完成前的重复点击；等待首次发送完成后再触发第二次，验证 card.interacted 去重而 action.sent 累计两次。
+    await waitFor(() => expect(button.disabled).toBe(false))
     fireEvent.click(button)
     track('PRIVATE')
     trackSend('panel', async () => { throw new Error('PRIVATE') })

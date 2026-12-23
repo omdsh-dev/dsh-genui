@@ -5,6 +5,7 @@
  * a cycle back into the block shell.
  * @module @changfenhuang/dsh-genui/client/blocks/state
  */
+import type { GenuiActionHandler } from '../action-context.ts'
 import type { GenuiSpec } from '../spec.ts'
 import type { BlockInteractionState } from '../interaction-store.ts'
 import type { SubmissionRegistry } from '../submission-registry.ts'
@@ -19,7 +20,7 @@ export interface GenuiBlockProps {
    * `action` field fire it (button click, switch toggle, form submit);
    * absent = components are display-only (v1 behavior).
    */
-  onAction?: ((action: string, payload: Record<string, unknown>) => void) | undefined
+  onAction?: GenuiActionHandler | undefined
   /**
    * v2.7: durable-state key (session + slot + content fingerprint). When set,
    * interaction state (radio answers, checkbox groups, submit lock, field

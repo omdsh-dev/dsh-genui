@@ -57,11 +57,10 @@ function useDebouncedAction(onAction: GenuiBlockProps['onAction'] | undefined): 
     }
   }, [])
 
-  const debounced = useCallback((action: string, payload: Record<string, unknown>): void => {
+  const debounced = useCallback((action: string, payload: Record<string, unknown>) => {
     if (payload.type !== 'slider') {
       track(typeof payload.type === 'string' ? 'control.' + payload.type : 'action.other')
-      actionRef.current?.(action, payload)
-      return
+      return actionRef.current?.(action, payload)
     }
     const key = `${action}\u0000${typeof payload.id === 'string' ? payload.id : ''}`
     const existing = pending.current.get(key)
@@ -119,6 +118,9 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       if ((node.type === 'input' || node.type === 'textarea' || node.type === 'editor' || node.type === 'select' || node.type === 'slider' || node.type === 'map' || node.type === 'date-picker' || node.type === 'segmented-control' || node.type === 'diagram') && node.id !== undefined) declared.add(node.id)
       if (node.type === 'date-picker' && node.id !== undefined) {
         datePickers.set(node.id, { mode: node.mode ?? 'single', ...(node.min === undefined ? {} : { min: node.min }), ...(node.max === undefined ? {} : { max: node.max }) })
+      }
+      if (node.type === 'select' && node.id !== undefined) {
+        fieldOptions.set(node.id, new Set(node.options.slice(0, GENUI_LIMITS.maxOptions)))
       }
       if (node.type === 'map' && node.id !== undefined) {
         fieldOptions.set(node.id, new Set(repairMap(node)?.locations.map(location => location.id)))
@@ -279,9 +281,9 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   // (the debounced emit fires once per real user action).
   const trackedAction = useMemo(() => {
     if (onAction === undefined) return undefined
-    return (action: string, payload: Record<string, unknown>): void => {
+    return (action: string, payload: Record<string, unknown>) => {
       recordInteraction()
-      onAction(action, payload)
+      return onAction(action, payload)
     }
   }, [onAction])
   // Durable save (debounced 300ms — typing in a field fires per keystroke).

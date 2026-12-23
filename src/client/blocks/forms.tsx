@@ -15,6 +15,7 @@ import { resolveSubmitState } from '../submission-registry.ts'
 import type { RadioSubmissionMember } from '../submission-registry.ts'
 import type { AnswersState, GenuiBlockProps } from './state.ts'
 import type { GenuiInput, GenuiRadio, GenuiSelect, GenuiSlider, GenuiSubmit, GenuiSwitch, GenuiTextarea } from '../spec.ts'
+import { useActionDelivery } from './use-action-delivery.ts'
 
 export function RadioNode({ node, onAction, answers }: {
   node: GenuiRadio
@@ -90,6 +91,7 @@ export function SubmitNode({ node, onAction, answers }: {
 }) {
   const outcome = useCardResult()
   const t = useT()
+  const delivery = useActionDelivery()
   // Values under a false `when` condition are invisible to the reader, so they
   // are invisible to the submit too: excluded from the payload and from the
   // required set (a hidden field must not look unanswered).
@@ -137,6 +139,17 @@ export function SubmitNode({ node, onAction, answers }: {
   // display-only control — honest disabled affordance.
   const ready = answered > 0 && answered >= total
     && (shouldGradeLocally || canSendAction)
+
+  // Editing form values after a previous send/failure clears the stale receipt
+  // so the user can submit the updated draft cleanly.
+  const payloadSignature = JSON.stringify([collectedAnswers, filledFields])
+  const lastSignatureRef = useRef(payloadSignature)
+  useEffect(() => {
+    if (lastSignatureRef.current !== payloadSignature) {
+      lastSignatureRef.current = payloadSignature
+      delivery.reset()
+    }
+  }, [payloadSignature, delivery])
 
   if (submitted) {
     // ── local grading result ──
@@ -192,33 +205,67 @@ export function SubmitNode({ node, onAction, answers }: {
     )
   }
 
+  const errorMessage = delivery.phase === 'unavailable'
+    ? t('block.action.unavailable')
+    : delivery.phase === 'failed'
+      ? (delivery.error !== undefined
+        ? t('block.action.failedWithReason', { reason: delivery.error })
+        : t('block.action.failed'))
+      : null
+
   return (
-    <div className={css.submitRow}>
-      <button
-        type="button"
-        className={`${css.button} ${css.primary} ${css.submit}`}
-        disabled={!ready}
-        onClick={ready ? () => {
-          if (shouldGradeLocally) {
-            // Local grading: immediate in-place result, no model round trip.
-            answers?.setLocked(true)
-            if (answers) outcome('graded')
-          } else if (node.action !== undefined && onAction !== undefined) {
-            // `ready` already guarantees this branch, but the narrow keeps
-            // the optional-action type honest.
-            onAction(node.action, {
-              type: 'submit',
-              answers: collectedAnswers,
-              ...(Object.keys(filledFields).length > 0 ? { fields: filledFields } : {}),
-              total,
-              answered,
-            })
-          }
-        } : undefined}
-      >
-        {renderInline(node.label, false)}
-      </button>
-      {total > 0 && <span className={css.submitHint} aria-live="polite">{t('block.selectedCount', { answered, total })}</span>}
+    <div className={css.submitBlock}>
+      <div className={css.submitRow}>
+        <button
+          type="button"
+          className={`${css.button} ${css.primary} ${css.submit}`}
+          disabled={!ready || delivery.sending}
+          aria-busy={delivery.sending || undefined}
+          onClick={ready && !delivery.sending ? () => {
+            if (shouldGradeLocally) {
+              // Local grading: immediate in-place result, no model round trip.
+              answers?.setLocked(true)
+              if (answers) outcome('graded')
+            } else if (node.action !== undefined && onAction !== undefined) {
+              // `ready` already guarantees this branch, but the narrow keeps
+              // the optional-action type honest.
+              const action = node.action
+              const payload = {
+                type: 'submit',
+                answers: collectedAnswers,
+                ...(Object.keys(filledFields).length > 0 ? { fields: filledFields } : {}),
+                total,
+                answered,
+              }
+              delivery.dispatch(() => onAction(action, payload))
+            }
+          } : undefined}
+        >
+          {renderInline(node.label, false)}
+          {delivery.sending && <span className={css.btnSending} aria-hidden>{t('block.action.sending')}</span>}
+        </button>
+        {delivery.sending ? (
+          <span className={css.submitStatus} role="status" aria-live="polite">{t('block.action.sending')}</span>
+        ) : delivery.phase === 'sent' ? (
+          <span className={css.submitSent} role="status" aria-live="polite">{t('block.action.submitted')}</span>
+        ) : total > 0 ? (
+          <span className={css.submitHint} aria-live="polite">{t('block.selectedCount', { answered, total })}</span>
+        ) : null}
+      </div>
+      {errorMessage !== null && (
+        <div className={css.actionError} role="alert">
+          <span className={css.actionErrorText}>{errorMessage}</span>
+          {delivery.canRetry && (
+            <button
+              type="button"
+              className={css.actionRetryBtn}
+              onClick={delivery.retry}
+            >
+              {t('block.action.retry')}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

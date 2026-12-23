@@ -199,7 +199,7 @@ function renderInlineFence(key: Key, context: GenuiFenceContext | undefined, spe
   const sessionId = context?.sessionId
   const stateKey = sessionId === undefined || context?.source === undefined
     ? undefined
-    : fenceStateKey(sessionId, context.source.id, JSON.stringify(spec))
+    : fenceStateKey(sessionId, context.source.id, JSON.stringify(spec), spec.stateId)
   return (
     // Keep the document slot mounted across streaming→settled; GenuiBlock
     // owns durable-state changes, while a session change resets the tree.

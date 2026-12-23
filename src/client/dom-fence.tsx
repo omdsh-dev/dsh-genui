@@ -910,7 +910,7 @@ function anchorSeqOf(row: Element, documentRowIndex: (row: Element) => number): 
  */
 export function installDomFenceRenderer(
   ctx: Context,
-  sendAction: (sessionId: SessionId, action: string, payload: Record<string, unknown>) => void,
+  sendAction: (sessionId: SessionId, action: string, payload: Record<string, unknown>) => ReturnType<GenuiActionHandler>,
   fileLinkAvailability: FileLinkAvailability = NO_FILE_LINK_AVAILABILITY,
 ): () => void {
   if (typeof document === 'undefined') return () => {}
@@ -1265,14 +1265,13 @@ export function installDomFenceRenderer(
    * @param action - 组件声明的 action 名称
    * @param payload - 组件产生的交互数据
    */
-  function sendActionForBlock(block: Element, action: string, payload: Record<string, unknown>): void {
+  function sendActionForBlock(block: Element, action: string, payload: Record<string, unknown>): ReturnType<GenuiActionHandler> {
     const sessionId = sessionIdOf()
     if (sessionId === undefined) {
-      trackSend('inline', undefined, payload.type === 'submit')
       warnOnce(block, `cannot resolve the viewed session; action "${action}" was not sent`)
-      return
+      return trackSend('inline', undefined, payload.type === 'submit')
     }
-    sendAction(sessionId, action, payload)
+    return sendAction(sessionId, action, payload)
   }
 
   function renderBlock(block: HTMLElement): void {

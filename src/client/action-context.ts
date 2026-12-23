@@ -7,8 +7,57 @@
 import { createContext, useContext } from 'react'
 import type { Context } from 'react'
 
-/** v2 action handler: component action + its collected data. */
-export type GenuiActionHandler = (action: string, payload: Record<string, unknown>) => void
+/** Delivery outcome reported by a host action channel. */
+export type GenuiActionStatus = 'sent' | 'failed' | 'unavailable'
+
+/** Structured receipt returned by host action channels (`conversation.send`). */
+export interface GenuiActionResult {
+  status: GenuiActionStatus
+  /** Optional concise reason when delivery failed or the session was unavailable. */
+  error?: string
+}
+
+/** v2 action handler: component action + its collected data.
+ *  Host channels return `Promise<GenuiActionResult>`; legacy/test callers may
+ *  return `void` (treated as synchronously delivered). */
+export type GenuiActionHandler = (
+  action: string,
+  payload: Record<string, unknown>,
+) => void | GenuiActionResult | Promise<GenuiActionResult>
+
+/** Runtime guard for thenables returned by async action handlers. */
+export function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
+  return (typeof value === 'object' || typeof value === 'function')
+    && value !== null
+    && typeof (value as { then?: unknown }).then === 'function'
+}
+
+/** Extract a concise, safe error message from an unknown rejection value. */
+export function extractActionError(err: unknown): string | undefined {
+  if (err instanceof Error) {
+    const msg = err.message.trim()
+    return msg === '' ? undefined : msg
+  }
+  if (typeof err === 'string') {
+    const msg = err.trim()
+    return msg === '' ? undefined : msg
+  }
+  return undefined
+}
+
+/** Normalize a handler return value into a structured `GenuiActionResult`. */
+export function normalizeActionResult(value: unknown): GenuiActionResult {
+  if (typeof value === 'object' && value !== null) {
+    const status = (value as { status?: unknown }).status
+    if (status === 'sent' || status === 'failed' || status === 'unavailable') {
+      const error = typeof (value as { error?: unknown }).error === 'string'
+        ? (value as { error: string }).error.trim() || undefined
+        : undefined
+      return error === undefined ? { status } : { status, error }
+    }
+  }
+  return { status: 'sent' }
+}
 
 /** Plugin-owned context used by the inline renderer, panel, and embedded renderer. */
 const localContext = createContext<GenuiActionHandler | undefined>(undefined)

@@ -18,8 +18,9 @@ import { track } from './usage.ts'
 import type { InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { extractActionError, isPromiseLike, normalizeActionResult, type GenuiActionResult } from './action-context.ts'
 import type { GenuiSpec } from './spec.ts'
-import { requestPanelExpand, setLocalPanel } from './panel-store.ts'
+import { requestPanelExpand, setLocalPanel, setPanelNotice } from './panel-store.ts'
 import { t } from './i18n/index.ts'
 
 type PanelInputTriggerSource = InputTriggerSource & {
@@ -70,6 +71,7 @@ export function defaultPanelSpec(): GenuiSpec {
  * replay at/below the highest message seq seen so far; the next later real
  * tool/fence operation replaces or merges into it as usual. */
 function applyPanelCommand(sessionId: string, args: string): void {
+  setPanelNotice(sessionId, null)
   const cmd = args.trim().toLowerCase()
   if (cmd === 'clear' || cmd === 'off' || cmd === 'close') {
     setLocalPanel(sessionId, null)
@@ -79,6 +81,62 @@ function applyPanelCommand(sessionId: string, args: string): void {
   requestPanelExpand(sessionId)
 }
 
+export type SendPanelInstruction = (
+  sessionId: SessionId,
+  instruction: string,
+) => void | GenuiActionResult | Promise<GenuiActionResult>
+
+function reportPanelInstructionResult(
+  sessionId: SessionId,
+  instruction: string,
+  sendInstruction: SendPanelInstruction,
+  result: GenuiActionResult,
+): void {
+  if (result.status === 'sent') {
+    setPanelNotice(sessionId, null)
+    return
+  }
+  const message = result.status === 'unavailable'
+    ? t('panel.instruction.unavailable')
+    : result.error !== undefined
+      ? t('panel.instruction.failedWithReason', { reason: result.error })
+      : t('panel.instruction.failed')
+  setPanelNotice(sessionId, {
+    kind: 'error',
+    message,
+    retry: () => dispatchPanelInstruction(sessionId, instruction, sendInstruction),
+  })
+}
+
+function dispatchPanelInstruction(
+  sessionId: SessionId,
+  instruction: string,
+  sendInstruction: SendPanelInstruction,
+): Promise<void> {
+  try {
+    const raw = sendInstruction(sessionId, instruction)
+    if (isPromiseLike<GenuiActionResult>(raw)) {
+      return Promise.resolve(raw).then(
+        result => reportPanelInstructionResult(sessionId, instruction, sendInstruction, normalizeActionResult(result)),
+        err => reportPanelInstructionResult(sessionId, instruction, sendInstruction, {
+          status: 'failed',
+          ...(extractActionError(err) === undefined ? {} : { error: extractActionError(err)! }),
+        }),
+      )
+    }
+    if (raw !== undefined) {
+      reportPanelInstructionResult(sessionId, instruction, sendInstruction, normalizeActionResult(raw))
+    }
+  } catch (err) {
+    const error = extractActionError(err)
+    reportPanelInstructionResult(sessionId, instruction, sendInstruction, {
+      status: 'failed',
+      ...(error === undefined ? {} : { error }),
+    })
+  }
+  return Promise.resolve()
+}
+
 /**
  * Build the command claim for one session (span CAS is handled by the input).
  * `sendInstruction` relays a /panel instruction to the model when the user
@@ -86,7 +144,7 @@ function applyPanelCommand(sessionId: string, args: string): void {
  * swallowed (the draft is cleared on submit) and the panel would never leave
  * its default content.
  */
-function panelClaim(sessionId: SessionId, sendInstruction: (sessionId: SessionId, instruction: string) => void) {
+function panelClaim(sessionId: SessionId, sendInstruction: SendPanelInstruction) {
   return {
     name: 'panel',
     token: '/panel',
@@ -102,7 +160,7 @@ function panelClaim(sessionId: SessionId, sendInstruction: (sessionId: SessionId
         // Instructed panel: show the default spec instantly for feedback,
         // then let the model replace it with the requested content.
         applyPanelCommand(sessionId, '')
-        sendInstruction(sessionId, instruction)
+        void dispatchPanelInstruction(sessionId, instruction, sendInstruction)
       }
       // Success clears the draft without sending a message (the dock itself
       // is the feedback); no `text` so the input shows no notice either.
@@ -118,7 +176,7 @@ function panelClaim(sessionId: SessionId, sendInstruction: (sessionId: SessionId
  * works without opening the menu (leading-token adjudication), and it also
  * catches `/panel clear` style args.
  */
-export function createPanelSlashSource(sendInstruction: (sessionId: SessionId, instruction: string) => void): PanelInputTriggerSource {
+export function createPanelSlashSource(sendInstruction: SendPanelInstruction): PanelInputTriggerSource {
   const source: PanelInputTriggerSource = {
     trigger: '/',
     name: 'genui',

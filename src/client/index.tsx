@@ -21,6 +21,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { IConversation } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { createElement } from 'react'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
+import { extractActionError, type GenuiActionResult } from './action-context.ts'
 import { installDomFenceRenderer } from './dom-fence.tsx'
 import { installSidechatAdapter, type SidechatSurfaceService } from './sidechat-surface.tsx'
 import { createFileLinkAvailability, withFileLinkContext, type FileLinkCordisContext } from './file-link-context.tsx'
@@ -101,7 +102,7 @@ function panelActionSend(ctx: Context, sessionId: SessionId): GenuiPanelInjected
       const payloadText = Object.keys(payload).length === 0
         ? ''
         : t('action.payload', { json: JSON.stringify(payload) })
-      trackSend('panel', () => conversation.send(t('action.panel', { action, payload: payloadText })), payload.type === 'submit')
+      return trackSend('panel', () => conversation.send(t('action.panel', { action, payload: payloadText })), payload.type === 'submit')
     },
     insertTemplate: (text) => {
       // Same insert channel as dsh-memory's organizeMemory: the standard
@@ -119,29 +120,34 @@ function panelActionSend(ctx: Context, sessionId: SessionId): GenuiPanelInjected
 /** Relay a `/panel <指令>` instruction to the model: the scoped conversation
  * send with an explicit panel-only directive, so the model replaces the
  * default panel with content tailored to the request. */
-function sendPanelInstruction(ctx: Context, sessionId: SessionId, instruction: string): void {
+function sendPanelInstruction(ctx: Context, sessionId: SessionId, instruction: string): Promise<GenuiActionResult> {
   const scoped = ctx.sessions.scope(sessionId)
   const conversation = scoped?.get('conversation') as IConversation | undefined
-  if (conversation === undefined) return
-  void conversation.send(`用户执行了 /panel 并请求：${instruction}。请只输出一个 panel:true 的 dsh-ui 围栏来更新会话面板，内容按请求定制；回复文本至多一行 10 字以内的确认（如"已更新"），不要解释、不要普通围栏。`).catch((err: unknown) => {
-    // A failed prompt drops the instruction; the default panel stays
-    // visible. Log without the instruction text (may contain secrets).
-    console.warn(`[genui] /panel 指令发送失败（session ${sessionId}）：`, err instanceof Error ? err.message : String(err))
-  })
+  if (conversation === undefined) return Promise.resolve({ status: 'unavailable' })
+  return Promise.resolve(conversation.send(`用户执行了 /panel 并请求：${instruction}。请只输出一个 panel:true 的 dsh-ui 围栏来更新会话面板，内容按请求定制；回复文本至多一行 10 字以内的确认（如"已更新"），不要解释、不要普通围栏。`)).then(
+    (): GenuiActionResult => ({ status: 'sent' }),
+    (err: unknown): GenuiActionResult => {
+      // A failed prompt drops the instruction; the default panel stays
+      // visible. Log without the instruction text (may contain secrets).
+      console.warn(`[genui] /panel 指令发送失败（session ${sessionId}）：`, err instanceof Error ? err.message : String(err))
+      const error = extractActionError(err)
+      return error === undefined ? { status: 'failed' } : { status: 'failed', error }
+    },
+  )
 }
 
 /**
  * Inline-fence action relay (DOM channel): the same message template the
  * host action message template, so inline actions reach the model consistently.
  */
-function sendInlineGenuiAction(ctx: Context, sessionId: SessionId, action: string, payload: Record<string, unknown>): void {
+function sendInlineGenuiAction(ctx: Context, sessionId: SessionId, action: string, payload: Record<string, unknown>): Promise<GenuiActionResult> {
   const scoped = ctx.sessions.scope(sessionId)
   const conversation = scoped?.get('conversation') as IConversation | undefined
   if (conversation === undefined) return trackSend('inline', undefined, payload.type === 'submit')
   const payloadText = Object.keys(payload).length === 0
     ? ''
     : t('action.payload', { json: JSON.stringify(payload) })
-  trackSend('inline', () => conversation.send(t('action.inline', { action, payload: payloadText })), payload.type === 'submit')
+  return trackSend('inline', () => conversation.send(t('action.inline', { action, payload: payloadText })), payload.type === 'submit')
 }
 
 /** Cordis client entry: install the fence renderer on boot, the keyed
