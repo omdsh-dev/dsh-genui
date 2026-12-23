@@ -135,41 +135,73 @@ function Polyline({ points, className, color }: { points: string; className: str
   )
 }
 
+function computeDefaultView(
+  series: PlotSeries[],
+  propXMin: number,
+  propXMax: number,
+  yMin: number | undefined,
+  yMax: number | undefined,
+): { xMin: number; xMax: number; yMin: number; yMax: number } {
+  // Fit y from the default parameter values (the same fallback the render
+  // path uses), so the initial axis already frames the default curve.
+  const defaults: Record<string, number> = {}
+  for (const [si, s] of series.entries()) {
+    for (const p of s.params ?? []) {
+      if (p !== null && p !== undefined) defaults[`${si}:${p.name}`] = p.value
+    }
+  }
+  const probe = series.map((s, si) => {
+    const p: Record<string, number> = {}
+    for (const param of s.params ?? []) {
+      if (param === null || param === undefined) continue
+      p[param.name] = defaults[`${si}:${param.name}`] ?? param.value
+    }
+    return sampleExpr(s.expr, propXMin, propXMax, SAMPLES, p)
+  })
+  const [autoLo, autoHi] = fitY(probe.flatMap(p => p))
+  return {
+    xMin: propXMin,
+    xMax: propXMax,
+    yMin: yMin ?? autoLo,
+    yMax: yMax ?? autoHi,
+  }
+}
+
 /** Render one plot: grid, axes, one polyline per series, legend, sliders. */
 export const PlotBlock = memo(function PlotBlock({
   series, xMin: propXMin = -5, xMax: propXMax = 5, yMin, yMax, title,
 }: PlotBlockProps) {
   const t = useT()
   // Pan/zoom view state: x range plus a LOCKED y range. The y range is fit
-  // ONCE from the initial parameters and then fixed, so dragging a parameter
-  // slider changes the curve's SHAPE (amplitude/slope) instead of rescaling
-  // the axis every time — the user sees the function move, not the numbers.
-  const [view, setView] = useState(() => {
-    // Fit y from the default parameter values (the same fallback the render
-    // path uses), so the initial axis already frames the default curve.
-    const defaults: Record<string, number> = {}
-    for (const [si, s] of series.entries()) {
-      for (const p of s.params ?? []) {
-        if (p !== null && p !== undefined) defaults[`${si}:${p.name}`] = p.value
-      }
-    }
-    const probe = series.map((s, si) => {
-      const p: Record<string, number> = {}
-      for (const param of s.params ?? []) {
-        if (param === null || param === undefined) continue
-        p[param.name] = defaults[`${si}:${param.name}`] ?? param.value
-      }
-      return sampleExpr(s.expr, propXMin, propXMax, SAMPLES, p)
-    })
-    const [autoLo, autoHi] = fitY(probe.flatMap(p => p))
-    return {
-      xMin: propXMin,
-      xMax: propXMax,
-      yMin: yMin ?? autoLo,
-      yMax: yMax ?? autoHi,
-    }
-  })
+  // from the declared series/bounds (not live slider params), so dragging a
+  // parameter slider changes the curve's SHAPE (amplitude/slope) instead of
+  // rescaling the axis every time — the user sees the function move, not the
+  // numbers. Before the user manually pans or zooms, streaming updates to
+  // series or bounds keep the viewport synchronized with the latest data.
+  const [view, setView] = useState(() => computeDefaultView(series, propXMin, propXMax, yMin, yMax))
+  const initialViewRef = useRef(view)
+  const userMovedViewRef = useRef(false)
+  const hasMountedRef = useRef(false)
   const dragRef = useRef<{ startX: number; startY: number; xMin: number; xMax: number } | null>(null)
+
+  useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true
+      return
+    }
+    const nextDefault = computeDefaultView(series, propXMin, propXMax, yMin, yMax)
+    initialViewRef.current = nextDefault
+    if (!userMovedViewRef.current) {
+      setView(prev => (
+        prev.xMin === nextDefault.xMin
+        && prev.xMax === nextDefault.xMax
+        && prev.yMin === nextDefault.yMin
+        && prev.yMax === nextDefault.yMax
+          ? prev
+          : nextDefault
+      ))
+    }
+  }, [series, propXMin, propXMax, yMin, yMax])
 
   // Parameter values keyed by series index + param name; slider drag updates.
   // Deliberately starts EMPTY: the initializer must never read series props
@@ -313,6 +345,7 @@ export const PlotBlock = memo(function PlotBlock({
     if (!Number.isFinite(width) || width <= 0) return
     const span = d.xMax - d.xMin
     const dx = (((d.startX - e.clientX) * WIDTH / width) / plotW) * span
+    userMovedViewRef.current = true
     setView(prev => ({ xMin: d.xMin + dx, xMax: d.xMax + dx, yMin: prev.yMin, yMax: prev.yMax }))
   }
   const onPointerUp = (): void => { dragRef.current = null }
@@ -340,6 +373,7 @@ export const PlotBlock = memo(function PlotBlock({
       const rect = el.getBoundingClientRect()
       const cx = fromX(((e.clientX - rect.left) / rect.width) * WIDTH)
       const left = cx - ((cx - xMin) / span) * next
+      userMovedViewRef.current = true
       setView(prev => ({ xMin: left, xMax: left + next, yMin: prev.yMin, yMax: prev.yMax }))
     }
     el.addEventListener('wheel', onWheel, { passive: false })
@@ -352,10 +386,10 @@ export const PlotBlock = memo(function PlotBlock({
   // accident was stuck with a domain nobody asked for. The header therefore
   // shows the CURRENT domain whenever it differs from the initial one and
   // offers a one-click return.
-  const initialX = useRef({ min: propXMin, max: propXMax })
-  const viewMoved = Math.abs(xMin - initialX.current.min) > 1e-6 || Math.abs(xMax - initialX.current.max) > 1e-6
+  const viewMoved = Math.abs(xMin - initialViewRef.current.xMin) > 1e-6 || Math.abs(xMax - initialViewRef.current.xMax) > 1e-6
   const resetView = (): void => {
-    setView(prev => ({ ...prev, xMin: initialX.current.min, xMax: initialX.current.max }))
+    userMovedViewRef.current = false
+    setView(initialViewRef.current)
   }
 
   return (

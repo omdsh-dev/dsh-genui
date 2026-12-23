@@ -53,13 +53,24 @@ function geometryFor(
   }
 }
 
+/** Optional lifecycle callbacks for WebGL context state transitions. */
+export interface Scene3DMountOptions {
+  onContextLost?: (() => void) | undefined
+  onContextRestored?: (() => void) | undefined
+}
+
 /**
  * Mount a GenUI 3D scene into `container`.
  * @param container - the DOM node to host the WebGL canvas.
  * @param scene - the declarative scene spec.
+ * @param options - optional WebGL context loss/restore callbacks.
  * @returns a disposer that removes the renderer and its context.
  */
-export async function mountScene(container: HTMLElement, scene: GenuiScene3D): Promise<() => void> {
+export async function mountScene(
+  container: HTMLElement,
+  scene: GenuiScene3D,
+  options?: Scene3DMountOptions,
+): Promise<() => void> {
   const THREE = await loadThree()
   const width = container.clientWidth || 420
   const height = 240
@@ -91,10 +102,15 @@ export async function mountScene(container: HTMLElement, scene: GenuiScene3D): P
   const grid = new THREE.GridHelper(8, 16, 0x3a4152, 0x232a38)
   threeScene.add(grid)
 
+  const geometries: Array<import('three').BufferGeometry> = []
+  const materials: Array<import('three').Material> = []
+
   for (const mesh of scene.meshes) {
     const geo = geometryFor(THREE, mesh.shape, mesh.size)
     const color = new THREE.Color(mesh.color ?? '#6ea8ff')
     const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.15 })
+    geometries.push(geo)
+    materials.push(mat)
     const obj = new THREE.Mesh(geo, mat)
     const p = mesh.position ?? [0, 0, 0]
     obj.position.set(p[0] ?? 0, p[1] ?? 0, p[2] ?? 0)
@@ -112,12 +128,14 @@ export async function mountScene(container: HTMLElement, scene: GenuiScene3D): P
   // scene costs zero GPU/battery. Pointer capture keeps all drag events on
   // the canvas (no window listeners, nothing to leak on unmount).
   let isDragging = false
+  let contextLost = false
   let prevX = 0
   let prevY = 0
   let theta = 0.8
   let phi = 0.6
   let radius = 5.5
   const orbit = (): void => {
+    if (contextLost) return
     camera.position.set(
       radius * Math.sin(phi) * Math.cos(theta),
       radius * Math.cos(phi),
@@ -154,12 +172,24 @@ export async function mountScene(container: HTMLElement, scene: GenuiScene3D): P
     radius = Math.max(2.5, Math.min(14, radius + e.deltaY * 0.005))
     orbit()
   }
+  const onContextLost = (e: Event): void => {
+    e.preventDefault()
+    contextLost = true
+    options?.onContextLost?.()
+  }
+  const onContextRestored = (): void => {
+    contextLost = false
+    options?.onContextRestored?.()
+    orbit()
+  }
   const canvas = renderer.domElement
   canvas.addEventListener('pointerdown', onPointerDown)
   canvas.addEventListener('pointermove', onPointerMove)
   canvas.addEventListener('pointerup', onPointerEnd)
   canvas.addEventListener('pointercancel', onPointerEnd)
   canvas.addEventListener('wheel', onWheel, { passive: false })
+  canvas.addEventListener('webglcontextlost', onContextLost)
+  canvas.addEventListener('webglcontextrestored', onContextRestored)
 
   // Container-size sync: the panel is resizable and the window reflows, so a
   // fixed mount-time width drifts. Event-driven like the orbit — a resize
@@ -167,6 +197,7 @@ export async function mountScene(container: HTMLElement, scene: GenuiScene3D): P
   let lastWidth = width
   const observer = typeof ResizeObserver !== 'undefined'
     ? new ResizeObserver(() => {
+      if (contextLost) return
       const w = container.clientWidth || 420
       if (w === lastWidth) return
       lastWidth = w
@@ -180,14 +211,28 @@ export async function mountScene(container: HTMLElement, scene: GenuiScene3D): P
 
   orbit() // initial render; afterwards only interactions re-render.
 
+  let disposed = false
   return () => {
+    if (disposed) return
+    disposed = true
     observer?.disconnect()
     canvas.removeEventListener('pointerdown', onPointerDown)
     canvas.removeEventListener('pointermove', onPointerMove)
     canvas.removeEventListener('pointerup', onPointerEnd)
     canvas.removeEventListener('pointercancel', onPointerEnd)
     canvas.removeEventListener('wheel', onWheel)
+    canvas.removeEventListener('webglcontextlost', onContextLost)
+    canvas.removeEventListener('webglcontextrestored', onContextRestored)
+    for (const geo of geometries) geo.dispose?.()
+    for (const mat of materials) mat.dispose?.()
+    grid.geometry?.dispose?.()
+    if (Array.isArray(grid.material)) {
+      for (const mat of grid.material) mat?.dispose?.()
+    } else {
+      grid.material?.dispose?.()
+    }
     renderer.dispose()
+    renderer.forceContextLoss?.()
     if (renderer.domElement.parentElement === container) {
       container.removeChild(renderer.domElement)
     }

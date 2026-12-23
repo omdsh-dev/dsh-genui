@@ -292,7 +292,7 @@ function renderNodeBody(
   if (depth > GENUI_LIMITS.maxDepth) return null
 
   switch (node.type) {
-    case 'map': return <MapNode key={JSON.stringify([path, node.id, answers?.round ?? 0])} node={node} answers={answers} />
+    case 'map': return <MapNode key={JSON.stringify([path, answers?.round ?? 0])} node={node} answers={answers} />
     case 'text': {
       const size = node.size ?? 'body'
       // `align` is canonical; legacy `center: true` maps to the center class.

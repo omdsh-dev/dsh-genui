@@ -298,6 +298,7 @@ interface Mount {
   root: Root
   container: HTMLElement
   block: HTMLElement
+  handler: GenuiActionHandler
   lastRaw: string
   lastSettled: boolean
   language: 'dsh-ui' | 'svg'
@@ -1331,8 +1332,8 @@ export function installDomFenceRenderer(
       warnOnce(block, `failed to create a React root for a dsh-ui fence (${error instanceof Error ? error.message : String(error)}); keeping the stock code block visible`)
       return
     }
+    const handler: GenuiActionHandler = (action, payload) => sendActionForBlock(block, action, payload)
     try {
-      const handler: GenuiActionHandler = (action, payload) => sendActionForBlock(block, action, payload)
       root.render(wrapFenceNode(payload, context, handler, !settled))
       if (acceptedLanguage === 'dsh-ui') document.dispatchEvent(new Event('genui:fence-mounted'))
     } catch (error) {
@@ -1347,7 +1348,7 @@ export function installDomFenceRenderer(
     }
     block.style.display = 'none'
     block.setAttribute(PROCESSED, '')
-    mounts.set(block, { root, container, block, lastRaw: raw, lastSettled: settled, language: acceptedLanguage, lastNode: payload, skeleton: node === null })
+    mounts.set(block, { root, container, block, handler, lastRaw: raw, lastSettled: settled, language: acceptedLanguage, lastNode: payload, skeleton: node === null })
     containerBlocks.set(container, block)
     observeExternalFence(block, container)
   }
@@ -1706,8 +1707,7 @@ export function installDomFenceRenderer(
           block.after(fresh)
           try {
             const freshRoot = domRootFactory(fresh)
-            const handler: GenuiActionHandler = (action, payload) => sendActionForBlock(block, action, payload)
-            freshRoot.render(wrapFenceNode(node, context, handler, !settled))
+            freshRoot.render(wrapFenceNode(node, context, mount.handler, !settled))
             mount.root = freshRoot
             mount.container = fresh
             containerBlocks.set(fresh, block)
@@ -1723,8 +1723,7 @@ export function installDomFenceRenderer(
           }
         } else {
           try {
-            const handler: GenuiActionHandler = (action, payload) => sendActionForBlock(block, action, payload)
-            const render = (): void => { mount.root.render(wrapFenceNode(node, context, handler, !settled)) }
+            const render = (): void => { mount.root.render(wrapFenceNode(node, context, mount.handler, !settled)) }
             // The skeleton leaving is the moment the reader notices: cross-fade
             // it into the component instead of cutting.
             if (mount.skeleton) swapWithTransition(mount.container, render)

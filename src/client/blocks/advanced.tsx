@@ -511,18 +511,34 @@ export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScen
   const ref = useRef<HTMLDivElement | null>(null)
   // Mesh cap mirrored from the guard: a pathological scene never reaches
   // three.js (per-frame cost scales with mesh count).
-  const scene = node.meshes.length > GENUI_LIMITS.maxMeshes ? { ...node, meshes: node.meshes.slice(0, GENUI_LIMITS.maxMeshes) } : node
+  const scene = useMemo(
+    () => (node.meshes.length > GENUI_LIMITS.maxMeshes
+      ? { ...node, meshes: node.meshes.slice(0, GENUI_LIMITS.maxMeshes) }
+      : node),
+    [node],
+  )
   useEffect(() => {
     let alive = true
     let dispose: (() => void) | undefined
+    setStatus('loading')
     void import('../scene3d-lazy.ts').then(async m => {
       if (!alive || ref.current === null) return
       try {
-        dispose = await m.mountScene(ref.current, scene)
-        if (alive) setStatus('ready')
+        const cleanup = await m.mountScene(ref.current, scene, {
+          onContextLost: () => { if (alive) setStatus('error') },
+          onContextRestored: () => { if (alive) setStatus('ready') },
+        })
+        if (!alive) {
+          cleanup()
+          return
+        }
+        dispose = cleanup
+        setStatus('ready')
       } catch {
         if (alive) setStatus('error')
       }
+    }).catch(() => {
+      if (alive) setStatus('error')
     })
     return () => { alive = false; dispose?.() }
   }, [scene])
@@ -534,7 +550,7 @@ export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScen
       {status === 'error' && <div className={css.scene3dHint}>{t('block.scene3dError')}</div>}
     </div>
   )
-})
+}, (prev, next) => prev.node === next.node || JSON.stringify(prev.node) === JSON.stringify(next.node))
 
 /** Timeline: vertical event list with time markers. */
 export const TimelineNode = memo(function TimelineNode({ node }: { node: GenuiTimeline }) {
