@@ -2658,6 +2658,17 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
   color: var(--dsw-alias-state-business-primary, #4f8ef7);
 }
 
+.panelContinue {
+  border-color: var(--dsw-alias-state-business-primary, #4f8ef7);
+  color: var(--dsw-alias-state-business-primary, #4f8ef7);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f8ef7) 12%, transparent);
+  opacity: 1;
+}
+
+.panelContinue:hover {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f8ef7) 20%, transparent);
+}
+
 .panelOnboard .panelHeader {
   cursor: default;
 }

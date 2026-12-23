@@ -58,7 +58,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ChatNode, ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { trackSend } from './usage.ts'
-import { GenuiActionContext, type GenuiActionHandler } from './action-context.ts'
+import { GenuiActionContext, GenuiDraftContext, type GenuiActionHandler, type GenuiDraftHandler } from './action-context.ts'
 import { withFileLinkContext, type FileLinkAvailability, type FileLinkCordisContext } from './file-link-context.tsx'
 import { renderSvgFence } from './svg-fence.tsx'
 import { inferSkeleton } from './streaming-shape.ts'
@@ -912,6 +912,7 @@ export function installDomFenceRenderer(
   ctx: Context,
   sendAction: (sessionId: SessionId, action: string, payload: Record<string, unknown>) => void,
   fileLinkAvailability: FileLinkAvailability = NO_FILE_LINK_AVAILABILITY,
+  onDraft?: (sessionId: SessionId, text: string) => boolean,
 ): () => void {
   if (typeof document === 'undefined') return () => {}
   driftWarned = false
@@ -1062,9 +1063,15 @@ export function installDomFenceRenderer(
   /** Rows already consumed from the transcript tail by the rotation pass. */
   let rotationNext = 0
 
-  /** Apply both plugin contexts to every actual GenUI root render. */
+  /** Apply plugin contexts to every actual GenUI root render. */
   function wrapFenceNode(node: ReactNode, context: GenuiFenceContext, handler: GenuiActionHandler, streaming: boolean): ReactNode {
-    const actionTree = <GenuiActionContext.Provider value={handler}>{node}</GenuiActionContext.Provider>
+    const draftHandler: GenuiDraftHandler | undefined = onDraft !== undefined && context.sessionId !== undefined
+      ? text => onDraft(context.sessionId as SessionId, text)
+      : undefined
+    const inner = draftHandler !== undefined
+      ? <GenuiDraftContext.Provider value={draftHandler}>{node}</GenuiDraftContext.Provider>
+      : node
+    const actionTree = <GenuiActionContext.Provider value={handler}>{inner}</GenuiActionContext.Provider>
     return withFileLinkContext(
       ctx as unknown as FileLinkCordisContext,
       fileLinkAvailability,

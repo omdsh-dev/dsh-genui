@@ -25,6 +25,8 @@ export interface BlockInteractionState {
   locked?: boolean
   /** field id → current value (input/textarea with an `id`). */
   fields?: Record<string, string>
+  /** visual id@fingerprint → serialized bounded JSON state (≤ 16 KiB). */
+  visualStates?: Record<string, string>
 }
 
 const STORE_KEY = 'dsh.genui.interaction'
@@ -122,4 +124,9 @@ export function panelStateKey(sessionId: string, raw: string): string {
 /** Build the durable state key for a render_ui tool card (call-keyed). */
 export function toolStateKey(sessionId: string, callId: string): string {
   return `t:${sessionId}:${callId}`
+}
+
+/** Build the cross-session durable state key for a saved personal tool. */
+export function savedToolStateKey(toolId: string): string {
+  return `tool:${toolId}`
 }

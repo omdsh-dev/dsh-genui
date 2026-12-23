@@ -1,16 +1,28 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { GenuiBlock } from '../src/client/GenuiBlock.tsx'
+import { GenuiActionContext } from '../src/client/action-context.ts'
 import { GENUI_LIMITS } from '../src/client/genui-runtime/limits.ts'
 import { processGenuiSpec } from '../src/client/guard.ts'
-import { VISUAL_BRIDGE } from '../src/client/blocks/visual-document.ts'
+import {
+  VISUAL_BRIDGE,
+  VISUAL_MAX_ACTION_PAYLOAD_BYTES,
+  VISUAL_MAX_STATE_BYTES,
+  visualStateSlot,
+} from '../src/client/blocks/visual-document.ts'
 import { createGenuiArtifact } from '../src/client/artifact/create.ts'
 import { createStandaloneHtmlDocument } from '../src/client/artifact/html.ts'
+import { extractSanitizedStateSummary } from '../src/client/state-summary.ts'
 import { artifactFromDocument, cspFromDocument, parseHtml } from './helpers/standalone.ts'
 import { MarkdownText } from './genui-markdown.tsx'
 import type { GenuiSpec } from '../src/client/spec.ts'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  localStorage.clear()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
 const html = '<details><summary>Seat 12</summary><p>South gate</p></details>'
 const spec = (source: string, title = 'Ticket'): GenuiSpec => ({ items: [{ type: 'visual', title, html: source }] })
@@ -80,5 +92,182 @@ describe('freeform visual', () => {
     expect(cspFromDocument(doc)['frame-src']).toEqual(['about:'])
     const ordinary = createGenuiArtifact({ items: [{ type: 'text', content: 'Hi' }] })
     expect(cspFromDocument(parseHtml(createStandaloneHtmlDocument(ordinary, bundles)))['frame-src']).toBeUndefined()
+  })
+
+  it('validates visual id and actions (including allowedActions alias) while preserving sandbox and zero-egress CSP', () => {
+    const processed = processGenuiSpec({
+      items: [{
+        type: 'visual',
+        id: 'canvas-1',
+        title: 'Sketch',
+        html,
+        allowedActions: ['apply_filter', 'reset', 'apply_filter'],
+      }],
+    })
+    expect(processed.errors).toEqual([])
+    expect(processed.spec?.items[0]).toEqual({
+      type: 'visual',
+      id: 'canvas-1',
+      title: 'Sketch',
+      html,
+      actions: ['apply_filter', 'reset'],
+    })
+
+    const view = render(<GenuiBlock spec={processed.spec!} />)
+    const outer = frameIn(view.container)
+    const shell = parseHtml(outer.srcdoc)
+    const inner = shell.querySelector('iframe')!
+    expect(outer.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(inner.getAttribute('sandbox')).toBe('allow-scripts')
+    const csp = cspFromDocument(parseHtml(inner.getAttribute('srcdoc')!))
+    expect(csp['connect-src']).toEqual(["'none'"])
+    expect(csp['form-action']).toEqual(["'none'"])
+    expect(csp['frame-src']).toEqual(["'none'"])
+  })
+
+  it('supports opt-in saveState / restoreState keyed by id@htmlFingerprint and rejects oversize or deep state', () => {
+    const visualSpec: GenuiSpec = {
+      items: [{ type: 'visual', id: 'board', title: 'Board', html }],
+    }
+    const snapshots: Array<Record<string, string> | undefined> = []
+    const view = render(
+      <GenuiBlock
+        spec={visualSpec}
+        stateKey="visual-test-key"
+        onStateSnapshot={s => snapshots.push(s.visualStates)}
+      />,
+    )
+    const frame = frameIn(view.container)
+    const postSpy = vi.spyOn(frame.contentWindow!, 'postMessage')
+
+    function send(type: string, value: unknown) {
+      fireEvent(window, new MessageEvent('message', {
+        source: frame.contentWindow,
+        origin: 'null',
+        data: { bridge: VISUAL_BRIDGE, type, value },
+      }))
+    }
+
+    // Valid saveState persists under id@fingerprint
+    send('saveState', { zoom: 1.5, selected: ['a', 'b'] })
+    const slot = visualStateSlot('board', html)
+    const latest = snapshots[snapshots.length - 1]
+    expect(latest?.[slot]).toBe(JSON.stringify({ zoom: 1.5, selected: ['a', 'b'] }))
+
+    // Over-deep state (> 4) is rejected
+    send('saveState', { a: { b: { c: { d: { e: 1 } } } } })
+    expect(view.getByRole('alert')).toBeTruthy()
+
+    // Oversize state (> 16 KiB) is rejected
+    send('saveState', { big: 'x'.repeat(VISUAL_MAX_STATE_BYTES + 100) })
+    expect(view.getByRole('alert')).toBeTruthy()
+
+    // On remount with same stateKey + same html, ready triggers restoreState
+    view.unmount()
+    const view2 = render(<GenuiBlock spec={visualSpec} stateKey="visual-test-key" />)
+    const frame2 = frameIn(view2.container)
+    const postSpy2 = vi.spyOn(frame2.contentWindow!, 'postMessage')
+    fireEvent(window, new MessageEvent('message', {
+      source: frame2.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'ready' },
+    }))
+    expect(postSpy2).toHaveBeenCalledWith(
+      { bridge: VISUAL_BRIDGE, type: 'restoreState', value: { zoom: 1.5, selected: ['a', 'b'] } },
+      '*',
+    )
+
+    // Changing html invalidates the fingerprint so stale state is NOT restored
+    view2.unmount()
+    const updatedSpec: GenuiSpec = {
+      items: [{ type: 'visual', id: 'board', title: 'Board', html: '<p>Changed</p>' }],
+    }
+    const view3 = render(<GenuiBlock spec={updatedSpec} stateKey="visual-test-key" />)
+    const frame3 = frameIn(view3.container)
+    const postSpy3 = vi.spyOn(frame3.contentWindow!, 'postMessage')
+    fireEvent(window, new MessageEvent('message', {
+      source: frame3.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'ready' },
+    }))
+    expect(postSpy3.mock.calls.some(call => (call[0] as { type?: string })?.type === 'restoreState')).toBe(false)
+    expect(postSpy).toBeDefined()
+  })
+
+  it('enforces emitAction allowlist, user activation, rate limiting, and payload ceiling', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+
+    const onAction = vi.fn()
+    const visualSpec: GenuiSpec = {
+      items: [{ type: 'visual', id: 'sim', title: 'Sim', html, actions: ['apply_params'] }],
+    }
+    const view = render(
+      <GenuiActionContext.Provider value={onAction}>
+        <GenuiBlock spec={visualSpec} />
+      </GenuiActionContext.Provider>,
+    )
+    const frame = frameIn(view.container)
+
+    function emit(value: unknown) {
+      fireEvent(window, new MessageEvent('message', {
+        source: frame.contentWindow,
+        origin: 'null',
+        data: { bridge: VISUAL_BRIDGE, type: 'emitAction', value },
+      }))
+    }
+
+    // 1. Background / non-user-activated call is ignored
+    emit({ action: 'apply_params', payload: { x: 1 }, userActivated: false })
+    expect(onAction).not.toHaveBeenCalled()
+
+    // 2. Undeclared action is ignored
+    emit({ action: 'steal_data', payload: { x: 1 }, userActivated: true })
+    expect(onAction).not.toHaveBeenCalled()
+
+    // 3. Valid user-activated declared action succeeds
+    emit({ action: 'apply_params', payload: { rate: 3.5 }, userActivated: true })
+    expect(onAction).toHaveBeenCalledTimes(1)
+    expect(onAction).toHaveBeenLastCalledWith('apply_params', {
+      type: 'visual',
+      id: 'sim',
+      payload: { rate: 3.5 },
+    })
+
+    // 4. Rapid repeat (< 1500ms) is rate-limited
+    vi.advanceTimersByTime(500)
+    emit({ action: 'apply_params', payload: { rate: 4.0 }, userActivated: true })
+    expect(onAction).toHaveBeenCalledTimes(1)
+    expect(view.getByRole('alert')).toBeTruthy()
+
+    // 5. After 1500ms, oversized payload (> 4 KiB) is rejected
+    vi.advanceTimersByTime(1500)
+    emit({
+      action: 'apply_params',
+      payload: { blob: 'z'.repeat(VISUAL_MAX_ACTION_PAYLOAD_BYTES + 10) },
+      userActivated: true,
+    })
+    expect(onAction).toHaveBeenCalledTimes(1)
+
+    // 6. After 1500ms, valid call succeeds again
+    vi.advanceTimersByTime(1500)
+    emit({ action: 'apply_params', payload: { rate: 5.0 }, userActivated: true })
+    expect(onAction).toHaveBeenCalledTimes(2)
+  })
+
+  it('excludes when-hidden visual nodes from state summary', () => {
+    const specWithHiddenVisual: GenuiSpec = {
+      items: [
+        { type: 'choice', id: 'show', label: '显示', options: ['no', 'yes'], value: 'no' },
+        { type: 'visual', id: 'secret-vis', title: 'Hidden Visual', html, when: { field: 'show', op: 'eq', value: 'yes' } },
+      ],
+    }
+    const slot = visualStateSlot('secret-vis', html)
+    const summary = extractSanitizedStateSummary(specWithHiddenVisual, {
+      answers: { show: 'no' },
+      visualStates: { [slot]: '{"x":1}' },
+    })
+    expect(summary.text).not.toContain('Hidden Visual')
+    expect(summary.text).not.toContain('"x":1')
   })
 })

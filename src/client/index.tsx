@@ -22,6 +22,7 @@ import type { IConversation } from '@deepseek-ai/dsh-client-ui-conversation/clie
 import { createElement } from 'react'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { installDomFenceRenderer } from './dom-fence.tsx'
+import { GenuiDraftContext } from './action-context.ts'
 import { installSidechatAdapter, type SidechatSurfaceService } from './sidechat-surface.tsx'
 import { createFileLinkAvailability, withFileLinkContext, type FileLinkCordisContext } from './file-link-context.tsx'
 import { createPanelSlashSource } from './panel-command.ts'
@@ -88,6 +89,23 @@ export function prefetchOnFirstFence(): () => void {
   }
 }
 
+/**
+ * Insert text into the session composer draft via the standard host
+ * `conversation.input.for(scope).setDraft` channel. Returns true if the host
+ * exposed the draft API and accepted the write, false so callers can fall
+ * back cleanly (e.g. copy to clipboard).
+ */
+function insertSessionDraft(ctx: Context, sessionId: SessionId, text: string): boolean {
+  const scoped = ctx.sessions.scope(sessionId)
+  const conversation = scoped?.get('conversation') as IConversation | undefined
+  const input = (conversation as unknown as {
+    input?: { for?(actx: unknown): { setDraft(text: string): void } | undefined }
+  } | undefined)?.input?.for?.(scoped)
+  if (typeof input?.setDraft !== 'function') return false
+  input.setDraft(text)
+  return true
+}
+
 /** Session panel action loop: same [genui-action] contract as inline fences,
  * routed through the scoped conversation send (queued user message). The
  * prompt asks the model to re-run render_ui so the panel updates in place. */
@@ -103,16 +121,7 @@ function panelActionSend(ctx: Context, sessionId: SessionId): GenuiPanelInjected
         : t('action.payload', { json: JSON.stringify(payload) })
       trackSend('panel', () => conversation.send(t('action.panel', { action, payload: payloadText })), payload.type === 'submit')
     },
-    insertTemplate: (text) => {
-      // Same insert channel as dsh-memory's organizeMemory: the standard
-      // conversation.input.for(scope).setDraft — templates land in the
-      // composer draft, not a queued message, so the user can edit before
-      // sending.
-      const input = (conversation as unknown as {
-        input?: { for?(actx: unknown): { setDraft(text: string): void } | undefined }
-      } | undefined)?.input?.for?.(scoped)
-      input?.setDraft(text)
-    },
+    insertTemplate: (text) => insertSessionDraft(ctx, sessionId, text),
   }
 }
 
@@ -169,7 +178,12 @@ export function apply(ctx: Context): () => void {
     localeDispose,
     installUsage(showUsageNotice),
     prefetchOnFirstFence(),
-    installDomFenceRenderer(ctx, (sessionId, action, payload) => sendInlineGenuiAction(ctx, sessionId, action, payload), fileLinkAvailability),
+    installDomFenceRenderer(
+      ctx,
+      (sessionId, action, payload) => sendInlineGenuiAction(ctx, sessionId, action, payload),
+      fileLinkAvailability,
+      (sessionId, text) => insertSessionDraft(ctx, sessionId, text),
+    ),
   ]
   // Achievement toasts (0.9.5): a body-level stack independent of the panel.
   disposers.push(mountAchievementToasts())
@@ -185,7 +199,11 @@ export function apply(ctx: Context): () => void {
     fileLinkAvailability,
     props.sessionId,
     false,
-    createElement(GenuiToolView, props),
+    createElement(
+      GenuiDraftContext.Provider,
+      { value: (text: string) => insertSessionDraft(ctx, props.sessionId, text) },
+      createElement(GenuiToolView, props),
+    ),
   ))))
   // Session panel dock: a session-scoped, always-present seat above the
   // composer (TodoDock posture). Renders the session's latest render_ui

@@ -24,7 +24,7 @@ import type { GenuiSpec } from './spec.ts'
 import { countGenuiNodes, isRenderableProcess, processGenuiSpec } from './guard.ts'
 import { obj } from './genui-runtime/value-utils.ts'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
-import { fingerprint } from './interaction-store.ts'
+import { fingerprint, savedToolStateKey } from './interaction-store.ts'
 import { mergePanelSpecs } from '../shared/panel-merge.ts'
 export { mergePanelSpecs } from '../shared/panel-merge.ts'
 
@@ -86,6 +86,8 @@ interface SessionPanelState {
   overflow: PanelOperation | null
   /** Local /panel override base; null = cleared. */
   local: GenuiSpec | null
+  /** Active saved tool id when opened from "My tools"; null for normal session panels. */
+  activeToolId: string | null
   /** Replays at/below this seq are dead (blocked by the local override). */
   localBarrier: number
   /** Replays at/below this seq are dead (persisted-session hydration barrier;
@@ -99,7 +101,7 @@ const sessions = new Map<string, SessionPanelState>()
 const listeners = new Set<() => void>()
 
 function emptyState(): SessionPanelState {
-  return { baseIdentity: null, stateIdentity: null, ops: new Map(), invalid: new Map(), seen: new Map(), overflow: null, local: null, localBarrier: -1, replayBarrier: -1, maxSeenSeq: -1, snapshot: null }
+  return { baseIdentity: null, stateIdentity: null, ops: new Map(), invalid: new Map(), seen: new Map(), overflow: null, local: null, activeToolId: null, localBarrier: -1, replayBarrier: -1, maxSeenSeq: -1, snapshot: null }
 }
 
 /* ---------------- localStorage persistence ---------------- */
@@ -114,6 +116,7 @@ const MAX_PERSISTED_SESSIONS = 50
  * override, and the barriers that keep old replays from resurrecting either. */
 interface PersistedPanel {
   stateIdentity?: string | null
+  activeToolId?: string | null
   snapshot: GenuiSpec | null
   local: GenuiSpec | null
   localBarrier: number
@@ -198,6 +201,7 @@ function stateOf(sessionId: string): SessionPanelState {
         seen: new Map(),
         overflow: null,
         local: snapshot,
+        activeToolId: snapshot !== null && typeof stored.activeToolId === 'string' && stored.activeToolId.trim() !== '' ? stored.activeToolId : null,
         localBarrier: storedSeq(stored.localBarrier),
         replayBarrier: maxSeenSeq,
         maxSeenSeq,
@@ -372,6 +376,9 @@ function fold(state: SessionPanelState, extra: PanelOperation | null): FoldResul
 function commit(state: SessionPanelState, result: FoldResult, sessionId: string): void {
   state.snapshot = result.snapshot
   state.stateIdentity = result.stateIdentity
+  if (result.kept.some(op => op.mode === 'replace') || result.snapshot === null) {
+    state.activeToolId = null
+  }
   state.invalid = result.invalid
   state.overflow = result.overflow
   state.maxSeenSeq = result.maxSeenSeq
@@ -383,6 +390,7 @@ function commit(state: SessionPanelState, result: FoldResult, sessionId: string)
   if (result.overflow !== null) state.seen.set(result.overflow.sourceId, result.overflow.order)
   writePanelStorage(sessionId, {
     stateIdentity: state.stateIdentity,
+    ...(state.activeToolId === null ? {} : { activeToolId: state.activeToolId }),
     snapshot: state.snapshot,
     local: state.local,
     localBarrier: state.localBarrier,
@@ -456,18 +464,22 @@ function diagnosePanelBlocked(sessionId: string, op: PanelOperation, state: Sess
  * the panel. A later real operation (order[0] > barrier) replaces or merges
  * into the override as usual.
  */
-export function setLocalPanel(sessionId: string, spec: GenuiSpec | null): void {
+export function setLocalPanel(sessionId: string, spec: GenuiSpec | null, options?: { toolId?: string | null }): void {
   if (spec !== null) {
     const checked = checkedPanelSpec(spec)
     if (checked === null) return
     spec = checked
   }
+  const nextToolId = spec !== null && typeof options?.toolId === 'string' && options.toolId.trim() !== ''
+    ? options.toolId.trim()
+    : null
   const state = stateOf(sessionId)
   const barrier = state.maxSeenSeq
   // A clear when local is already null is still a change when the barrier
   // moves: the barrier is what kills old history replays.
-  if (state.local === spec && state.localBarrier === barrier) return
+  if (state.local === spec && state.localBarrier === barrier && state.activeToolId === nextToolId) return
   state.local = spec
+  state.activeToolId = nextToolId
   state.baseIdentity = spec === null ? null : fingerprint(JSON.stringify(spec))
   state.localBarrier = barrier
   // extra is null here, so fold never rejects the candidate (its null
@@ -520,10 +532,17 @@ export function getPanelSpec(sessionId: string): GenuiSpec | null {
   return stateOf(sessionId).snapshot
 }
 
-/** 返回面板状态标识；追加沿用基项标识，替换操作使用自身内容标识。 */
+/** 返回面板状态标识；收藏工具使用跨会话独立的 `tool:<toolId>`，其余沿用会话内容标识。 */
 export function getPanelStateKey(sessionId: string): string | undefined {
-  const identity = stateOf(sessionId).stateIdentity
+  const state = stateOf(sessionId)
+  if (state.activeToolId !== null) return savedToolStateKey(state.activeToolId)
+  const identity = state.stateIdentity
   return identity === null ? undefined : `p:${sessionId}:${identity}`
+}
+
+/** 返回当前面板绑定的收藏工具 ID，普通会话面板返回 null。 */
+export function getPanelToolId(sessionId: string): string | null {
+  return stateOf(sessionId).activeToolId
 }
 
 /** 返回追加操作的当前错误；较早操作解决依赖后会清除错误。 */

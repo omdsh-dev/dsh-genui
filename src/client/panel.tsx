@@ -23,15 +23,27 @@
  * sendGenuiAction injection (built from the scoped conversation service in
  * apply) queues a [genui-action] user message back to the model.
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
-import { GenuiActionContext, type GenuiActionHandler } from './action-context.ts'
+import { GenuiActionContext, GenuiDraftContext, type GenuiActionHandler } from './action-context.ts'
 import { withFileLinkContext, type FileLinkAvailability, type FileLinkCordisContext } from './file-link-context.tsx'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { ExportableGenuiBlock } from './artifact/ExportableGenuiBlock.tsx'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { TemplateDrawer } from './TemplateDrawer.tsx'
-import { clearSessionPanel, getPanelExpandToken, getPanelSpec, getPanelStateKey, setLocalPanel, subscribePanel, subscribePanelExpand } from './panel-store.ts'
+import { clearBlockState, savedToolStateKey, type BlockInteractionState } from './interaction-store.ts'
+import {
+  clearSessionPanel,
+  getPanelExpandToken,
+  getPanelSpec,
+  getPanelStateKey,
+  getPanelToolId,
+  requestPanelExpand,
+  setLocalPanel,
+  subscribePanel,
+  subscribePanelExpand,
+} from './panel-store.ts'
+import { buildContinueWithStateDraft, extractSanitizedStateSummary } from './state-summary.ts'
 import { useT } from './i18n/index.ts'
 import css from './GenuiBlock.module.css'
 
@@ -47,14 +59,35 @@ const ONBOARD_KEY = 'dsh.genui.panel-hint'
 import { track } from './usage.ts'
 import { recordPanel, recordTemplateUse } from './achievement-store.ts'
 
+async function copyFallback(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard !== undefined) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    ta.remove()
+    return ok
+  } catch {
+    return false
+  }
+}
+
 /** Injection face built per session in apply (scoped conversation send). */
 export interface GenuiPanelInjected {
   sessionId: string
   sendGenuiAction: GenuiActionHandler
   fileLinkContext?: { ctx: FileLinkCordisContext; availability: FileLinkAvailability }
-  /** Template center "try it": insert the template instruction into the
-   *  current composer draft (standard conversation.input.for channel). */
-  insertTemplate: (text: string) => void
+  /** Template center "try it" & state continuation: insert text into the
+   *  current composer draft (standard conversation.input.for channel).
+   *  Returns `false` when the host does not expose `setDraft`. */
+  insertTemplate: (text: string) => boolean | void
 }
 
 export type GenuiPanelProps = PropsRuntime<'conversation.input.dock'> & GenuiPanelInjected
@@ -68,6 +101,8 @@ export type GenuiPanelProps = PropsRuntime<'conversation.input.dock'> & GenuiPan
 export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLinkContext }: GenuiPanelProps) {
   const t = useT()
   const spec = useSyncExternalStore(subscribePanel, () => getPanelSpec(sessionId))
+  const activeToolId = useSyncExternalStore(subscribePanel, () => getPanelToolId(sessionId))
+  const stateKey = useSyncExternalStore(subscribePanel, () => getPanelStateKey(sessionId))
   const expandToken = useSyncExternalStore(subscribePanelExpand, () => getPanelExpandToken(sessionId))
   const [collapsed, setCollapsed] = useState(true)
   // Custom body height from the resize drag; null = the CSS default (360px).
@@ -75,12 +110,24 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   const [resizing, setResizing] = useState(false)
   const dragStart = useRef<{ y: number; height: number } | null>(null)
   const bodyRef = useRef<HTMLDivElement | null>(null)
-  // Template center (0.9.4) + achievements (0.9.5): the drawer host —
-  // null = closed, 'templates' | 'achievements' = open on that tab.
-  const [drawer, setDrawer] = useState<null | 'templates' | 'achievements'>(null)
+  // Template center (0.9.4) + my tools + achievements (0.9.5): the drawer host —
+  // null = closed, 'templates' | 'tools' | 'achievements' = open on that tab.
+  const [drawer, setDrawer] = useState<null | 'templates' | 'tools' | 'achievements'>(null)
   const [flash, setFlash] = useState<string | null>(null)
   const flashTimer = useRef(0)
+  const [panelState, setPanelState] = useState<BlockInteractionState | undefined>(undefined)
+  const [toolResetGen, setToolResetGen] = useState(0)
   const hasSpec = spec !== null && spec.items.length > 0
+
+  // Reset tracked snapshot when the panel identity changes.
+  useEffect(() => {
+    setPanelState(undefined)
+  }, [stateKey])
+
+  const stateSummary = useMemo(
+    () => (spec === null ? null : extractSanitizedStateSummary(spec, panelState)),
+    [spec, panelState],
+  )
   // First-panel hint: shown once beside the first rendered spec (never on the
   // hero — the host composer hero flex-compresses dock items with no content,
   // and the template button is a permanent header entry anyway).
@@ -186,6 +233,27 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
     flashTimer.current = window.setTimeout(() => setFlash(null), 2500)
   }
 
+  const handleContinueWithState = async (): Promise<void> => {
+    if (spec === null) return
+    const draft = buildContinueWithStateDraft(spec, panelState)
+    if (draft === '') return
+    const accepted = insertTemplate(draft)
+    if (accepted !== false) {
+      showFlash(t('panel.flash.stateInserted'))
+      return
+    }
+    const copied = await copyFallback(draft)
+    showFlash(copied ? t('panel.flash.stateCopied') : t('panel.flash.copyFailed'))
+  }
+
+  const handleResetToolState = (): void => {
+    if (activeToolId === null) return
+    clearBlockState(savedToolStateKey(activeToolId))
+    setPanelState(undefined)
+    setToolResetGen(g => g + 1)
+    showFlash(t('panel.flash.toolReset'))
+  }
+
   return (
     <div className={css.panel} data-genui-panel>
       {/* Resize grip on the panel's TOP EDGE (above the header): the drag
@@ -216,6 +284,28 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
             </svg>
           </span>
         </button>
+        {drawer === null && stateSummary !== null && stateSummary.count > 0 && (
+          <button
+            type="button"
+            className={`${css.panelTpl} ${css.panelContinue}`}
+            aria-label={t('panel.continueWithState.aria')}
+            title={t('panel.continueWithState.title')}
+            onClick={() => void handleContinueWithState()}
+          >
+            {t('panel.continueWithState')}
+          </button>
+        )}
+        {drawer === null && activeToolId !== null && (
+          <button
+            type="button"
+            className={css.panelTpl}
+            aria-label={t('panel.resetToolState.aria')}
+            title={t('panel.resetToolState.aria')}
+            onClick={handleResetToolState}
+          >
+            {t('panel.resetToolState')}
+          </button>
+        )}
         {/* Template center (0.9.4): one button — the discovery surface for
             new users and a quick-start entry for everyone. */}
         <button
@@ -226,6 +316,16 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
           onClick={() => { if (drawer !== 'templates') track('template.open'); setCollapsed(false); setDrawer(d => (d === 'templates' ? null : 'templates')) }}
         >
           {t('panel.templates')}
+        </button>
+        {/* My tools: zero-LLM saved GenUI artifacts. */}
+        <button
+          type="button"
+          className={`${css.panelTpl}${drawer === 'tools' ? ` ${css.panelTplActive}` : ''}`}
+          aria-label={t('panel.tools.aria')}
+          title={t('panel.tools.title')}
+          onClick={() => { setCollapsed(false); setDrawer(d => (d === 'tools' ? null : 'tools')) }}
+        >
+          {t('panel.tools')}
         </button>
         {/* Achievements (0.9.5): the exploration trophies, rendered by GenUI
             itself (dogfooding). */}
@@ -272,25 +372,45 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
                 insertTemplate(text)
                 showFlash(t('panel.flash.inserted'))
               }}
+              onOpenTool={(tool) => {
+                setLocalPanel(sessionId, tool.artifact.spec, { toolId: tool.id })
+                requestPanelExpand(sessionId)
+                setDrawer(null)
+                showFlash(t('panel.flash.toolOpened', { name: tool.name }))
+              }}
             />
           ) : spec !== null ? (
-            <GenuiActionContext.Provider value={sendGenuiAction}>
-              {fileLinkContext === undefined
-                ? <ErrorBoundary label={t('panel.boundary')}>
-                  {/* 追加沿用基项身份，替换操作使用自身内容身份 */}
-                  <ExportableGenuiBlock spec={spec} sessionId={sessionId} stateKey={getPanelStateKey(sessionId)} />
-                </ErrorBoundary>
-                : withFileLinkContext(
-                  fileLinkContext.ctx,
-                  fileLinkContext.availability,
-                  sessionId,
-                  false,
-                  <ErrorBoundary label={t('panel.boundary')}>
+            <GenuiDraftContext.Provider value={insertTemplate}>
+              <GenuiActionContext.Provider value={sendGenuiAction}>
+                {fileLinkContext === undefined
+                  ? <ErrorBoundary label={t('panel.boundary')}>
                     {/* 追加沿用基项身份，替换操作使用自身内容身份 */}
-                    <ExportableGenuiBlock spec={spec} sessionId={sessionId} stateKey={getPanelStateKey(sessionId)} />
-                  </ErrorBoundary>,
-                )}
-            </GenuiActionContext.Provider>
+                    <ExportableGenuiBlock
+                      key={`${stateKey ?? ''}:${toolResetGen}`}
+                      spec={spec}
+                      sessionId={sessionId}
+                      stateKey={stateKey}
+                      onStateSnapshot={setPanelState}
+                    />
+                  </ErrorBoundary>
+                  : withFileLinkContext(
+                    fileLinkContext.ctx,
+                    fileLinkContext.availability,
+                    sessionId,
+                    false,
+                    <ErrorBoundary label={t('panel.boundary')}>
+                      {/* 追加沿用基项身份，替换操作使用自身内容身份 */}
+                      <ExportableGenuiBlock
+                        key={`${stateKey ?? ''}:${toolResetGen}`}
+                        spec={spec}
+                        sessionId={sessionId}
+                        stateKey={stateKey}
+                        onStateSnapshot={setPanelState}
+                      />
+                    </ErrorBoundary>,
+                  )}
+              </GenuiActionContext.Provider>
+            </GenuiDraftContext.Provider>
           ) : null}
         </div>
       )}

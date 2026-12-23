@@ -646,7 +646,7 @@ function renderNodeBody(
     case 'copy': return <CopyNode key={key} node={node} path={path} />
     case 'mermaid': return <MermaidNode key={key} node={node} />
     case 'svg': return <SvgNode key={key} node={node} />
-    case 'visual': return <VisualNode key={key} node={node} />
+    case 'visual': return <VisualNode key={key} node={node} onAction={onAction} answers={answers} />
     case 'scene3d': return <Scene3DNode key={key} node={node} />
     case 'timeline': return <TimelineNode key={key} node={node} />
     case 'schedule': return <ScheduleNode key={key} node={node} onAction={onAction} />

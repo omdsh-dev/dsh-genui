@@ -90,6 +90,10 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+.statusOk {
+  color: var(--dsw-alias-state-success-primary, #38a169);
+}
+
 .statusError {
   color: var(--dsw-alias-state-error-primary, #d94848);
 }

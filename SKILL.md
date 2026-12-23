@@ -167,7 +167,9 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 {"items":[{"type":"visual","title":"球场入场券","html":"<article><strong>南看台 · B 区 06 排</strong><details><summary>入场须知</summary>请从南门入场，沿蓝色标识前往 B 区。</details></article>"}]}
 ```
 
-交互在展示区自己的浏览器文档里运行。用原生按钮、滑杆、指针事件或键盘操作更新这一块。内部输入仅在当前展示区挂载期间保留。需要随表单提交、恢复会话状态或触发模型时，把对应字段和动作放在相邻的 GenUI 组件里。独立 HTML 导出保留片段与交互的初始状态。
+交互在展示区自己的浏览器文档里运行。用原生按钮、滑杆、指针事件或键盘操作更新这一块。默认仅在挂载期间保留内部状态且不外发动作；如需受控持久化与回传，可按需声明：
+- `id`（可选）：开启本地状态快照（`window.dshVisual.saveState(obj)` / `window.dshVisual.onRestoreState(fn)`），仅接受深度 ≤ 4、≤ 16 KiB 的纯 JSON，修改 `html` 后自动以空状态起步。
+- `actions`（可选白名单数组，如 `["apply-plan"]`）：允许在用户主动点击后通过 `window.dshVisual.emitAction(action, payload)` 回传 `[genui-action]`（≤ 4 KiB 纯 JSON，受瞬态用户激活校验与速率限制保护，未声明则默认禁用）。独立 HTML 导出保留初始片段并禁用动作回传。
 
 ## 什么时候用：内容类型 → 组件映射
 

@@ -12,7 +12,7 @@ import { CopyPreviewContext, useCopyPreviewState } from './copy-preview-state.ts
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GenuiSessionContext, useGenuiAction } from './action-context.ts'
 import css from './GenuiBlock.module.css'
-import { loadBlockState, saveBlockState } from './interaction-store.ts'
+import { fingerprint, loadBlockState, saveBlockState } from './interaction-store.ts'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
 import { track } from './usage.ts'
 import { recordFence, recordInteraction } from './achievement-store.ts'
@@ -108,15 +108,20 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   const [persisted] = useState(() => initialState ?? (onStateChange !== undefined || stateKey === undefined ? null : loadBlockState(stateKey)))
   const [storedAnswers, setAnswers] = useState<Record<string, string>>(persisted?.answers ?? {})
   const [storedMultiAnswers, setMultiAnswers] = useState<Record<string, string[]>>(persisted?.multiAnswers ?? {})
+  const [storedVisualStates, setStoredVisualStates] = useState<Record<string, string>>(persisted?.visualStates ?? {})
   const fieldKinds = useMemo(() => {
     const numeric = new Set<string>()
     const secret = new Set<string>()
     const declared = new Set<string>()
+    const visualSlots = new Set<string>()
     const fieldOptions = new Map<string, Set<string>>()
     const segmentedDefaults = new Map<string, string>()
     const datePickers = new Map<string, { mode: 'single' | 'range'; min?: string; max?: string }>()
     walkGenuiNodes(spec, node => {
       if ((node.type === 'input' || node.type === 'textarea' || node.type === 'editor' || node.type === 'select' || node.type === 'slider' || node.type === 'map' || node.type === 'date-picker' || node.type === 'segmented-control' || node.type === 'diagram') && node.id !== undefined) declared.add(node.id)
+      if (node.type === 'visual' && typeof node.id === 'string' && node.id.trim() !== '') {
+        visualSlots.add(`${node.id}@${fingerprint(node.html)}`)
+      }
       if (node.type === 'date-picker' && node.id !== undefined) {
         datePickers.set(node.id, { mode: node.mode ?? 'single', ...(node.min === undefined ? {} : { min: node.min }), ...(node.max === undefined ? {} : { max: node.max }) })
       }
@@ -134,7 +139,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       if (node.inputType === 'number') numeric.add(node.id)
       if (node.inputType === 'password') secret.add(node.id)
     })
-    return { numeric, secret, declared, fieldOptions, datePickers, segmentedDefaults }
+    return { numeric, secret, declared, visualSlots, fieldOptions, datePickers, segmentedDefaults }
   }, [spec])
   const secretFields = fieldKinds.secret
   // 输入草稿始终归属于字段；计算使用最近的有效数字，提交与保存使用草稿值。
@@ -244,6 +249,14 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       }
     })
   }, [fieldKinds, secretFields])
+  const visualStates = useMemo(
+    () => Object.fromEntries(Object.entries(storedVisualStates).filter(([slot]) => fieldKinds.visualSlots.has(slot))),
+    [storedVisualStates, fieldKinds],
+  )
+  const setVisualState = useCallback((slot: string, serialized: string) => {
+    if (!fieldKinds.visualSlots.has(slot)) return
+    setStoredVisualStates(prev => (prev[slot] === serialized ? prev : { ...prev, [slot]: serialized }))
+  }, [fieldKinds])
   const clear = useCallback(() => {
     setAnswers({})
     setMultiAnswers({})
@@ -253,9 +266,9 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   const answersState = useMemo<AnswersState>(
     () => ({
       answers, multiAnswers, fields, secretFields, invalidNumericFields, hidden: hiddenKeys, conditionHidden: hiddenKeys, registry: submissionRegistry, locked, round,
-      setAnswer, setMultiAnswer, setField, clear, setLocked,
+      setAnswer, setMultiAnswer, setField, visualStates, setVisualState, clear, setLocked,
     }),
-    [answers, multiAnswers, fields, secretFields, invalidNumericFields, hiddenKeys, submissionRegistry, locked, round, setAnswer, setMultiAnswer, setField, clear],
+    [answers, multiAnswers, fields, secretFields, invalidNumericFields, hiddenKeys, submissionRegistry, locked, round, setAnswer, setMultiAnswer, setField, visualStates, setVisualState, clear],
   )
   const durableState = useMemo(() => {
     const safeFields = Object.fromEntries(Object.entries(fields).filter(([id]) => !secretFields.has(id)))
@@ -264,8 +277,9 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       ...(Object.keys(multiAnswers).length > 0 ? { multiAnswers } : {}),
       locked,
       ...(Object.keys(safeFields).length > 0 ? { fields: safeFields } : {}),
+      ...(Object.keys(visualStates).length > 0 ? { visualStates } : {}),
     }
-  }, [answers, multiAnswers, locked, fields, secretFields])
+  }, [answers, multiAnswers, locked, fields, secretFields, visualStates])
   useEffect(() => {
     onStateSnapshot?.(durableState)
   }, [durableState, onStateSnapshot])

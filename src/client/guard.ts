@@ -947,7 +947,18 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
     case 'visual': {
       const html = v.html
       if (typeof html !== 'string' || html.length > GENUI_LIMITS.maxCode || !html.trim()) return null
-      return { type: 'visual', html, ...opt('title', str(v.title, GENUI_LIMITS.maxString)) }
+      const id = str(v.id, 64)
+      const rawActions = Array.isArray(v.actions) ? v.actions : undefined
+      const actions = rawActions === undefined
+        ? undefined
+        : [...new Set(rawActions.map(item => str(item, 64)).filter((item): item is string => item !== undefined))].slice(0, 16)
+      return {
+        type: 'visual',
+        html,
+        ...opt('title', str(v.title, GENUI_LIMITS.maxString)),
+        ...opt('id', id),
+        ...(actions !== undefined && actions.length > 0 ? { actions } : {}),
+      }
     }
     case 'mermaid': {
       const code = str(v.code, GENUI_LIMITS.maxMermaid)
@@ -2809,6 +2820,10 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
     case 'visual':
       if (typeof v.html !== 'string' || !v.html.trim()) errors.push(`${at}.html must be a non-empty HTML fragment`)
       else if (v.html.length > GENUI_LIMITS.maxCode) errors.push(`${at}.html length ${v.html.length} exceeds code limit ${GENUI_LIMITS.maxCode}; simplify the visual`)
+      if (v.id !== undefined && (typeof v.id !== 'string' || !v.id.trim())) errors.push(`${at}.id must be a non-empty string`)
+      if (v.actions !== undefined && (!Array.isArray(v.actions) || !v.actions.every(item => typeof item === 'string' && item.trim().length > 0))) {
+        errors.push(`${at}.actions must be an array of non-empty action names`)
+      }
       break
     case 'mermaid':
       if (typeof v.code !== 'string') errors.push(`${at}: type 'mermaid' requires code (string)`)
