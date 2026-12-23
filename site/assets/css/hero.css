@@ -209,8 +209,10 @@ body.morph-active .morph-install {
 }
 
 body.is-docked .morph-install__copy {
-  width: 22px;
-  height: 22px;
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
+  width: var(--a11y-target-min);
+  height: var(--a11y-target-min);
   background: transparent;
 }
 

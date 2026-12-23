@@ -40,6 +40,8 @@ body[data-ds-dark-theme] .panel {
   --dsl-g-blocks-tint: 28%;
   --dsl-g-blocks-fill: 28%;
   --dsl-g-blocks-border: 50%;
+  --a11y-focus-outer: var(--dsw-alias-state-business-primary, #7aaaff);
+  --a11y-focus-inner: var(--dsw-alias-bg-base, #111318);
 }
 
 .block,
@@ -82,11 +84,22 @@ body[data-ds-dark-theme] .panel {
   --dsl-g-gap-xs: 4px;
 
   /* Motion (v11): one deceleration curve; durations named by JOB, not by
-     component — control feedback, data growth, entrance reveal. */
+     component — control feedback, data growth, entrance reveal, skeleton pulse. */
   --dsl-g-dur-fast: 0.15s;
   --dsl-g-dur-grow: 0.6s;
   --dsl-g-dur-reveal: 0.25s;
+  --dsl-g-dur-pulse: 1.4s;
   --dsl-g-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Shared accessibility & interaction state tokens (WCAG 2.2 AA). */
+  --a11y-target-min: 24px;
+  --a11y-focus-outer: var(--dsw-alias-state-business-primary, #2563eb);
+  --a11y-focus-inner: var(--dsl-g-surface, #ffffff);
+  --a11y-focus-offset: 2px;
+  --dsl-g-ring: var(--a11y-focus-outer);
+  --dsl-g-ring-offset: var(--a11y-focus-offset);
+  --dsl-g-active-press: translateY(1px);
+  --dsl-g-hover-brightness: brightness(1.08);
 
   --dsl-g-border: var(--dsw-alias-border-l1, var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.12)));
   --dsl-g-border-strong: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.12));
@@ -147,6 +160,17 @@ body[data-ds-dark-theme] .panel {
      first layer at the documented minimum `0 1px 3px rgba(0,0,0,0.10)`. */
   --dsl-g-border-surface: color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent);
   --dsl-g-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.10), 0 8px 24px rgba(0, 0, 0, 0.06);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .block,
+  .panel {
+    --dsl-g-dur-fast: 0s;
+    --dsl-g-dur-grow: 0s;
+    --dsl-g-dur-reveal: 0s;
+    --dsl-g-dur-pulse: 0s;
+    --dsl-g-active-press: none;
+  }
 }
 
 .block {
@@ -245,11 +269,22 @@ body[data-ds-dark-theme] .panel {
      push its child past the edge. */
   .grid > [class*="gridSpan"] { grid-column: auto !important; }
   .row { flex-wrap: wrap; }
-  .row > .card { flex-basis: 100%; }
-  /* A wrapped child must own the line. Percentage columns carry an inline
-     `flex: 0 1 50%`, which outranks a plain flex-basis rule; without this reset
-     a half-width block sits alone on its line with dead space beside it. */
-  .row > * { flex: 1 1 100% !important; }
+  /* Only multi-column cards, charts, and percentage-flex wrappers collapse to
+     full width; compact buttons, badges, and inline chips keep natural width. */
+  .row > .card,
+  .row > .echartWrap,
+  .row > [style*="flex:"] {
+    flex: 1 1 100% !important;
+    width: auto !important;
+  }
+  .donut {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .donutLegend {
+    min-width: 0;
+    flex: 1 1 160px;
+  }
 }
 .spacer { flex: 1; }
 .divider {
@@ -396,8 +431,9 @@ body[data-ds-dark-theme] .panel {
    brightness-filter hover: filters ignored the theme's own hover language. */
 .button:hover:not(:disabled) { border-color: var(--dsl-g-accent); background-image: linear-gradient(var(--dsl-g-hover), var(--dsl-g-hover)); }
 .button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--dsl-g-accent) 94%, #0b1220); }
-/* Press feedback: a 1px sink makes every actionable control feel mechanical. */
-.button:active:not(:disabled) { transform: translateY(1px); }
+/* Press feedback: a 1px sink makes every actionable control feel mechanical,
+   automatically disabled under prefers-reduced-motion via --dsl-g-active-press. */
+.button:active:not(:disabled) { transform: var(--dsl-g-active-press); }
 /* Display-only buttons (no action): honest disabled affordance — the
  * clickable-looking dead button was the top interaction complaint. */
 .button:disabled {
@@ -441,13 +477,20 @@ body[data-ds-dark-theme] .panel {
   padding: 8px 12px;
   font-size: var(--dsl-g-font-title);
   font-family: inherit;
-  outline: none;
   width: 100%;
 }
 
 .input:focus, .select:focus {
   border-color: var(--dsl-g-accent);
+  /* Transparent outline preserves a native focus indicator in forced-colors mode. */
+  outline: 2px solid transparent;
+  outline-offset: 0;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint-strong), transparent);
+}
+.input:focus-visible, .select:focus-visible {
+  outline: 2px solid var(--dsl-g-ring);
+  outline-offset: var(--dsl-g-ring-offset);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset) var(--a11y-focus-inner);
 }
 .input::placeholder { color: var(--dsw-alias-label-caption, #5b6378); }
 
@@ -638,9 +681,20 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 }
 .inlineLink { color: var(--dsl-g-accent); text-decoration: underline; text-underline-offset: 2px; }
 .inlineLink:hover { text-decoration-thickness: 2px; }
+.inlineLink:focus-visible {
+  outline: 2px solid var(--dsl-g-ring);
+  outline-offset: var(--dsl-g-ring-offset);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset) var(--a11y-focus-inner);
+  border-radius: 3px;
+}
 .inlineFileLink { padding: 0; border: 0; background: none; color: var(--dsl-g-accent); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .inlineFileLink:hover { text-decoration-thickness: 2px; }
-.inlineFileLink:focus-visible { outline: 2px solid var(--dsl-g-accent); outline-offset: 2px; border-radius: 3px; }
+.inlineFileLink:focus-visible {
+  outline: 2px solid var(--dsl-g-ring);
+  outline-offset: var(--dsl-g-ring-offset);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset) var(--a11y-focus-inner);
+  border-radius: 3px;
+}
 
 /* ---------- badges / stat / progress ---------- */
 
@@ -999,9 +1053,13 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 
 /* sortable header button (v2.9) */
 .thSort {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
   background: none;
   border: none;
-  padding: 0;
+  padding: 0 2px;
   margin: 0;
   color: inherit;
   font: inherit;
@@ -1010,13 +1068,18 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   text-align: left;
   transition: color var(--dsl-g-dur-fast);
 }
-.table th.thNum .thSort { text-align: right; width: 100%; }
+.table th.thNum .thSort { justify-content: flex-end; text-align: right; width: 100%; }
 .thSort:hover { color: var(--dsw-alias-label-primary); }
 /* The ACTIVE sort column stays at full contrast — the sort direction mark
    alone is too faint to read which header owns the order. */
 .table th[aria-sort]:not([aria-sort="none"]) .thSort { color: var(--dsw-alias-label-primary); }
 .thSortMark { color: var(--dsl-g-accent); }
-.thSort:focus-visible { outline: 2px solid var(--dsl-g-accent); outline-offset: 1px; border-radius: var(--dsl-g-radius-control); }
+.thSort:focus-visible {
+  outline: 2px solid var(--dsl-g-ring);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px var(--a11y-focus-inner);
+  border-radius: var(--dsl-g-radius-control);
+}
 
 /* Chart skeleton: plot area with baseline + 25/50/75% gridlines, category
    labels in their own row below the axis (they must never cross the lines). */
@@ -1138,7 +1201,7 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   transition: height var(--dsl-g-dur-grow) var(--dsl-g-ease-out);
 }
 .stackSeg { width: 100%; transition: height var(--dsl-g-dur-grow) var(--dsl-g-ease-out), filter var(--dsl-g-dur-fast); }
-.stackSeg:hover { filter: brightness(1.15); }
+.stackSeg:hover { filter: var(--dsl-g-hover-brightness); }
 .barFill {
   position: absolute;
   left: 0;
@@ -1148,7 +1211,7 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   background: linear-gradient(180deg, color-mix(in srgb, var(--dsl-g-accent) 78%, white), var(--dsl-g-accent));
   transition: height var(--dsl-g-dur-grow) var(--dsl-g-ease-out), filter var(--dsl-g-dur-fast);
 }
-.barFill:hover { filter: brightness(1.18); }
+.barFill:hover { filter: var(--dsl-g-hover-brightness); }
 .barLabel {
   font-size: var(--dsl-g-font-meta);
   color: var(--dsw-alias-label-secondary);
@@ -1159,9 +1222,19 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   line-height: 1.5;
 }
 
-.tabs { display: flex; flex-direction: column; gap: var(--dsl-g-gap-md); }
-.tabBar { display: flex; gap: 2px; border-bottom: 1px solid var(--dsl-g-border); }
+.tabs { display: flex; flex-direction: column; gap: var(--dsl-g-gap-md); min-width: 0; }
+.tabBar {
+  display: flex;
+  gap: 2px;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--dsl-g-border);
+}
+.tabBar::-webkit-scrollbar { display: none; }
 .tab {
+  flex-shrink: 0;
   background: transparent;
   border: none;
   /* Inactive tabs were tertiary (barely readable); secondary + a hover wash
@@ -1176,11 +1249,12 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   margin-bottom: -1px;
   cursor: pointer;
   line-height: 1.5;
-  transition: color var(--dsl-g-dur-fast), background var(--dsl-g-dur-fast), border-bottom-color var(--dsl-g-dur-fast);
+  transition: color var(--dsl-g-dur-fast), background var(--dsl-g-dur-fast), border-bottom-color var(--dsl-g-dur-fast), transform var(--dsl-g-dur-fast);
 }
 .tab:hover { color: var(--dsw-alias-label-primary); background: var(--dsl-g-hover); }
+.tab:active:not(:disabled) { transform: var(--dsl-g-active-press); }
 .tabActive { color: var(--dsw-alias-label-primary); font-weight: 650; border-bottom-color: var(--dsl-g-accent); }
-.tab:focus-visible { outline: 2px solid var(--dsl-g-accent); outline-offset: -2px; }
+.tab:focus-visible { outline: 2px solid var(--dsl-g-ring); outline-offset: -2px; }
 
 .avatar {
   width: 32px;
@@ -1328,7 +1402,7 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 .lineChart { position: relative; display: flex; flex-direction: column; gap: var(--dsl-g-gap-sm); }
 .linePath { fill: none; stroke: var(--dsl-g-accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .lineDot { fill: var(--dsl-g-accent); transition: filter var(--dsl-g-dur-fast); }
-.lineDot:hover { filter: brightness(1.3); }
+.lineDot:hover { filter: var(--dsl-g-hover-brightness); }
 .lineGrid { stroke: var(--dsw-alias-border-l1, rgba(255, 255, 255, 0.07)); stroke-width: 1; }
 .lineGridAxis { stroke: var(--dsl-g-border-strong); stroke-width: 1; }
 .lineTick {
@@ -1364,12 +1438,12 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   text-overflow: ellipsis;
 }
 .groupedFill { flex: 0 0 auto; width: 100%; border-radius: 4px 4px 2px 2px; min-height: 3px; background: var(--dsl-g-accent); transition: filter var(--dsl-g-dur-fast); }
-.groupedFill:hover { filter: brightness(1.18); }
+.groupedFill:hover { filter: var(--dsl-g-hover-brightness); }
 
 .donut { position: relative; display: flex; align-items: center; gap: var(--dsl-g-gap-lg); }
 .donutTrack { stroke: var(--dsw-alias-border-l1, rgba(255, 255, 255, 0.08)); }
 .donutSeg { transition: filter var(--dsl-g-dur-fast); }
-.donutSeg:hover { filter: brightness(1.18); }
+.donutSeg:hover { filter: var(--dsl-g-hover-brightness); }
 .donutTotal { fill: var(--dsw-alias-label-primary); font-size: var(--dsl-g-font-h2); font-weight: 700; }
 .donutTotalLabel { fill: var(--dsw-alias-label-tertiary); font-size: var(--dsl-g-font-data); }
 .donutLegend { display: flex; flex-direction: column; justify-content: center; gap: var(--dsl-g-gap-sm); font-size: var(--dsl-g-font-meta); color: var(--dsw-alias-label-secondary); line-height: 1.5; }
@@ -1427,7 +1501,12 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   padding: 6px 8px 4px;
 }
 .tableTool {
-  padding: 2px 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
+  padding: 2px 10px;
   border: 1px solid var(--dsl-g-border);
   border-radius: var(--dsl-g-radius-pill);
   background: transparent;
@@ -1435,10 +1514,15 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   font-family: inherit;
   font-size: var(--dsl-g-font-meta);
   cursor: pointer;
-  transition: color var(--dsl-g-dur-fast), border-color var(--dsl-g-dur-fast), background var(--dsl-g-dur-fast);
+  transition: color var(--dsl-g-dur-fast), border-color var(--dsl-g-dur-fast), background var(--dsl-g-dur-fast), transform var(--dsl-g-dur-fast);
 }
 .tableTool:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsl-g-border-strong); background: var(--dsl-g-hover); }
-.tableTool:focus-visible { outline: 2px solid var(--dsl-g-accent); outline-offset: 1px; }
+.tableTool:active:not(:disabled) { transform: var(--dsl-g-active-press); }
+.tableTool:focus-visible {
+  outline: 2px solid var(--dsl-g-ring);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px var(--a11y-focus-inner);
+}
 /* Card accent (`card.accent`): the border comes in inline; the title lifts the
    hue toward the theme's own text colour so it stays legible on dark AND light
    surfaces (a raw accent colour on a dark card reads muddy). */
@@ -1539,6 +1623,7 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 .groupLabel:hover { color: var(--dsl-g-accent); }
 .groupToggle:focus-visible { outline: 2px solid var(--dsl-g-accent); outline-offset: 2px; border-radius: 4px; }
 .groupLabel { position: relative; z-index: 1; display: inline-flex; vertical-align: middle; align-items: center; gap: 7px; cursor: pointer; }
+/* Icon glyph only (not readable text): fixed optical chevron size. */
 .groupChevron { color: var(--dsw-alias-label-tertiary); font-size: 11px; width: 10px; }
 .groupCount {
   padding: 0 7px;
@@ -1765,19 +1850,28 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 .gradeExp { grid-column: 1 / -1; overflow-wrap: anywhere; font-size: var(--dsl-g-font-meta); color: var(--dsw-alias-label-tertiary); line-height: 1.5; }
 
 .switchRow { display: flex; align-items: center; justify-content: space-between; gap: var(--dsl-g-gap-md); cursor: pointer; }
-.switchRow:focus-within .switch { box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint-strong), transparent); }
+.switchRow:has(:focus-visible) .switch {
+  outline: 2px solid var(--dsl-g-ring);
+  outline-offset: var(--dsl-g-ring-offset);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset) var(--a11y-focus-inner);
+}
 .switchLabel { font-size: var(--dsl-g-font-title); color: var(--dsw-alias-label-primary); line-height: 1.5; }
 .switch {
-  width: 38px; height: 22px; border-radius: var(--dsl-g-radius-pill);
+  min-width: 38px;
+  min-height: var(--a11y-target-min);
+  width: 38px;
+  height: var(--a11y-target-min);
+  border-radius: var(--dsl-g-radius-pill);
   border: 1px solid var(--dsl-g-border);
   background: var(--dsw-alias-bg-base, #17171a);
   position: relative;
+  cursor: pointer;
   transition: background var(--dsl-g-dur-fast);
 }
 .switchOn { background: var(--dsl-g-accent); border-color: transparent; }
 .switchKnob {
   position: absolute;
-  top: 3px; left: 3px;
+  top: 4px; left: 3px;
   width: 14px; height: 14px;
   border-radius: 50%;
   background: #fff;
@@ -1796,11 +1890,14 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 .sliderInput {
   flex: 1;
   min-width: 0;
+  min-height: var(--a11y-target-min);
   accent-color: var(--dsl-g-accent);
+  cursor: pointer;
 }
 .sliderInput:focus-visible {
-  outline: 2px solid var(--dsl-g-accent);
-  outline-offset: 2px;
+  outline: 2px solid var(--dsl-g-ring);
+  outline-offset: var(--dsl-g-ring-offset);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset) var(--a11y-focus-inner);
   border-radius: 4px;
 }
 .sliderValue {
@@ -1824,12 +1921,19 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   font-size: var(--dsl-g-font-title);
   font-family: inherit;
   line-height: 1.5;
-  outline: none;
   resize: vertical;
 }
 .textarea:focus {
   border-color: var(--dsl-g-accent);
+  /* Transparent outline preserves a native focus indicator in forced-colors mode. */
+  outline: 2px solid transparent;
+  outline-offset: 0;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint-strong), transparent);
+}
+.textarea:focus-visible {
+  outline: 2px solid var(--dsl-g-ring);
+  outline-offset: var(--dsl-g-ring-offset);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset) var(--a11y-focus-inner);
 }
 
 /* ---------- accordion ---------- */
@@ -1866,7 +1970,7 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 .accHead:hover { background: var(--dsl-g-hover); }
 .accHead[aria-expanded="true"] { border-bottom: 1px solid var(--dsl-g-border); }
 /* One chevron that rotates, instead of swapping glyphs: the state change reads
-   as motion, and the closed/open shapes stay consistent. */
+   as motion, and the closed/open shapes stay consistent. Icon glyph only (not readable text). */
 .accChevron {
   flex-shrink: 0;
   color: var(--dsw-alias-label-tertiary);
@@ -1895,10 +1999,10 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   font-family: inherit;
   cursor: pointer;
   width: fit-content;
-  transition: all var(--dsl-g-dur-fast);
+  transition: border-color var(--dsl-g-dur-fast), color var(--dsl-g-dur-fast), transform var(--dsl-g-dur-fast);
 }
 .copyChip:hover { border-color: var(--dsl-g-accent); }
-.copyChip:active { transform: translateY(1px); }
+.copyChip:active:not(:disabled) { transform: var(--dsl-g-active-press); }
 .copyChipDone { border-color: var(--dsw-alias-state-success-primary, #3ecf8e); color: var(--dsw-alias-state-success-primary, #3ecf8e); }
 
 .copyExpandable { min-width: 0; max-width: 100%; }
@@ -2090,6 +2194,7 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   width: 1px;
   background: var(--dsl-g-border);
 }
+/* Icon glyph only (not readable text): fixed optical chevron size. */
 .ftChevron {
   width: 10px;
   flex-shrink: 0;
@@ -2118,6 +2223,7 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   align-items: center;
   gap: var(--dsl-g-gap-sm);
   min-width: 0;
+  min-height: var(--a11y-target-min);
   max-width: 100%;
   background: none;
   border: none;
@@ -2129,7 +2235,12 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 }
 /* Directory rows are interactive: show the affordance only when clickable. */
 button.ftNameBtn[aria-expanded] { cursor: pointer; }
-.ftNameBtn:focus-visible { outline: 2px solid var(--dsl-g-accent); outline-offset: 1px; border-radius: var(--dsl-g-radius-control); }
+.ftNameBtn:focus-visible {
+  outline: 2px solid var(--dsl-g-ring);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px var(--a11y-focus-inner);
+  border-radius: var(--dsl-g-radius-control);
+}
 
 /* ---------- breadcrumb ---------- */
 
@@ -2171,7 +2282,7 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
 /* The known title is real text, not a bar: seeing the card's own heading keeps
    the placeholder from reading as a different component. */
 .skeletonHeading {
-  font-size: 13.5px;
+  font-size: var(--dsl-g-font-title);
   font-weight: 600;
   color: var(--dsw-alias-label-primary);
   opacity: 0.75;
@@ -2224,7 +2335,7 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
   /* A ring, not a white disc: same quiet fill as the other bars. */
   border: 22px solid color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent);
   box-sizing: border-box;
-  animation: dsl-skeletonPulse 1.4s ease-in-out infinite;
+  animation: dsl-skeletonPulse var(--dsl-g-dur-pulse) ease-in-out infinite;
 }
 @keyframes dsl-skeletonPulse {
   0%, 100% { opacity: 0.55; }
@@ -2260,7 +2371,7 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
     color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent) 100%
   );
   background-size: 200% 100%;
-  animation: dsl-skeleton 1.4s ease-in-out infinite;
+  animation: dsl-skeleton var(--dsl-g-dur-pulse) ease-in-out infinite;
 }
 @keyframes dsl-skeleton {
   0% { background-position: 200% 0; }
@@ -2271,14 +2382,19 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
   .skeletonTitle,
   .skeletonBars > span,
   .skeletonBlock,
+  .skeletonHeading + .skeletonBars,
   .skeletonRows > span,
   .skeletonRowHead > span,
   .skeletonRow > span,
   .skeletonAxis,
+  .skeletonChart .skeletonBars > span,
   .skeletonStat > span,
   .skeletonDiagram > span,
+  .skeletonLink,
   .skeletonMedia,
-  .skeletonControl { animation: none; }
+  .skeletonControl,
+  .skeletonRule,
+  .skeletonLegend > span { animation: none; }
 }
 
 /* The skeleton → component transition is animated in the DOM channel
@@ -2308,15 +2424,20 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
    shift risk (it inherits the flex row's gap). `backwards`, not `both`: the
    chip's natural (post-animation) style is already visible/no-transform, so
    pinning the end keyframe would only retain an unnecessary transform. */
-.btnSent { animation: genuiPopIn 0.2s var(--dsl-g-ease-out) backwards; }
+.btnSent { animation: genuiPopIn var(--dsl-g-dur-fast) var(--dsl-g-ease-out) backwards; }
 
 /* 尊重用户的减弱动效偏好 */
 @media (prefers-reduced-motion: reduce) {
   .reveal { animation: none; }
   .btnSent { animation: none; }
-  .fill { transition: none; }
-  .barFill { transition: none; }
-  .switch, .switchKnob { transition: none; }
+  .fill,
+  .barFill,
+  .stack,
+  .stackSeg,
+  .ringFill,
+  .hbarFill,
+  .switch,
+  .switchKnob { transition: none; }
 }
 
 /* ---------- iOS Safari / WebKit 稳定渲染兜底 ----------
@@ -2362,8 +2483,20 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
   .grid { grid-template-columns: 1fr !important; }
   .grid > [class*="gridSpan"] { grid-column: auto !important; }
   .row { flex-wrap: wrap; }
-  .row > .card { flex-basis: 100%; }
-  .row > * { flex: 1 1 100% !important; }
+  .row > .card,
+  .row > .echartWrap,
+  .row > [style*="flex:"] {
+    flex: 1 1 100% !important;
+    width: auto !important;
+  }
+  .donut {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .donutLegend {
+    min-width: 0;
+    flex: 1 1 160px;
+  }
 }
 
 /* ---------- thin scrollbars ----------
@@ -2435,12 +2568,14 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
   transition: border-color var(--dsl-g-dur-fast), background var(--dsl-g-dur-fast);
 }
 .quizOpt:hover:not(:disabled) { border-color: var(--dsl-g-accent); background: var(--dsl-g-accent-soft); }
+.quizOpt:active:not(:disabled) { transform: var(--dsl-g-active-press); }
 .quizOpt:focus-visible, .button:focus-visible, .tab:focus-visible, .accHead:focus-visible,
 .copyChip:focus-visible, .link:focus-visible, .quizRetry:focus-visible, .resetBtn:focus-visible,
 .playBtn:focus-visible, .bcText:focus-visible, .panelToggle:focus-visible,
 .panelTpl:focus-visible, .panelClose:focus-visible {
-  outline: 2px solid var(--dsl-g-accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--dsl-g-ring);
+  outline-offset: var(--dsl-g-ring-offset);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset) var(--a11y-focus-inner);
 }
 .quizOpt:disabled { cursor: default; opacity: 0.85; }
 .quizOptCorrect {
@@ -2691,6 +2826,9 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
 
 /* ---- 0.9.5 achievement toasts ---- */
 .achToasts {
+  --dsl-g-font-h2: max(19px, calc(var(--dsh-content-font-size, 14px) * 1.117647059));
+  --dsl-g-font-title: max(13.5px, calc(var(--dsh-content-font-size, 14px) * 0.794117647));
+  --dsl-g-font-data: max(12px, calc(var(--dsh-content-font-size, 14px) * 0.705882353));
   position: fixed;
   right: 16px;
   bottom: 16px;
@@ -2715,7 +2853,7 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
 
 .achToastBadge {
   flex: none;
-  font-size: 18px;
+  font-size: var(--dsl-g-font-h2);
   line-height: 1.2;
 }
 
@@ -2792,6 +2930,12 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
 
 .panelResizeHandle:hover,
 .panelResizeHandleActive {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f8ef7) 35%, transparent);
+}
+.panelResizeHandle:focus-visible {
+  outline: 2px solid var(--dsl-g-ring);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px var(--a11y-focus-inner);
   background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f8ef7) 35%, transparent);
 }
 

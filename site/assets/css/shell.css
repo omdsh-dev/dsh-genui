@@ -99,12 +99,17 @@ body[data-ds-dark-theme] .theme-icon--sun {
 .topbar__lang {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   font-size: 12px;
   color: var(--ink-3);
 }
 .topbar__lang button {
-  padding: 2px 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
+  padding: 2px 6px;
   border: 0;
   border-radius: 6px;
   background: transparent;

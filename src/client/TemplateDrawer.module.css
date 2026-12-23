@@ -1,6 +1,25 @@
 /* TemplateDrawer: the GenUI template center inside the session panel body.
    Tokens mirror GenuiBlock.module.css (--dsw-alias-* sheets, fallbacks last). */
 
+.wrap,
+.achievements {
+  --dsl-g-font-title: max(13.5px, calc(var(--dsh-content-font-size, 14px) * 0.794117647));
+  --dsl-g-font-meta: max(12.5px, calc(var(--dsh-content-font-size, 14px) * 0.735294118));
+  --dsl-g-font-data: max(12px, calc(var(--dsh-content-font-size, 14px) * 0.705882353));
+  --dsl-g-hover: color-mix(in srgb, var(--dsw-alias-label-primary, currentColor) 4%, transparent);
+  --dsl-g-border-strong: var(--dsw-alias-border-l2, color-mix(in srgb, var(--dsw-alias-label-primary, currentColor) 20%, transparent));
+  --dsl-g-ring: var(--a11y-focus-outer, var(--dsw-alias-state-business-primary, #2563eb));
+  --dsl-g-ring-offset: var(--a11y-focus-offset, 2px);
+  --dsl-g-active-press: translateY(1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wrap,
+  .achievements {
+    --dsl-g-active-press: none;
+  }
+}
+
 .wrap {
   display: flex;
   flex-direction: column;
@@ -32,13 +51,25 @@
   border-radius: 999px;
   background: transparent;
   color: var(--dsw-alias-label-secondary, var(--dsl-g-font-muted-fallback, rgba(255, 255, 255, 0.6)));
-  font-size: 12px;
+  font-size: var(--dsl-g-font-data);
   line-height: 1.5;
   cursor: pointer;
 }
 
 .cat:hover {
-  background: var(--dsw-alias-fill-hover, rgba(255, 255, 255, 0.06));
+  background: var(--dsl-g-hover);
+  border-color: var(--dsl-g-border-strong);
+  color: var(--dsw-alias-label-primary);
+}
+
+.cat:active:not(:disabled) {
+  transform: var(--dsl-g-active-press);
+}
+
+.cat:focus-visible {
+  outline: 2px solid var(--dsl-g-ring);
+  outline-offset: var(--dsl-g-ring-offset);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset) var(--a11y-focus-inner, var(--dsw-alias-bg-layer-1, #fff));
 }
 
 .catActive {
@@ -68,7 +99,18 @@
 }
 
 .card:hover {
-  border-color: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.2));
+  border-color: var(--dsl-g-border-strong);
+  background: var(--dsl-g-hover);
+}
+
+.card:active:not(:disabled) {
+  transform: var(--dsl-g-active-press);
+}
+
+.card:focus-visible {
+  outline: 2px solid var(--dsl-g-ring);
+  outline-offset: var(--dsl-g-ring-offset);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset) var(--a11y-focus-inner, var(--dsw-alias-bg-layer-1, #fff));
 }
 
 .cardActive {
@@ -76,18 +118,18 @@
 }
 
 .cardName {
-  font-size: 13px;
+  font-size: var(--dsl-g-font-title);
   font-weight: 600;
   line-height: 1.5;
 }
 
 .cardMeta {
-  font-size: 11px;
+  font-size: var(--dsl-g-font-data);
   color: var(--dsw-alias-label-tertiary, rgba(255, 255, 255, 0.45));
 }
 
 .cardDesc {
-  font-size: 12px;
+  font-size: var(--dsl-g-font-meta);
   line-height: 1.5;
   color: var(--dsw-alias-label-secondary, rgba(255, 255, 255, 0.6));
 }
@@ -111,7 +153,7 @@
 .toolbarTitle {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--dsl-g-font-title);
   font-weight: 600;
   color: var(--dsw-alias-label-primary);
 }
@@ -121,9 +163,21 @@
   padding: 5px 12px;
   border-radius: var(--dsl-g-radius-control, 8px);
   border: 1px solid transparent;
-  font-size: 12px;
+  font-size: var(--dsl-g-font-meta);
   line-height: 1.5;
   cursor: pointer;
+}
+
+.try:active:not(:disabled),
+.copy:active:not(:disabled) {
+  transform: var(--dsl-g-active-press);
+}
+
+.try:focus-visible,
+.copy:focus-visible {
+  outline: 2px solid var(--dsl-g-ring);
+  outline-offset: var(--dsl-g-ring-offset);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset) var(--a11y-focus-inner, var(--dsw-alias-bg-layer-1, #fff));
 }
 
 .try {
@@ -140,6 +194,12 @@
   border-color: var(--dsw-alias-border-l1, rgba(255, 255, 255, 0.12));
   background: transparent;
   color: var(--dsw-alias-label-secondary, rgba(255, 255, 255, 0.6));
+}
+
+.copy:hover {
+  border-color: var(--dsl-g-border-strong);
+  background: var(--dsl-g-hover);
+  color: var(--dsw-alias-label-primary);
 }
 
 .preview {

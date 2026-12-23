@@ -169,13 +169,15 @@
 .specimen__issue-pill {
   display: inline-flex;
   align-items: center;
-  height: 18px;
-  padding: 0 6px;
+  justify-content: center;
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
+  padding: 0 8px;
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
@@ -188,7 +190,7 @@
 .specimen__actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   flex-shrink: 0;
   opacity: 0;
   transition: opacity var(--dur-quick) var(--ease-out);
@@ -209,9 +211,11 @@
 .micro-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 3px;
-  height: 22px;
-  padding: 0 6px;
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
+  padding: 0 7px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -497,20 +501,28 @@ body[data-ds-dark-theme] .comm-input-bar {
 }
 
 .comm-input-bar:focus-within {
-  border-color: var(--accent-line);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--a11y-focus-outer);
+  outline: 2px solid var(--a11y-focus-outer);
+  outline-offset: var(--a11y-focus-offset);
+  box-shadow: 0 0 0 var(--a11y-focus-offset) var(--a11y-focus-inner);
 }
 
 .comm-input {
   flex: 1 1 auto;
   min-width: 0;
   border: 0;
-  outline: 0;
   background: transparent;
   color: var(--ink);
   font: inherit;
   font-size: 13px;
   line-height: 1.4;
+}
+
+.comm-input:focus-visible {
+  outline: 2px solid var(--a11y-focus-outer);
+  outline-offset: var(--a11y-focus-offset);
+  box-shadow: 0 0 0 var(--a11y-focus-offset) var(--a11y-focus-inner);
+  border-radius: 6px;
 }
 
 .comm-input::placeholder {
@@ -1098,17 +1110,24 @@ body[data-ds-dark-theme] .modal::backdrop {
   background: var(--bg-subtle);
 }
 
+.modal__components:focus-within {
+  border-color: var(--a11y-focus-outer);
+  outline: 2px solid var(--a11y-focus-outer);
+  outline-offset: var(--a11y-focus-offset);
+  box-shadow: 0 0 0 var(--a11y-focus-offset) var(--a11y-focus-inner);
+}
+
 .modal__chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .modal-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
+  gap: 4px;
+  padding: 2px 4px 2px 9px;
   border-radius: 999px;
   background: var(--accent-soft);
   border: 1px solid var(--accent-line);
@@ -1122,8 +1141,9 @@ body[data-ds-dark-theme] .modal::backdrop {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
+  margin: -3px -2px -3px 0;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -1136,11 +1156,17 @@ body[data-ds-dark-theme] .modal::backdrop {
 .modal__add-input {
   flex: 1 1 120px;
   min-width: 110px;
+  min-height: var(--a11y-target-min);
   border: 0;
-  outline: none;
   background: transparent;
   font-size: 12.5px;
   color: var(--ink);
+}
+.modal__add-input:focus-visible {
+  outline: 2px solid var(--a11y-focus-outer);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px var(--a11y-focus-inner);
+  border-radius: 4px;
 }
 .modal__add-input::placeholder {
   color: var(--ink-3);
@@ -1160,8 +1186,10 @@ body[data-ds-dark-theme] .modal::backdrop {
 }
 .modal__input:focus,
 .modal__textarea:focus {
-  border-color: var(--accent-line);
-  outline: none;
+  border-color: var(--a11y-focus-outer);
+  outline: 2px solid var(--a11y-focus-outer);
+  outline-offset: var(--a11y-focus-offset);
+  box-shadow: 0 0 0 var(--a11y-focus-offset) var(--a11y-focus-inner);
 }
 
 .modal__check {

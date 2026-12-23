@@ -194,3 +194,133 @@ describe('EChartNode: scatter with CJK labels', () => {
     expect(opt.xAxis?.data).toEqual(['一月', '二月'])
   })
 })
+
+describe('EChartNode: light/dark theme fallbacks & gridlines', () => {
+  afterEach(() => {
+    document.body.removeAttribute('data-ds-dark-theme')
+    document.documentElement.removeAttribute('data-ds-dark-theme')
+  })
+
+  it('uses light-mode fallback colors when host tokens are absent and dark theme is not active', async () => {
+    let capturedOption: unknown
+    vi.mocked(createChart).mockImplementation((_el, option) => {
+      capturedOption = option
+      return Promise.resolve(fakeInstance())
+    })
+    render(<EChartNode node={{ type: 'echart', preset: 'line', data: [{ label: 'Q1', value: 12 }, { label: 'Q2', value: 24 }] }} />)
+    await vi.waitFor(() => {
+      expect(capturedOption).toBeDefined()
+    })
+    const opt = capturedOption as {
+      tooltip?: { backgroundColor?: string; textStyle?: { color?: string } }
+      yAxis?: { splitLine?: { lineStyle?: { color?: string; opacity?: number } } }
+    }
+    expect(opt.tooltip?.backgroundColor).toBe('#ffffff')
+    expect(opt.tooltip?.textStyle?.color).toBe('#1f2329')
+    expect(opt.yAxis?.splitLine?.lineStyle?.color).toBe('rgba(15,17,21,0.12)')
+    expect(opt.yAxis?.splitLine?.lineStyle?.opacity).toBeUndefined()
+  })
+
+  it('uses dark-mode fallback colors when data-ds-dark-theme is active', async () => {
+    document.body.setAttribute('data-ds-dark-theme', 'dark')
+    let capturedOption: unknown
+    vi.mocked(createChart).mockImplementation((_el, option) => {
+      capturedOption = option
+      return Promise.resolve(fakeInstance())
+    })
+    render(<EChartNode node={{ type: 'echart', preset: 'gauge', data: [{ label: '完成率', value: 72 }] }} />)
+    await vi.waitFor(() => {
+      expect(capturedOption).toBeDefined()
+    })
+    const opt = capturedOption as {
+      series?: Array<{ axisLine?: { lineStyle?: { color?: [[number, string]] } } }>
+    }
+    expect(opt.series?.[0]?.axisLine?.lineStyle?.color).toEqual([[1, 'rgba(255,255,255,0.22)']])
+  })
+
+  it('removes 0.5 opacity attenuation on splitLine across bar, area, line, and scatter', async () => {
+    for (const preset of ['bar', 'area', 'line', 'scatter'] as const) {
+      let capturedOption: unknown
+      vi.mocked(createChart).mockImplementation((_el, option) => {
+        capturedOption = option
+        return Promise.resolve(fakeInstance())
+      })
+      const { unmount } = render(<EChartNode node={{ type: 'echart', preset, data: [{ label: 'A', value: 10 }, { label: 'B', value: 20 }] }} />)
+      await vi.waitFor(() => {
+        expect(capturedOption).toBeDefined()
+      })
+      const opt = capturedOption as {
+        xAxis?: { splitLine?: { lineStyle?: { opacity?: number } } }
+        yAxis?: { splitLine?: { lineStyle?: { opacity?: number } } }
+      }
+      expect(opt.yAxis?.splitLine?.lineStyle?.opacity).toBeUndefined()
+      expect(opt.xAxis?.splitLine?.lineStyle?.opacity).toBeUndefined()
+      unmount()
+    }
+  })
+})
+
+describe('EChartNode: prefers-reduced-motion', () => {
+  function stubReducedMotion(initialMatches: boolean) {
+    let matches = initialMatches
+    const listeners = new Set<(event: MediaQueryListEvent) => void>()
+    const mql = {
+      get matches() { return matches },
+      media: '(prefers-reduced-motion: reduce)',
+      addEventListener: vi.fn((_type: string, cb: (event: MediaQueryListEvent) => void) => {
+        listeners.add(cb)
+      }),
+      removeEventListener: vi.fn((_type: string, cb: (event: MediaQueryListEvent) => void) => {
+        listeners.delete(cb)
+      }),
+    }
+    vi.stubGlobal('matchMedia', vi.fn(() => mql))
+    return {
+      mql,
+      setMatches(next: boolean) {
+        matches = next
+        for (const cb of listeners) cb({ matches: next } as MediaQueryListEvent)
+      },
+    }
+  }
+
+  it('disables animation and gauge valueAnimation when prefers-reduced-motion matches', async () => {
+    stubReducedMotion(true)
+    let capturedOption: unknown
+    vi.mocked(createChart).mockImplementation((_el, option) => {
+      capturedOption = option
+      return Promise.resolve(fakeInstance())
+    })
+    render(<EChartNode node={{ type: 'echart', preset: 'gauge', data: [{ label: '进度', value: 65 }] }} />)
+    await vi.waitFor(() => {
+      expect(capturedOption).toBeDefined()
+    })
+    const opt = capturedOption as {
+      animation?: boolean
+      series?: Array<{ detail?: { valueAnimation?: boolean } }>
+    }
+    expect(opt.animation).toBe(false)
+    expect(opt.series?.[0]?.detail?.valueAnimation).toBe(false)
+  })
+
+  it('applies animation: false to custom option and reacts to matchMedia change events', async () => {
+    const controller = stubReducedMotion(false)
+    const inst = fakeInstance()
+    let capturedOption: unknown
+    vi.mocked(createChart).mockImplementation((_el, option) => {
+      capturedOption = option
+      return Promise.resolve(inst)
+    })
+    render(<EChartNode node={{ type: 'echart', option: { title: { text: 'custom' } } }} />)
+    await vi.waitFor(() => {
+      expect(capturedOption).toBeDefined()
+    })
+    expect((capturedOption as { animation?: boolean }).animation).toBeUndefined()
+
+    controller.setMatches(true)
+    await vi.waitFor(() => {
+      expect(inst.setOption).toHaveBeenCalledWith(expect.objectContaining({ animation: false }), true)
+    })
+  })
+})
+

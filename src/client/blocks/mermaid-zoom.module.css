@@ -75,12 +75,13 @@
 }
 
 .opener:focus-visible {
-  outline: 2px solid var(--dsl-g-accent);
-  outline-offset: 3px;
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+  outline-offset: var(--dsl-g-ring-offset, 2px);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff);
 }
 
 .expand {
-  font-size: 15px;
+  font-size: var(--dsl-g-font-body, 14.5px);
   line-height: 1;
   pointer-events: none;
 }
@@ -201,7 +202,7 @@
   background: transparent;
   color: var(--dsw-alias-label-secondary, inherit);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--dsl-g-font-title, 13.5px);
   line-height: 1;
   cursor: pointer;
 }
@@ -212,6 +213,11 @@
   color: var(--dsw-alias-label-primary);
 }
 
+.tool:not(:disabled):active,
+.close:active {
+  transform: var(--dsl-g-active-press, translateY(1px));
+}
+
 .tool:disabled {
   opacity: .45;
   cursor: not-allowed;
@@ -219,12 +225,13 @@
 
 .tool:focus-visible,
 .close:focus-visible {
-  outline: 2px solid var(--dsl-g-accent);
-  outline-offset: 2px;
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+  outline-offset: var(--dsl-g-ring-offset, 2px);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff);
 }
 
 .close {
-  font-size: 16px;
+  font-size: var(--dsl-g-font-h3, 16px);
 }
 
 /* 舞台吃掉指针与滚轮，缩放只作用在 surface 的 transform 上。 */

@@ -108,6 +108,12 @@
   --genui-bridge-strong: var(--ink);
   --genui-bridge-text-3: var(--ink-3);
   --genui-bridge-accent: var(--accent);
+
+  /* Shared accessibility tokens (WCAG 2.2 AA) */
+  --a11y-target-min: 24px;
+  --a11y-focus-outer: #2563eb;
+  --a11y-focus-inner: #ffffff;
+  --a11y-focus-offset: 2px;
 }
 
 body[data-ds-dark-theme] {
@@ -148,6 +154,9 @@ body[data-ds-dark-theme] {
   --hl-num: #fdba74;
   --hl-bool: #c4b5fd;
   --hl-punc: #5e6674;
+
+  --a11y-focus-outer: #7aaaff;
+  --a11y-focus-inner: #08090c;
 }
 
 *,
@@ -214,8 +223,9 @@ code {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: 2px solid var(--a11y-focus-outer);
+  outline-offset: var(--a11y-focus-offset);
+  box-shadow: 0 0 0 var(--a11y-focus-offset) var(--a11y-focus-inner);
 }
 
 .mono {

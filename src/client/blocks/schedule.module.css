@@ -243,7 +243,7 @@
   background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, #fff));
   color: var(--dsw-alias-label-primary, #202124);
   box-shadow: 0 4px 16px #0002;
-  font-size: 0.8125rem;
+  font-size: var(--dsl-g-font-title, 13.5px);
   line-height: 1.35;
   overflow-wrap: anywhere;
   pointer-events: none;

@@ -59,6 +59,26 @@ function readFontSize(name: string, fallback: number, el?: HTMLElement | null): 
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
 }
 
+/** Detect dark theme from host attribute, computed color-scheme, or OS preference. */
+function isDarkTheme(): boolean {
+  if (typeof document !== 'undefined' && document.body !== null) {
+    if (document.body.hasAttribute('data-ds-dark-theme')) return true
+    const scheme = getComputedStyle(document.body).colorScheme
+    if (scheme === 'dark') return true
+    if (scheme === 'light') return false
+  }
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-color-scheme: dark)').matches
+}
+
+/** SSR-safe reduced-motion preference check. */
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
 /** Resolve the host accent and label colors for ECharts theming. */
 function themeColors(el?: HTMLElement | null): {
   accent: string
@@ -66,18 +86,21 @@ function themeColors(el?: HTMLElement | null): {
   labelSecondary: string
   labelTertiary: string
   border: string
+  track: string
   bgLayer1: string
   fontData: number
   fontMeta: number
   fontDisplay: number
 } {
+  const dark = isDarkTheme()
   return {
-    accent: readToken('--dsw-alias-state-business-primary', '#4f8ef7', el),
-    labelPrimary: readToken('--dsw-alias-label-primary', '#e6e6e6', el),
-    labelSecondary: readToken('--dsw-alias-label-secondary', '#a0a0a0', el),
-    labelTertiary: readToken('--dsw-alias-label-tertiary', '#6b6b6b', el),
-    border: readToken('--dsw-alias-border-l1', 'rgba(255,255,255,0.12)', el),
-    bgLayer1: readToken('--dsw-alias-bg-layer-1', '#1a1a1e', el),
+    accent: readToken('--dsw-alias-state-business-primary', dark ? '#7aaaff' : '#4f8ef7', el),
+    labelPrimary: readToken('--dsw-alias-label-primary', dark ? '#e6e6e6' : '#1f2329', el),
+    labelSecondary: readToken('--dsw-alias-label-secondary', dark ? '#a0a0a0' : '#505766', el),
+    labelTertiary: readToken('--dsw-alias-label-tertiary', dark ? '#6b6b6b' : '#737b8a', el),
+    border: readToken('--dsw-alias-border-l1', dark ? 'rgba(255,255,255,0.14)' : 'rgba(15,17,21,0.12)', el),
+    track: readToken('--dsw-alias-border-l2', dark ? 'rgba(255,255,255,0.22)' : 'rgba(15,17,21,0.16)', el),
+    bgLayer1: readToken('--dsw-alias-bg-layer-1', dark ? '#1a1a1e' : '#ffffff', el),
     // The --dsl-g-* scale is declared on the .block/.panel roots; the chart
     // container inherits it. Detached renders fall back to these literals.
     fontData: readFontSize('--dsl-g-font-data', 12, el),
@@ -112,12 +135,14 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
     ...extra,
   })
 
+  const reducedMotion = prefersReducedMotion()
   const base = {
     color: colors,
     textStyle: { color: t.labelSecondary, fontFamily: 'inherit', fontSize: t.fontData },
     backgroundColor: 'transparent',
     grid: { left: 48, right: 16, top: 24, bottom: 32 },
     tooltip: tt({ trigger: 'item' }),
+    ...(reducedMotion ? { animation: false } : {}),
   }
 
   switch (node.preset) {
@@ -155,8 +180,8 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
       return {
         ...base,
         tooltip: tt({ trigger: 'item' }),
-        xAxis: { type: 'category', data: data.map(d => d.label), axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border, opacity: 0.5 } } },
-        yAxis: { type: 'value', axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border, opacity: 0.5 } } },
+        xAxis: { type: 'category', data: data.map(d => d.label), axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border } } },
+        yAxis: { type: 'value', axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border } } },
         series: [{
           type: 'scatter',
           symbolSize: 10,
@@ -169,7 +194,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
         ...base,
         tooltip: tt({ trigger: 'axis' }),
         xAxis: { type: 'category', data: data.map(d => d.label), axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData } },
-        yAxis: { type: 'value', axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border, opacity: 0.5 } } },
+        yAxis: { type: 'value', axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border } } },
         series: (series ?? [{ label: '', data }]).map((s, i) => ({
           name: s.label,
           type: 'line',
@@ -186,7 +211,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
         ...base,
         tooltip: tt({ trigger: 'axis' }),
         xAxis: { type: 'category', data: data.map(d => d.label), axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData } },
-        yAxis: { type: 'value', axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border, opacity: 0.5 } } },
+        yAxis: { type: 'value', axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border } } },
         series: (series ?? [{ label: '', data }]).map((s, i) => ({
           name: s.label,
           type: 'line',
@@ -247,13 +272,13 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
           center: data.length > 1 ? [`${(i + 0.5) * (100 / Math.min(data.length, 4))}%`, '58%'] : ['50%', '58%'],
           radius: data.length > 1 ? '62%' : '82%',
           progress: { show: true, width: 12 },
-          axisLine: { lineStyle: { width: 12, color: [[1, t.border]] } },
+          axisLine: { lineStyle: { width: 12, color: [[1, t.track]] } },
           axisTick: { show: false },
           splitLine: { show: false },
           axisLabel: { show: false },
           pointer: { show: false },
           title: { offsetCenter: [0, '32%'], color: t.labelTertiary, fontSize: t.fontData },
-          detail: { valueAnimation: true, fontSize: t.fontDisplay, offsetCenter: [0, '2%'], formatter: '{value}', color: t.labelPrimary },
+          detail: { valueAnimation: !reducedMotion, fontSize: t.fontDisplay, offsetCenter: [0, '2%'], formatter: '{value}', color: t.labelPrimary },
           data: [{ value: Number(d.value) || 0, name: d.label }],
         })),
       }
@@ -371,7 +396,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
           { type: 'slider', height: 16, bottom: 8, borderColor: t.border, textStyle: { color: t.labelTertiary, fontSize: t.fontData } },
         ],
         xAxis: { type: 'category', boundaryGap: false, data: data.map(d => d.label), axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, axisLine: { lineStyle: { color: t.border } } },
-        yAxis: { type: 'value', axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border, opacity: 0.5 } } },
+        yAxis: { type: 'value', axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border } } },
         series: (series ?? [{ label: '', data }]).map((s2, i) => ({
           name: s2.label,
           type: 'line',
@@ -390,7 +415,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
         ...base,
         tooltip: tt({ trigger: 'axis', axisPointer: { type: 'shadow' } }),
         xAxis: { type: 'category', data: data.map(d => d.label), axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData } },
-        yAxis: { type: 'value', axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border, opacity: 0.5 } } },
+        yAxis: { type: 'value', axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border } } },
         series: (series ?? [{ label: '', data }]).map(s => ({
           name: s.label,
           type: 'bar',
@@ -457,7 +482,21 @@ function withThemeDefaults(option: Record<string, unknown>, defaults: Record<str
   return result
 }
 
-function themeAwareOption(node: GenuiEChart, el: HTMLElement | null, change?: 'font' | 'theme'): Record<string, unknown> {
+function themeAwareOption(node: GenuiEChart, el: HTMLElement | null, change?: 'font' | 'theme' | 'motion'): Record<string, unknown> {
+  const reducedMotion = prefersReducedMotion()
+  if (change === 'motion') {
+    if (node.option !== undefined) {
+      return reducedMotion ? { animation: false } : { animation: node.option.animation ?? true }
+    }
+    if (node.preset === 'gauge') {
+      const count = (node.data ?? []).filter(d => typeof d.value === 'number' && Number.isFinite(d.value)).slice(0, 4).length
+      return {
+        animation: !reducedMotion,
+        series: Array.from({ length: count }, () => ({ detail: { valueAnimation: !reducedMotion } })),
+      }
+    }
+    return { animation: !reducedMotion }
+  }
   if (node.option === undefined) {
     const preset = presetOption(node, el)
     return change ? presetAppearance(preset, change === 'theme') : preset
@@ -469,12 +508,16 @@ function themeAwareOption(node: GenuiEChart, el: HTMLElement | null, change?: 'f
     axisLine: { lineStyle: { color: t.border } },
     splitLine: { lineStyle: { color: t.border } },
   }
-  return withThemeDefaults(raw, {
+  const merged = withThemeDefaults(raw, {
     textStyle: { color: t.labelPrimary },
     ...(raw.xAxis !== undefined ? { xAxis: axis } : {}),
     ...(raw.yAxis !== undefined ? { yAxis: axis } : {}),
     ...(raw.legend !== undefined ? { legend: { textStyle: { color: t.labelSecondary } } } : {}),
   }, change !== undefined)
+  if (change === undefined && reducedMotion) {
+    return { ...merged, animation: false }
+  }
+  return merged
 }
 
 export function EChartNode({ node }: { node: GenuiEChart }) {
@@ -543,7 +586,23 @@ export function EChartNode({ node }: { node: GenuiEChart }) {
       instanceRef.current?.setOption(themeAwareOption(node, ref.current, themeChanged ? 'theme' : 'font'))
     })
     observer.observe(document.body, { attributes: true, attributeFilter: ['style', 'data-ds-dark-theme'] })
-    return () => observer.disconnect()
+    const mql = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)')
+      : null
+    const onMotionChange = (): void => {
+      instanceRef.current?.setOption(themeAwareOption(node, ref.current, 'motion'))
+    }
+    if (mql !== null) {
+      if (typeof mql.addEventListener === 'function') mql.addEventListener('change', onMotionChange)
+      else if (typeof mql.addListener === 'function') mql.addListener(onMotionChange)
+    }
+    return () => {
+      observer.disconnect()
+      if (mql !== null) {
+        if (typeof mql.removeEventListener === 'function') mql.removeEventListener('change', onMotionChange)
+        else if (typeof mql.removeListener === 'function') mql.removeListener(onMotionChange)
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node, status])
 
