@@ -1541,13 +1541,19 @@ function repairQuizOptions(v: unknown, answer?: unknown): Array<{ label: string;
  * prompt-injected model) should never emit `<script>`, `onerror=`, or
  * `javascript:` inside a chart option string.
  */
-const ECHART_HTML_DANGER_RE = /<(?:script|img|svg|iframe|video|audio|object|embed|source)\b|on[a-z]+\s*=|javascript:/i
+const ECHART_HTML_DANGER_RE = /<(?:script|img|svg|iframe|video|audio|object|embed|source|style|form|input|meta|link|base)\b|on[a-z]+\s*=|javascript:/i
 
 /**
  * Mutable budget counter for the sanitize walk — passed by reference so
  * every recursion shares one pool.
  */
 interface EChartSanitizeBudget { count: number }
+
+function hardenEChartTooltipEntry(entry: Record<string, unknown>): Record<string, unknown> {
+  delete entry.extraCssText
+  entry.renderMode = 'richText'
+  return entry
+}
 
 /**
  * Sanitize an ECharts option object: depth-bounded, budget-bounded
@@ -1562,11 +1568,15 @@ interface EChartSanitizeBudget { count: number }
  * semantic validator.
  *
  * Security: `tooltip.renderMode` is forced to `'richText'` on every tooltip
- * object. ECharts' default `'html'` mode writes tooltip content via
- * `innerHTML`, which is an XSS vector when the option originates from model
- * output — a prompt-injected model could emit
- * `{"tooltip":{"formatter":"<img src=x onerror=...>"}}` and execute
- * arbitrary script. `richText` renders as text, never touching innerHTML.
+ * object (including array-shaped `tooltip: [{ ... }]` and nested
+ * `series[].tooltip`, `xAxis.tooltip`, `yAxis.tooltip`, `baseOption.tooltip`,
+ * `options[].tooltip`), and `extraCssText` is stripped. ECharts' default
+ * `'html'` mode writes tooltip content via `innerHTML`, which is an XSS
+ * vector when the option originates from model output — a prompt-injected
+ * model could emit `{"tooltip":{"formatter":"<img src=x onerror=...>"}}`
+ * or `{"tooltip":[{"formatter":"<div ...><style>..."}]}` and inject
+ * arbitrary HTML/CSS or script. `richText` renders as text, never touching
+ * innerHTML.
  */
 function sanitizeEChartOption(v: unknown, depth: number, budget: EChartSanitizeBudget): unknown {
   if (budget.count <= 0) return undefined
@@ -1598,13 +1608,35 @@ function sanitizeEChartOption(v: unknown, depth: number, budget: EChartSanitizeB
   if (o === undefined) return undefined
   const out: Record<string, unknown> = {}
   for (const [key, val] of Object.entries(o)) {
+    // Strip HTML-only tooltip CSS injection surface (`extraCssText` writes
+    // directly to `style.cssText` when tooltip is in HTML mode).
+    if (key === 'extraCssText') continue
     const s = sanitizeEChartOption(val, depth + 1, budget)
     if (s === undefined) continue
-    // Force tooltip.renderMode: 'richText' to prevent ECharts from writing
-    // tooltip content via innerHTML (the default 'html' mode is an XSS
-    // vector when the option comes from model output).
-    if (key === 'tooltip' && typeof s === 'object' && s !== null && !Array.isArray(s)) {
-      (s as Record<string, unknown>).renderMode = 'richText'
+    // Defense-in-depth: never allow `renderMode` to be set to anything other
+    // than `'richText'` anywhere in an ECharts option.
+    if (key === 'renderMode' && s !== 'richText') {
+      out[key] = 'richText'
+      continue
+    }
+    // Force tooltip.renderMode: 'richText' on both single-object and array
+    // tooltip configs (and strip non-object elements from tooltip arrays) to
+    // prevent ECharts from falling back to default `'html'` (`innerHTML`).
+    if (key === 'tooltip') {
+      if (Array.isArray(s)) {
+        const hardened: Record<string, unknown>[] = []
+        for (const item of s) {
+          if (typeof item === 'object' && item !== null && !Array.isArray(item)) {
+            hardened.push(hardenEChartTooltipEntry(item as Record<string, unknown>))
+          }
+        }
+        out[key] = hardened
+        continue
+      }
+      if (typeof s === 'object' && s !== null) {
+        out[key] = hardenEChartTooltipEntry(s as Record<string, unknown>)
+        continue
+      }
     }
     out[key] = s
   }
