@@ -171,6 +171,20 @@ describe('genui:fence section', () => {
     expect(assembly.sections.find(section => section.name === 'genui:fence')?.text).not.toContain('call the skill tool')
   })
 
+  it('degrades gracefully when SKILL.md headings are renamed or missing and ignores whitespace/punctuation drift', () => {
+    expect(() => GenUI.componentReference('# Completely different doc\n\nNo known headings here.', 'Old skill')).not.toThrow()
+    expect(GenUI.componentReference('# Completely different doc\n\nNo known headings here.', 'Old skill')).toBe('')
+
+    const rawSkill = readFileSync('SKILL.md', 'utf8')
+    const currentBody = rawSkill.replace(/^---\n[\s\S]*?\n---\n/, '').trim()
+    // Punctuation & whitespace formatting tweaks in a local skill should not trigger duplicate reference injection.
+    const reformatted = currentBody
+      .replace(/，/g, ', ')
+      .replace(/。/g, '. ')
+      .replace(/  +/g, ' ')
+    expect(GenUI.componentReference(rawSkill, reformatted)).toBe('')
+  })
+
   it('registers the dsh-ui fence language section', async () => {
     const assembly = await assemble()
     const names = assembly.sections.map(s => s.name)

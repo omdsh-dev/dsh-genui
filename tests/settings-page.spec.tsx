@@ -110,24 +110,26 @@ describe('GenUI settings page', () => {
     expect(form.writes[0]!.ops).toEqual([{ op: 'set', path: ['skillMode'], value: 'compact' }])
   })
 
-  it('shows a live character counter and blocks saving over the tier capacity', async () => {
+  it('shows a live character counter, warns on no-skill fallback truncation without blocking save, and blocks over 1200 chars', async () => {
     const form = createStubForm({ fenceSection: 'strict' })
     render(<GenuiSettingsPanel form={form} />)
-    const capacity = customPromptCapacity({ fenceSection: 'strict', renderUiTool: true, promptMode: 'append' })
+    const fallbackCapacity = customPromptCapacity({ fenceSection: 'strict', renderUiTool: true, promptMode: 'append' })
     const textarea = screen.getByLabelText('自定义提示词文本') as HTMLTextAreaElement
     fireEvent.change(textarea, { target: { value: 'x'.repeat(MAX_CUSTOM_PROMPT_CHARS + 5) } })
     expect(screen.getByText(`${MAX_CUSTOM_PROMPT_CHARS + 5} / ${MAX_CUSTOM_PROMPT_CHARS} 字符`)).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toContain('超出上限')
     expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(true)
 
-    // A length that fits the hard limit but overflows the strict append budget.
-    fireEvent.change(textarea, { target: { value: 'y'.repeat(capacity + 10) } })
-    expect(screen.getByRole('alert').textContent).toContain('超出当前档位余量')
-    expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(true)
+    // Between no-skill fallback capacity and 1200: allowed to save, with a non-blocking fallback truncation notice.
+    fireEvent.change(textarea, { target: { value: 'y'.repeat(fallbackCapacity + 10) } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('status').textContent).toContain('无 skill 降级')
+    expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(false)
 
-    // Override mode frees the budget: the same text becomes valid.
+    // Override mode removes the fallback truncation notice too.
     fireEvent.click(screen.getAllByRole('radio').find(r => (r as HTMLInputElement).value === 'override')!)
     expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
     expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
@@ -187,7 +189,8 @@ describe('GenUI settings page', () => {
     expect(settingsOps(base, { ...base, fenceFeedback: false })).toEqual([{ op: 'set', path: ['fenceFeedback'], value: false }])
     expect(checkPrompt({ ...base, customPrompt: 'ok' })).toEqual({ ok: true })
     expect(checkPrompt({ ...base, fenceSection: false, customPrompt: 'x'.repeat(5000) })).toEqual({ ok: false, reason: 'too-long', length: 5000, capacity: MAX_CUSTOM_PROMPT_CHARS })
-    expect(checkPrompt({ ...base, fenceSection: 'strict', customPrompt: 'x'.repeat(300) })).toMatchObject({ ok: false, reason: 'over-capacity' })
+    expect(checkPrompt({ ...base, fenceSection: 'strict', customPrompt: 'x'.repeat(300) })).toEqual({ ok: true })
+    expect(checkPrompt({ ...base, fenceSection: 'strict', customPrompt: 'x'.repeat(700) })).toMatchObject({ ok: true, warning: 'fallback-truncation' })
   })
 
   it('renders Mermaid sizing controls: auto mode disables the height value, fixed mode reveals scroll/scale', async () => {

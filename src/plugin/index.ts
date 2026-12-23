@@ -202,27 +202,66 @@ function bundledSkillPath(mode: SkillMode = DEFAULT_SKILL_MODE): string {
     : resolve(moduleDirectory, '../', filename)
 }
 
-/** 从 Skill 中提取组件字段和结构说明，供没有 Skill 工具的模型使用。 */
-function componentReference(raw: string, loadedSkill?: string): string {
+/** 递归提取 mdast 节点内的纯文本（含 inlineCode 等子节点）。 */
+function mdastText(node: unknown): string {
+  if (node === null || typeof node !== 'object') return ''
+  const record = node as { value?: unknown; children?: unknown[] }
+  if (typeof record.value === 'string') return record.value
+  if (Array.isArray(record.children)) return record.children.map(mdastText).join('')
+  return ''
+}
+
+/** 归一化自然语言空白与标点，用于降低措辞/标点微调导致的旧版 skill 误判。 */
+function normalizeForComparison(text: string): string {
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(/[，。、；：！？“”‘’（）【】《》,.!?;:'"()[\]—–]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+}
+
+const REFERENCE_SECTION_MATCHERS: ReadonlyArray<{
+  readonly id: string
+  readonly matches: (normalizedHeading: string) => boolean
+}> = [
+  { id: '组件词汇', matches: h => h.includes('组件词汇') },
+  { id: '行内富文本', matches: h => h.includes('行内富文本') },
+  { id: 'Computed', matches: h => h.includes('computed') },
+  { id: '地图 map', matches: h => h.includes('地图') && h.includes('map') },
+]
+
+/** 从 Skill 中提取组件字段和结构说明，供没有 Skill 工具或旧版 Skill 的模型使用。 */
+export function componentReference(raw: string, loadedSkill?: string): string {
   const nodes = fromMarkdown(raw).children
-  const headings = ['组件词汇（只允许这些 type）', '行内富文本（文字类回答的底座）', 'Computed（输入驱动计算）', '地图 ']
-  return headings.map(title => {
-    const index = nodes.findIndex(node => node.type === 'heading' && node.children[0]?.type === 'text' && node.children[0].value === title)
-    if (index < 0) throw new Error(`genui SKILL.md 缺少组件参考章节：${title}`)
+  const normalizedLoaded = loadedSkill === undefined ? undefined : normalizeForComparison(loadedSkill)
+  return REFERENCE_SECTION_MATCHERS.map(({ id, matches }) => {
+    const index = nodes.findIndex(node => node.type === 'heading' && matches(normalizeForComparison(mdastText(node))))
+    if (index < 0) {
+      console.warn(`[dsh-genui] bundled SKILL.md missing reference section: ${id}`)
+      return ''
+    }
     const heading = nodes[index]!
-    if (heading.type !== 'heading' || heading.position?.start.offset === undefined) throw new Error(`genui SKILL.md 章节位置无效：${title}`)
+    if (heading.type !== 'heading' || heading.position?.start.offset === undefined) return ''
     const remaining = nodes.slice(index + 1)
     const nextIndex = remaining.findIndex(node => node.type === 'heading' && node.depth <= heading.depth)
     const section = nextIndex < 0 ? remaining : remaining.slice(0, nextIndex)
     const selected = section.filter(node => node.type !== 'code').flatMap(node => node.type === 'list' ? node.children : [node])
-    const source = (node: typeof heading | (typeof selected)[number]) => {
+    const parts: string[] = []
+    for (const node of selected) {
       const start = node.position?.start.offset
       const end = node.position?.end.offset
-      if (start === undefined || end === undefined) throw new Error(`genui SKILL.md 章节内容位置无效：${title}`)
-      return raw.slice(start, end)
+      if (start === undefined || end === undefined) continue
+      const part = raw.slice(start, end)
+      if (normalizedLoaded === undefined || !normalizedLoaded.includes(normalizeForComparison(part))) {
+        parts.push(part)
+      }
     }
-    const missing = selected.map(source).filter(part => loadedSkill === undefined || !loadedSkill.includes(part))
-    return missing.length === 0 ? '' : [source(heading), ...missing].join('\n\n')
+    if (parts.length === 0) return ''
+    const headingStart = heading.position.start.offset
+    const headingEnd = heading.position.end.offset
+    if (headingEnd === undefined) return parts.join('\n\n')
+    return [raw.slice(headingStart, headingEnd), ...parts].join('\n\n')
   }).filter(Boolean).join('\n\n')
 }
 
@@ -369,7 +408,12 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
             && skill.source === 'bundled'
             && skill.provider === BUNDLED_SKILL_PROVIDER
           if (!bundledCompact) {
-            referenceUpdate = componentReference(bundledRaw ??= readFileSync(bundledSkillPath(), 'utf8'), skill.content)
+            try {
+              referenceUpdate = componentReference(bundledRaw ??= readFileSync(bundledSkillPath(), 'utf8'), skill.content)
+            } catch (error) {
+              console.warn('[dsh-genui] failed to synchronize bundled SKILL.md reference; continuing without update:', error)
+              referenceUpdate = ''
+            }
           }
         }
       }

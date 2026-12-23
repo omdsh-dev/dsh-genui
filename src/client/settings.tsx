@@ -112,7 +112,7 @@ export function settingsOps(current: GenuiSettingsValue, next: GenuiSettingsValu
 
 /** Validation result for the custom prompt under the draft configuration. */
 export type PromptCheck =
-  | { ok: true }
+  | { ok: true; warning?: 'fallback-truncation'; length?: number; capacity?: number; fallbackCapacity?: number }
   | { ok: false; reason: 'too-long' | 'over-capacity'; length: number; capacity: number }
 
 /** Validate the custom prompt text against the hard limit and live budget. */
@@ -120,12 +120,17 @@ export function checkPrompt(value: GenuiSettingsValue): PromptCheck {
   const length = value.customPrompt.length
   if (length > MAX_CUSTOM_PROMPT_CHARS) return { ok: false, reason: 'too-long', length, capacity: MAX_CUSTOM_PROMPT_CHARS }
   if (value.fenceSection === false || length === 0) return { ok: true }
-  const capacity = customPromptCapacity({
+  const cfg = {
     fenceSection: value.fenceSection,
     renderUiTool: value.renderUiTool,
     promptMode: value.promptMode,
-  })
-  if (length > capacity) return { ok: false, reason: 'over-capacity', length, capacity }
+  }
+  const skillCapacity = customPromptCapacity(cfg, { skillAvailable: true })
+  if (length > skillCapacity) return { ok: false, reason: 'over-capacity', length, capacity: skillCapacity }
+  const fallbackCapacity = customPromptCapacity(cfg, { skillAvailable: false })
+  if (length > fallbackCapacity) {
+    return { ok: true, warning: 'fallback-truncation', length, capacity: skillCapacity, fallbackCapacity }
+  }
   return { ok: true }
 }
 
@@ -154,9 +159,12 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
   const writable = snapshot.writable
   const disabled = !ready || !writable || state.phase === 'saving'
   const promptDisabled = disabled || value.fenceSection === false
-  const capacity = value.fenceSection === false
+  const skillCapacity = value.fenceSection === false
     ? 0
-    : customPromptCapacity({ fenceSection: value.fenceSection, renderUiTool: value.renderUiTool, promptMode: value.promptMode })
+    : customPromptCapacity({ fenceSection: value.fenceSection, renderUiTool: value.renderUiTool, promptMode: value.promptMode }, { skillAvailable: true })
+  const fallbackCapacity = value.fenceSection === false
+    ? 0
+    : customPromptCapacity({ fenceSection: value.fenceSection, renderUiTool: value.renderUiTool, promptMode: value.promptMode }, { skillAvailable: false })
 
   const edit = <K extends keyof GenuiSettingsValue>(key: K, next: GenuiSettingsValue[K]): void => {
     setState({ phase: 'idle' })
@@ -338,11 +346,20 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
         <div className={styles.counter}>
           <span>{t('settings.charCount', { count: value.customPrompt.length, max: MAX_CUSTOM_PROMPT_CHARS })}</span>
           {value.fenceSection !== false ? (
-            <span>{t('settings.capacity', { capacity })}</span>
+            <span>
+              {fallbackCapacity < skillCapacity
+                ? t('settings.capacityWithFallback', { capacity: skillCapacity, fallback: fallbackCapacity })
+                : t('settings.capacity', { capacity: skillCapacity })}
+            </span>
           ) : null}
         </div>
         {value.fenceSection === false ? (
           <p className={styles.notice} role="note">{t('settings.promptDisabledNote')}</p>
+        ) : null}
+        {check.ok && check.warning === 'fallback-truncation' && check.fallbackCapacity !== undefined ? (
+          <p className={styles.notice} role="status">
+            {t('settings.promptFallbackNotice', { length: check.length ?? value.customPrompt.length, fallback: check.fallbackCapacity })}
+          </p>
         ) : null}
         {!check.ok ? (
           <p className={styles.error} role="alert">

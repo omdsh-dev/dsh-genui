@@ -6,6 +6,7 @@ import * as GenUI from '../src/plugin/index.ts'
 import { Config, resolveConfig, DEFAULT_GENUI_CONFIG } from '../src/plugin/config.ts'
 import {
   composeFenceText,
+  composeReferenceText,
   customPromptCapacity,
   fitPromptText,
   GENUI_MINIMAL_SECTION_TEXT,
@@ -20,7 +21,7 @@ import {
   SYSTEM_PROMPT_BUDGET,
 } from '../src/shared/prompt-limits.ts'
 
-const FULL_HASH = '38171a8630d528b4b0f2f8553e9f50595f27b77d297b30f4eb4e916ac737fa7a'
+const FULL_HASH = '7773f63173becb5f74ef16707c54250ed51ec82e19aa7ecdbaddf133a1c8fca1'
 const MINIMAL_HASH = 'cea4b97d80b437b6239bf6d2c4b5e4b4e636063a5dc691e04229e479b3c4db2d'
 
 async function assemble(config?: GenUI.GenuiPluginConfig, skillTool = true) {
@@ -40,7 +41,7 @@ async function assemble(config?: GenUI.GenuiPluginConfig, skillTool = true) {
 
 describe('strict fence tier and default compatibility', () => {
   it('pins the full and minimal texts against prompt drift', () => {
-    expect(GENUI_SECTION_TEXT.length).toBe(1599)
+    expect(GENUI_SECTION_TEXT.length).toBe(1432)
     expect(createHash('sha256').update(GENUI_SECTION_TEXT).digest('hex')).toBe(FULL_HASH)
     expect(createHash('sha256').update(GENUI_MINIMAL_SECTION_TEXT).digest('hex')).toBe(MINIMAL_HASH)
   })
@@ -64,11 +65,25 @@ describe('strict fence tier and default compatibility', () => {
     expect(GENUI_SECTION_TEXT).not.toContain('fenceSection: strict')
   })
 
-  it('fits strict with the fallback reference inside the 3400 budget', () => {
-    expect(GENUI_STRICT_SECTION_TEXT.length + GENUI_QUICK_REFERENCE.length + 2).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
-    expect(customPromptCapacity({ fenceSection: 'strict', renderUiTool: true, promptMode: 'append' })).toBeGreaterThan(0)
+  it('fits strict with the fallback reference inside the 3400 budget and preserves protected custom capacity floors', () => {
+    const strictFence = composeFenceText({ fenceSection: 'strict', renderUiTool: true, customPrompt: '', promptMode: 'append' }, { skillAvailable: false, referenceUpdate: '' }) ?? ''
+    const strictRef = composeReferenceText({ skillAvailable: false, referenceUpdate: '' }, strictFence)
+    expect(strictFence.length + strictRef.length + 2).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
+    expect(customPromptCapacity({ fenceSection: 'strict', renderUiTool: true, promptMode: 'append' })).toBeGreaterThanOrEqual(500)
+    expect(customPromptCapacity({ fenceSection: 'full', renderUiTool: true, promptMode: 'append' })).toBeGreaterThanOrEqual(700)
+    expect(customPromptCapacity({ fenceSection: 'strict', renderUiTool: true, promptMode: 'append' }, { skillAvailable: true })).toBe(MAX_CUSTOM_PROMPT_CHARS)
+    expect(customPromptCapacity({ fenceSection: 'full', renderUiTool: true, promptMode: 'append' }, { skillAvailable: true })).toBe(MAX_CUSTOM_PROMPT_CHARS)
     expect(customPromptCapacity({ fenceSection: 'full', renderUiTool: true, promptMode: 'override' })).toBe(MAX_CUSTOM_PROMPT_CHARS)
     expect(customPromptCapacity({ fenceSection: false, renderUiTool: true, promptMode: 'append' })).toBe(0)
+  })
+
+  it('includes field signatures for all recommended components in the fallback reference', () => {
+    for (const component of [
+      'chart', 'table', 'callout', 'stat', 'keyvalue', 'card', 'steps', 'choices', 'compare',
+      'echart', 'diagram', 'mermaid', 'input', 'select', 'visual', 'diff', 'progress', 'timeline',
+    ]) {
+      expect(GENUI_QUICK_REFERENCE, `missing signature for ${component}`).toContain(`${component}:`)
+    }
   })
 
   it('assembles strict guidance through the real plugin and keeps full the default', async () => {
@@ -94,7 +109,8 @@ describe('custom prompt composition', () => {
     const text = composeFenceText({ fenceSection: 'full', renderUiTool: true, customPrompt: '  ALWAYS prefer diagrams.  ', promptMode: 'append' }, base)
     expect(text?.startsWith(GENUI_SECTION_TEXT.replace(GenUI.LOAD_GENUI_SKILL, 'Follow the GenUI reference in this system prompt.'))).toBe(true)
     expect(text?.endsWith('ALWAYS prefer diagrams.')).toBe(true)
-    expect(text?.length).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET - GENUI_QUICK_REFERENCE.length - 2)
+    const ref = composeReferenceText(base, text)
+    expect((text?.length ?? 0) + ref.length + 2).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
   })
 
   it('override replaces the built-in section entirely', () => {
@@ -109,11 +125,22 @@ describe('custom prompt composition', () => {
     expect(composeFenceText({ fenceSection: false, renderUiTool: true, customPrompt: 'hello', promptMode: 'append' }, base)).toBeUndefined()
   })
 
-  it('clips oversized appended text to the remaining 3400-character budget', () => {
+  it('clips oversized appended text to the remaining 3400-character budget across all combinations', () => {
     const huge = 'x'.repeat(MAX_CUSTOM_PROMPT_CHARS)
-    const text = composeFenceText({ fenceSection: 'strict', renderUiTool: true, customPrompt: huge, promptMode: 'append' }, base) ?? ''
-    expect(text.length + GENUI_QUICK_REFERENCE.length + 2).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
-    expect(text.endsWith('x')).toBe(true)
+    for (const fenceSection of ['full', 'strict', 'minimal', false] as const) {
+      for (const promptMode of ['append', 'override'] as const) {
+        for (const renderUiTool of [true, false]) {
+          for (const skillAvailable of [true, false]) {
+            const opts = { skillAvailable, referenceUpdate: '' }
+            const text = composeFenceText({ fenceSection, renderUiTool, customPrompt: huge, promptMode }, opts) ?? ''
+            const ref = composeReferenceText(opts, text)
+            const total = text && ref ? text.length + ref.length + 2 : text.length + ref.length
+            expect(total).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
+            if (fenceSection !== false) expect(text.endsWith('x')).toBe(true)
+          }
+        }
+      }
+    }
   })
 
   it('does not split surrogate pairs when clipping', () => {

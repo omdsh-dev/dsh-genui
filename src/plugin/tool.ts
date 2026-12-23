@@ -29,6 +29,7 @@ import type { GenuiProcessResult } from '../client/guard.ts'
 import { completeFenceJson } from '../shared/fence-repair.ts'
 import { droppedNodeFailure, trailingContentGuidance } from './genui-diagnostic.ts'
 import { collectInlineContentWarnings } from './inline-content-diagnostic.ts'
+import { collectEfficiencyWarnings } from './efficiency-diagnostic.ts'
 import type { GenuiSpec } from '../client/spec.ts'
 import { toDshGoView } from './dsh-go-view.ts'
 import { dualNativeFence } from './dsh-go-compiler.ts'
@@ -179,6 +180,12 @@ function formatProcessWarnings(processed: GenuiProcessResult): string[] {
 function formatInlineContentWarnings(spec: GenuiSpec): string[] {
   return collectInlineContentWarnings(spec).map(warning =>
     `warning=block_markdown path=${warning.path} kind=${warning.kind} replacement=${warning.replacement}`)
+}
+
+/** 将轻量呈现效率提醒写入验证协议（非阻断，不影响 status 或 next）。 */
+function formatEfficiencyWarnings(spec: GenuiSpec): string[] {
+  return collectEfficiencyWarnings(spec).map(warning =>
+    `warning=efficiency kind=${warning.kind} path=${warning.path} detail=${JSON.stringify(warning.detail)}`)
 }
 
 /** Format chart-specific process errors while keeping other schema errors generic. */
@@ -417,6 +424,7 @@ export function createValidateDshUiTool(fenceEnabled = true, count?: CountHost):
           if (processed.spec !== null && processed.errors.length === 0) {
             const warnings = formatProcessWarnings(processed)
             const inlineWarnings = formatInlineContentWarnings(processed.spec)
+            const efficiencyWarnings = formatEfficiencyWarnings(processed.spec)
             const requiresCorrection = inlineWarnings.length > 0 || processed.warnings.some(warning => warning.kind === 'unknown-field')
             count?.('validate.repaired')
             return `${validationProtocol([
@@ -426,6 +434,7 @@ export function createValidateDshUiTool(fenceEnabled = true, count?: CountHost):
               ...bracketDiagnostic(raw),
               ...warnings,
               ...inlineWarnings,
+              ...efficiencyWarnings,
               'repair=applied',
               `repair_count=${repaired.repairs}`,
               requiresCorrection ? 'next=fix_and_revalidate' : 'next=emit_repaired_fence',
@@ -461,10 +470,11 @@ export function createValidateDshUiTool(fenceEnabled = true, count?: CountHost):
       }
       const warnings = formatProcessWarnings(processed)
       const inlineWarnings = formatInlineContentWarnings(processed.spec)
+      const efficiencyWarnings = formatEfficiencyWarnings(processed.spec)
       const requiresCorrection = inlineWarnings.length > 0 || processed.warnings.some(warning => warning.kind === 'unknown-field')
       count?.(requiresCorrection ? 'validate.warning' : 'validate.valid')
       const verdict = validationProtocol([
-        'status=valid', `rendered=${processed.renderedCount}`, ...warnings, ...inlineWarnings,
+        'status=valid', `rendered=${processed.renderedCount}`, ...warnings, ...inlineWarnings, ...efficiencyWarnings,
         requiresCorrection ? 'next=fix_and_revalidate' : 'next=emit_fence',
       ])
       const native = requiresCorrection ? null:dualNativeFence(processed.spec)
