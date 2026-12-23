@@ -12,21 +12,22 @@ import { CopyPreviewContext, useCopyPreviewState } from './copy-preview-state.ts
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GenuiSessionContext, useGenuiAction } from './action-context.ts'
 import css from './GenuiBlock.module.css'
-import { loadBlockState, saveBlockState } from './interaction-store.ts'
+import { clearBlockState, fingerprint, isEmptyBlockState, loadBlockState, saveBlockState } from './interaction-store.ts'
+import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
 import { track } from './usage.ts'
 import { recordFence, recordInteraction } from './achievement-store.ts'
 import { renderNode } from './blocks/render-node.tsx'
 import type { AnswersState, GenuiBlockProps } from './blocks/state.ts'
-import { collectHiddenKeys } from './conditions.ts'
-import type { GenuiSpec } from './spec.ts'
+import { collectHiddenKeys, collectNodeKeys } from './conditions.ts'
+import type { GenuiNode, GenuiSpec } from './spec.ts'
 import { compileSubmissionRegistry } from './submission-registry.ts'
 import { evaluateComputed, resolveComputedSpec } from './computed.ts'
 import { parseDecimalNumber } from './safe-math.ts'
 import { isDatePickerValueValid } from './date-picker.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
 import { repairMap } from './map-data.ts'
-import { useLocaleRevision } from './i18n/index.ts'
+import { t, useLocaleRevision } from './i18n/index.ts'
 
 export const GENUI_ACTION_DEBOUNCE_MS = 300
 
@@ -89,6 +90,20 @@ function useDebouncedAction(onAction: GenuiBlockProps['onAction'] | undefined): 
 function specEquivalent(a: GenuiSpec, b: GenuiSpec): boolean {
   if (a === b) return true
   return JSON.stringify(a) === JSON.stringify(b)
+}
+
+/**
+ * Child wrapper so `renderNode` executes INSIDE the node-level ErrorBoundary
+ * rather than in `GenuiBlockInstance` itself, isolating synchronous errors in
+ * both node dispatch and leaf component rendering without adding DOM wrappers.
+ */
+function TopLevelNode({ node, index, onAction, answers }: {
+  node: GenuiNode
+  index: number
+  onAction: GenuiBlockProps['onAction'] | undefined
+  answers: AnswersState
+}) {
+  return <>{renderNode(node, index, onAction, 0, answers)}</>
 }
 
 /** Stateful implementation. Streaming state adopts its first durable key
@@ -184,18 +199,52 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   })), [storedAnswers, storedMultiAnswers, submissionRegistry])
   const [locked, setLocked] = useState(persisted?.locked === true)
   const [round, setRound] = useState(0)
+  const [failedItems, setFailedItems] = useState<Map<number, string>>(() => new Map())
+  const itemResetKeys = useMemo(
+    () => computedSpec.items.map(item => fingerprint(JSON.stringify(item))),
+    [computedSpec.items],
+  )
+  const handleItemErrorChange = useCallback((index: number, resetKey: string, hasError: boolean) => {
+    setFailedItems(prev => {
+      const current = prev.get(index)
+      if (hasError) {
+        if (current === resetKey) return prev
+        const next = new Map(prev)
+        next.set(index, resetKey)
+        return next
+      }
+      if (current === undefined) return prev
+      const next = new Map(prev)
+      next.delete(index)
+      return next
+    })
+  }, [])
+  const failedKeys = useMemo(() => {
+    const keys = new Set<string>()
+    for (const [index, resetKey] of failedItems) {
+      const item = computedSpec.items[index]
+      if (item !== undefined && itemResetKeys[index] === resetKey) {
+        collectNodeKeys(item, keys)
+      }
+    }
+    return keys
+  }, [failedItems, computedSpec.items, itemResetKeys])
   // Secret (password) field ids: their values never persist and never join
   // submit collection — the input itself stays masked and its own action
   // still delivers the value on explicit user submit.
   const invalidNumericFields = useMemo(() => new Set(Object.entries(fields)
     .filter(([id, value]) => fieldKinds.numeric.has(id) && value.trim() !== '' && parseDecimalNumber(value) === undefined)
     .map(([id]) => id)), [fields, fieldKinds])
-  // Field ids / answer groups hidden by a `when` condition right now. Submit
-  // uses this to drop their values and their required-status: a hidden control
-  // must not submit a stale value, nor block submission by looking unanswered.
+  // Field ids / answer groups hidden by a `when` condition or isolated by a
+  // top-level node render error right now. Submit uses this to drop their
+  // values and their required-status: a hidden or errored control must not
+  // submit a stale value, nor block submission by looking unanswered.
   const hiddenKeys = useMemo(
-    () => collectHiddenKeys(computedSpec.items, { fields, answers, multiAnswers }),
-    [computedSpec, fields, answers, multiAnswers],
+    () => collectHiddenKeys(
+      computedSpec.items,
+      { fields, answers, multiAnswers, ...(failedKeys.size > 0 ? { conditionHidden: failedKeys } : {}) },
+    ),
+    [computedSpec, fields, answers, multiAnswers, failedKeys],
   )
   const setAnswer = useCallback((group: string, choice: string) => {
     setAnswers(prev => (prev[group] === choice ? prev : { ...prev, [group]: choice }))
@@ -271,9 +320,20 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   }, [durableState, onStateSnapshot])
   const durableRef = useRef(durableState)
   durableRef.current = durableState
-  // 收起面板会卸载表单；卸载时立即保存草稿，避免丢失防抖等待期间的修改。
+  const hadPersistedRef = useRef(!savesExternally && persisted !== null)
+  // 收起面板会卸载表单；卸载时立即保存非空草稿，若曾持久化且重置回空态则清理槽位。
   useEffect(() => () => {
-    if (!savesExternally && stateKey !== undefined) saveBlockState(stateKey, durableRef.current)
+    if (savesExternally || stateKey === undefined) return
+    const current = durableRef.current
+    if (isEmptyBlockState(current)) {
+      if (hadPersistedRef.current) {
+        clearBlockState(stateKey)
+        hadPersistedRef.current = false
+      }
+      return
+    }
+    saveBlockState(stateKey, current)
+    hadPersistedRef.current = true
   }, [stateKey, savesExternally])
   // Achievement telemetry: every emitted action counts as one interaction
   // (the debounced emit fires once per real user action).
@@ -286,13 +346,26 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   }, [onAction])
   // Durable save (debounced 300ms — typing in a field fires per keystroke).
   // Secret field values are stripped before writing: passwords never persist.
+  // Empty untouched states are skipped; resetting a previously saved block
+  // back to empty clears its slot to free LRU capacity.
   useEffect(() => {
     if (savesExternally) {
       stateChangeRef.current?.(durableState)
       return
     }
     if (stateKey === undefined) return
-    const timer = setTimeout(() => saveBlockState(stateKey, durableState), 300)
+    if (isEmptyBlockState(durableState)) {
+      if (!hadPersistedRef.current) return
+      const timer = setTimeout(() => {
+        clearBlockState(stateKey)
+        hadPersistedRef.current = false
+      }, 300)
+      return () => clearTimeout(timer)
+    }
+    const timer = setTimeout(() => {
+      saveBlockState(stateKey, durableState)
+      hadPersistedRef.current = true
+    }, 300)
     return () => clearTimeout(timer)
   }, [stateKey, durableState, savesExternally])
   // Achievement telemetry (0.9.5): the store dedupes by spec fingerprint, so
@@ -323,7 +396,14 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
                 if (event.target === event.currentTarget) event.currentTarget.style.animation = 'none'
               }}
             >
-              {renderNode(c, i, trackedAction, 0, answersState)}
+              <ErrorBoundary
+                compact
+                label={t('err.boundary.nodeWithType', { type: c.type })}
+                resetKey={itemResetKeys[i]}
+                onErrorChange={hasError => handleItemErrorChange(i, itemResetKeys[i]!, hasError)}
+              >
+                <TopLevelNode node={c} index={i} onAction={trackedAction} answers={answersState} />
+              </ErrorBoundary>
             </div>
           ))}
         </div>

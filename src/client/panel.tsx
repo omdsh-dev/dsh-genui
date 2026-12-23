@@ -30,6 +30,7 @@ import { withFileLinkContext, type FileLinkAvailability, type FileLinkCordisCont
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { ExportableGenuiBlock } from './artifact/ExportableGenuiBlock.tsx'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
+import { fingerprint } from './interaction-store.ts'
 import { TemplateDrawer } from './TemplateDrawer.tsx'
 import { clearSessionPanel, getPanelExpandToken, getPanelSpec, getPanelStateKey, setLocalPanel, subscribePanel, subscribePanelExpand } from './panel-store.ts'
 import { useT } from './i18n/index.ts'
@@ -273,25 +274,29 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
                 showFlash(t('panel.flash.inserted'))
               }}
             />
-          ) : spec !== null ? (
-            <GenuiActionContext.Provider value={sendGenuiAction}>
-              {fileLinkContext === undefined
-                ? <ErrorBoundary label={t('panel.boundary')}>
-                  {/* 追加沿用基项身份，替换操作使用自身内容身份 */}
-                  <ExportableGenuiBlock spec={spec} sessionId={sessionId} stateKey={getPanelStateKey(sessionId)} />
-                </ErrorBoundary>
-                : withFileLinkContext(
-                  fileLinkContext.ctx,
-                  fileLinkContext.availability,
-                  sessionId,
-                  false,
-                  <ErrorBoundary label={t('panel.boundary')}>
+          ) : spec !== null ? (() => {
+            const panelStateKey = getPanelStateKey(sessionId)
+            const panelResetKey = `${panelStateKey ?? ''}:${fingerprint(JSON.stringify(spec))}`
+            return (
+              <GenuiActionContext.Provider value={sendGenuiAction}>
+                {fileLinkContext === undefined
+                  ? <ErrorBoundary resetKey={panelResetKey} label={t('panel.boundary')}>
                     {/* 追加沿用基项身份，替换操作使用自身内容身份 */}
-                    <ExportableGenuiBlock spec={spec} sessionId={sessionId} stateKey={getPanelStateKey(sessionId)} />
-                  </ErrorBoundary>,
-                )}
-            </GenuiActionContext.Provider>
-          ) : null}
+                    <ExportableGenuiBlock spec={spec} sessionId={sessionId} stateKey={panelStateKey} />
+                  </ErrorBoundary>
+                  : withFileLinkContext(
+                    fileLinkContext.ctx,
+                    fileLinkContext.availability,
+                    sessionId,
+                    false,
+                    <ErrorBoundary resetKey={panelResetKey} label={t('panel.boundary')}>
+                      {/* 追加沿用基项身份，替换操作使用自身内容身份 */}
+                      <ExportableGenuiBlock spec={spec} sessionId={sessionId} stateKey={panelStateKey} />
+                    </ErrorBoundary>,
+                  )}
+              </GenuiActionContext.Provider>
+            )
+          })() : null}
         </div>
       )}
       {flash !== null && (

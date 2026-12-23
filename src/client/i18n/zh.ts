@@ -443,7 +443,11 @@ export const ZH: Record<keyof typeof EN, string> = {
   // -------------------------------------------------------- error text
   'err.boundary.generic': '此界面',
   'err.boundary.fence': '该界面',
+  'err.boundary.node': '该组件',
+  'err.boundary.nodeWithType': '组件（{type}）',
   'err.boundary.body': '⚠️ {label}渲染失败（已隔离，不影响其他内容）',
+  'err.boundary.nodeBody': '⚠️ {label}渲染失败',
+  'err.boundary.retry': '重试',
   'err.fieldValidation': 'GenUI 字段验证失败：{errors}',
   'err.unknownType': '不支持的组件：{type}。请修正组件类型后重新发送。',
   'err.chartValidation': 'chart 字段验证失败：{errors}',

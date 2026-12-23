@@ -207,9 +207,13 @@ export function collectHiddenKeys(items: unknown, state: ConditionState): Readon
 }
 
 /** Add only real GenUI field ids/groups, keeping diagram-internal node ids out. */
-function collectKeys(value: GenuiNode, into: Set<string>): void {
+export function collectNodeKeys(value: GenuiNode, into: Set<string>): void {
   walkGenuiNodes({ items: [value] } as GenuiSpec, node => {
     if ('id' in node && typeof node.id === 'string') into.add(node.id)
     if ('group' in node && typeof node.group === 'string') into.add(node.group)
   })
+}
+
+function collectKeys(value: GenuiNode, into: Set<string>): void {
+  collectNodeKeys(value, into)
 }

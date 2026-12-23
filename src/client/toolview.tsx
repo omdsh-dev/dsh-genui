@@ -17,7 +17,7 @@ import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { ExportableGenuiBlock } from './artifact/ExportableGenuiBlock.tsx'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { isRenderableProcess, processGenuiSpec } from './guard.ts'
-import { toolStateKey } from './interaction-store.ts'
+import { fingerprint, toolStateKey } from './interaction-store.ts'
 import { applyPanelOperation } from './panel-store.ts'
 import css from './GenuiBlock.module.css'
 import { useT } from './i18n/index.ts'
@@ -62,11 +62,13 @@ export function GenuiToolView({ toolName, block, sessionId }: ToolCallViewProps)
       </div>
     )
   }
+  const stateKey = toolStateKey(sessionId, block.callId)
+  const resetKey = `${stateKey}:${fingerprint(JSON.stringify(spec))}`
   return (
     <div className={css.tool} data-genui-tool>
-      <ErrorBoundary label={t('tool.card')}>
+      <ErrorBoundary resetKey={resetKey} label={t('tool.card')}>
         {/* callId is stable across replay → tool-card interaction state is durable */}
-        <ExportableGenuiBlock usageSurface="tool" spec={spec} sessionId={sessionId} stateKey={toolStateKey(sessionId, block.callId)} />
+        <ExportableGenuiBlock usageSurface="tool" spec={spec} sessionId={sessionId} stateKey={stateKey} />
       </ErrorBoundary>
     </div>
   )

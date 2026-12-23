@@ -24,7 +24,7 @@ import type { GenuiSpec } from './spec.ts'
 import { countGenuiNodes, isRenderableProcess, processGenuiSpec } from './guard.ts'
 import { obj } from './genui-runtime/value-utils.ts'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
-import { fingerprint } from './interaction-store.ts'
+import { fingerprint, isQuotaExceededError } from './interaction-store.ts'
 import { mergePanelSpecs } from '../shared/panel-merge.ts'
 export { mergePanelSpecs } from '../shared/panel-merge.ts'
 
@@ -144,20 +144,49 @@ function readPanelStorage(): PanelStorageShape {
   }
 }
 
+let panelPersistWarned = false
+
+function warnPanelPersistFailure(reason: string): void {
+  if (panelPersistWarned) return
+  panelPersistWarned = true
+  console.warn(`[dsh-genui] ${reason}`)
+}
+
 function writePanelStorage(sessionId: string, entry: PersistedPanel): void {
-  try {
-    const store = readPanelStorage()
-    const order = store.order.filter(k => k !== sessionId)
-    order.unshift(sessionId)
-    const sessions = { ...store.sessions, [sessionId]: entry }
-    while (order.length > MAX_PERSISTED_SESSIONS) {
-      const evicted = order.pop()
-      if (evicted !== undefined) delete sessions[evicted]
+  const store = readPanelStorage()
+  const order = store.order.filter(k => k !== sessionId)
+  order.unshift(sessionId)
+  const sessions: Record<string, PersistedPanel> = { ...store.sessions, [sessionId]: entry }
+  while (order.length > MAX_PERSISTED_SESSIONS) {
+    const evicted = order.pop()
+    if (evicted !== undefined) delete sessions[evicted]
+  }
+  while (true) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ order, sessions }))
+      return
+    } catch (error) {
+      if (!isQuotaExceededError(error)) {
+        // Privacy-mode or disabled storage failures are non-fatal: the panel
+        // stays live in memory, only cross-restart persistence is skipped.
+        warnPanelPersistFailure('panel persistence unavailable; keeping panel in memory.')
+        return
+      }
+      let evictedKey: string | undefined
+      for (let i = order.length - 1; i >= 0; i--) {
+        const candidate = order[i]!
+        if (candidate !== sessionId) {
+          order.splice(i, 1)
+          evictedKey = candidate
+          break
+        }
+      }
+      if (evictedKey === undefined) {
+        warnPanelPersistFailure('localStorage quota exceeded; unable to persist panel state.')
+        return
+      }
+      delete sessions[evictedKey]
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ order, sessions }))
-  } catch {
-    // Quota / privacy-mode failures are non-fatal: the panel stays live in
-    // memory, only cross-restart persistence is lost.
   }
 }
 

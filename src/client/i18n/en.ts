@@ -448,7 +448,11 @@ export const EN = {
   // -------------------------------------------------------- error text
   'err.boundary.generic': 'this interface',
   'err.boundary.fence': 'this interface',
+  'err.boundary.node': 'This component',
+  'err.boundary.nodeWithType': 'Component ({type})',
   'err.boundary.body': '⚠️ {label} failed to render (isolated — the rest of the reply is unaffected)',
+  'err.boundary.nodeBody': '⚠️ {label} failed to render',
+  'err.boundary.retry': 'Retry',
   'err.fieldValidation': 'GenUI field validation failed: {errors}',
   'err.unknownType': 'Unsupported component: {type}. Correct the component type and resend.',
   'err.chartValidation': 'chart field validation failed: {errors}',

@@ -11,7 +11,7 @@ import { genuiTemplates, TEMPLATE_CATEGORIES, categoryLabelKey, type GenuiTempla
 import { useLocaleRevision, useT } from './i18n/index.ts'
 import { GenuiBlock } from './GenuiBlock.tsx'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
-import { panelStateKey } from './interaction-store.ts'
+import { fingerprint, panelStateKey } from './interaction-store.ts'
 import { buildAchievementsSpec } from './achievements.ts'
 import { getAchievementSnapshot, subscribeAchievements } from './achievement-store.ts'
 import { useSyncExternalStore } from 'react'
@@ -89,7 +89,7 @@ export function TemplateDrawer({ onUse, tab }: TemplateDrawerProps) {
     <div className={css.wrap} data-genui-templates={tab === 'templates' ? undefined : 'achievements'}>
       {tab === 'achievements' ? (
         <div className={css.achievements} data-genui-achievements>
-          <ErrorBoundary label={t('tpl.boundary.achievements')}>
+          <ErrorBoundary resetKey={panelStateKey('genui-achievements', JSON.stringify(achievementSpec))} label={t('tpl.boundary.achievements')}>
             <GenuiBlock spec={achievementSpec} stateKey={panelStateKey('genui-achievements', JSON.stringify(achievementSpec))} />
           </ErrorBoundary>
           <UsageControl disabled={false} drawer />
@@ -136,7 +136,7 @@ export function TemplateDrawer({ onUse, tab }: TemplateDrawerProps) {
                 </button>
               </div>
               <div className={css.preview}>
-                <ErrorBoundary label={t('tpl.boundary.preview')}>
+                <ErrorBoundary resetKey={`${panelStateKey('genui-tpl', selected.id)}:${fingerprint(JSON.stringify(selected.demo))}`} label={t('tpl.boundary.preview')}>
                   <GenuiBlock spec={selected.demo} stateKey={panelStateKey('genui-tpl', selected.id)} />
                 </ErrorBoundary>
               </div>
