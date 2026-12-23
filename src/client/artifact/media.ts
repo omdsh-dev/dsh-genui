@@ -79,6 +79,52 @@ export function hasSameOriginMedia(
   return false
 }
 
+function createRequestTimeoutSignal(timeoutMs: number): AbortSignal | undefined {
+  if (timeoutMs <= 0 || typeof AbortSignal === 'undefined' || typeof AbortSignal.timeout !== 'function') {
+    return undefined
+  }
+  if (typeof Request === 'function' && typeof AbortController === 'function') {
+    try {
+      // In mixed-realm environments (e.g. jsdom on Node 24), global AbortSignal
+      // comes from jsdom while fetch/Request come from undici, which rejects
+      // foreign AbortSignal instances in RequestInit. Probe with AbortController
+      // first to avoid scheduling a dangling AbortSignal.timeout timer.
+      new Request('http://localhost/', { signal: new AbortController().signal })
+    } catch {
+      return undefined
+    }
+  }
+  return AbortSignal.timeout(timeoutMs)
+}
+
+async function fetchWithTimeout(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const signal = createRequestTimeoutSignal(timeoutMs)
+  if (signal !== undefined) {
+    return fetchImpl(url, { ...init, signal })
+  }
+  if (timeoutMs <= 0) {
+    return fetchImpl(url, init)
+  }
+  const requestPromise = fetchImpl(url, init)
+  requestPromise.catch(() => {})
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      requestPromise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('media fetch timed out')), timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
 async function readResponseWithinLimit(
   response: Response,
   maxImageBytes: number,
@@ -217,14 +263,10 @@ export async function inlineStandaloneMedia(
       if (index >= candidates.length) return
       const { url } = candidates[index]!
       try {
-        const init: RequestInit = {
+        const response = await fetchWithTimeout(fetchImpl, url.href, {
           credentials: 'same-origin',
           redirect: 'error',
-        }
-        if (timeoutMs > 0 && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-          init.signal = AbortSignal.timeout(timeoutMs)
-        }
-        const response = await fetchImpl(url.href, init)
+        }, timeoutMs)
         if (!response.ok || response.redirected) {
           await response.body?.cancel().catch(() => {})
           continue

@@ -247,4 +247,21 @@ describe('inlineStandaloneMedia', () => {
     const expectedKeys = urls.filter((_, i) => i !== 2 && i !== 5)
     expect([...media.keys()]).toEqual(expectedKeys)
   })
+
+  it('skips same-origin images that exceed timeoutMs', async () => {
+    let releaseServer: (() => void) | undefined
+    const origin = await originOf((_url, response) => {
+      releaseServer = () => {
+        if (!response.writableEnded) response.writeHead(200, { 'content-type': 'image/png' }).end(Buffer.from(PNG))
+      }
+    })
+    const spec = { items: [{ type: 'image', src: `${origin}/api/file?path=%2Fslow.png` }] } as unknown as GenuiSpec
+
+    try {
+      const media = await inlineStandaloneMedia(spec, `${origin}/`, fetch, { timeoutMs: 40 })
+      expect(media.size).toBe(0)
+    } finally {
+      releaseServer?.()
+    }
+  })
 })
