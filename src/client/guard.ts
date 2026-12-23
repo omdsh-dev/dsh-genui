@@ -2210,12 +2210,12 @@ export function isRenderableProcess(processed: GenuiProcessResult): boolean {
 /** Longest node or aligned table-detail slot path a validation error points at. */
 const DECLARED_NODE_PATH_RE = /^(items\[\d+\](?:\.(?:items\[\d+\]|tabs\[\d+\]\.items\[\d+\]|details\[\d+\](?:\[\d+\])?))*)/
 
-function errorNodePath(error: string): string | null {
+export function errorNodePath(error: string): string | null {
   const match = DECLARED_NODE_PATH_RE.exec(error)
   return match === null ? null : match[1] ?? null
 }
 
-interface NodeSlot {
+export interface NodeSlot {
   array: unknown[]
   index: number
   /** Detail row slots align with table rows; pruning must not shift them. */
@@ -2223,7 +2223,7 @@ interface NodeSlot {
 }
 
 /** Where the node or table-detail slot at a validation path lives. */
-function nodeSlotAt(root: Record<string, unknown>, path: string): NodeSlot | undefined {
+export function nodeSlotAt(root: Record<string, unknown>, path: string): NodeSlot | undefined {
   const steps = [...path.matchAll(/(?:^|\.)(items|tabs|details)\[(\d+)\]|\[(\d+)\]/g)]
   if (steps.length === 0 || steps[steps.length - 1]![1] === 'tabs') return undefined
   let current: unknown = root
