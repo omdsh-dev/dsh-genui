@@ -1734,6 +1734,8 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 
 /* local grading result panel */
 .gradeWrap { display: flex; flex-direction: column; gap: var(--dsl-g-gap-md); }
+.gradeWrap:focus:not(:focus-visible) { outline: none; }
+.gradeWrap:focus-visible { outline: 2px solid var(--dsl-g-accent); outline-offset: 2px; border-radius: var(--dsl-g-radius-control); }
 .gradeScore { display: flex; align-items: baseline; gap: var(--dsl-g-gap-sm); }
 .gradeScoreValue { font-size: var(--dsl-g-font-display); font-weight: 700; color: var(--dsw-alias-label-primary); line-height: 1.2; }
 .gradeScoreLabel { font-size: var(--dsl-g-font-meta); color: var(--dsw-alias-label-tertiary); }
@@ -1953,8 +1955,13 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 
 /* ---------- 交互图解 ---------- */
 
-.diagramNode { cursor: pointer; outline: none; }
-.diagramNode:focus-visible { filter: drop-shadow(0 0 2px var(--dsl-g-accent)); }
+.diagramNode { cursor: pointer; }
+.diagramNode:focus:not(:focus-visible) { outline: none; }
+.diagramNode:focus-visible {
+  outline: 3px solid var(--dsw-alias-state-business-primary, var(--dsl-g-accent, #2563eb));
+  outline-offset: 2px;
+  filter: drop-shadow(0 0 1px var(--dsw-alias-bg-base, #ffffff)) drop-shadow(0 0 3px var(--dsw-alias-state-business-primary, var(--dsl-g-accent, #2563eb)));
+}
 .diagramDetails {
   display: grid;
   gap: var(--dsl-g-gap-xs);
@@ -2009,6 +2016,13 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   color: var(--dsw-alias-state-error-primary, #ff6b6b);
   font-size: var(--dsl-g-font-meta);
 }
+.scene3dHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--dsl-g-gap-sm);
+}
 .scene3dTitle { font-size: var(--dsl-g-font-title); font-weight: 700; color: var(--dsw-alias-label-primary); }
 .scene3dCanvas {
   height: 240px;
@@ -2016,6 +2030,10 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   overflow: hidden;
   background: var(--dsw-alias-bg-base, #17171a);
   border: 1px solid var(--dsl-g-border);
+}
+.scene3dCanvas:focus-visible {
+  outline: 2px solid var(--dsl-g-accent);
+  outline-offset: 2px;
 }
 .scene3dCanvas canvas { display: block; }
 .scene3dHint { color: var(--dsw-alias-label-tertiary); font-size: var(--dsl-g-font-meta); }
@@ -2129,6 +2147,7 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 }
 /* Directory rows are interactive: show the affordance only when clickable. */
 button.ftNameBtn[aria-expanded] { cursor: pointer; }
+.ftNameLeaf { cursor: default; }
 .ftNameBtn:focus-visible { outline: 2px solid var(--dsl-g-accent); outline-offset: 1px; border-radius: var(--dsl-g-radius-control); }
 
 /* ---------- breadcrumb ---------- */
@@ -2434,15 +2453,17 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
   line-height: 1.5;
   transition: border-color var(--dsl-g-dur-fast), background var(--dsl-g-dur-fast);
 }
-.quizOpt:hover:not(:disabled) { border-color: var(--dsl-g-accent); background: var(--dsl-g-accent-soft); }
+.quizOpt:hover:not(:disabled):not([aria-disabled='true']) { border-color: var(--dsl-g-accent); background: var(--dsl-g-accent-soft); }
 .quizOpt:focus-visible, .button:focus-visible, .tab:focus-visible, .accHead:focus-visible,
 .copyChip:focus-visible, .link:focus-visible, .quizRetry:focus-visible, .resetBtn:focus-visible,
 .playBtn:focus-visible, .bcText:focus-visible, .panelToggle:focus-visible,
-.panelTpl:focus-visible, .panelClose:focus-visible {
+.panelTpl:focus-visible, .panelClose:focus-visible, .panelResizeBtn:focus-visible,
+.achToastClose:focus-visible {
   outline: 2px solid var(--dsl-g-accent);
   outline-offset: 1px;
 }
-.quizOpt:disabled { cursor: default; opacity: 0.85; }
+.quizOpt:disabled,
+.quizOpt[aria-disabled='true'] { cursor: default; opacity: 0.85; }
 .quizOptCorrect {
   display: flex;
   align-items: center;
@@ -2711,6 +2732,16 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
   border-radius: var(--dsl-g-radius-surface, 12px);
   background: var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.85));
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  pointer-events: auto;
+}
+
+.achToast:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.achToast:focus-visible {
+  outline: 2px solid var(--dsl-g-accent);
+  outline-offset: 2px;
 }
 
 .achToastBadge {
@@ -2720,7 +2751,31 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
 }
 
 .achToastBody {
+  flex: 1 1 auto;
   min-width: 0;
+}
+
+.achToastClose {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--dsl-g-radius-control, 6px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, rgba(255, 255, 255, 0.7));
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.achToastClose:hover {
+  border-color: var(--dsl-g-border);
+  color: var(--dsw-alias-label-primary, #fff);
 }
 
 .achToastName {
@@ -2793,6 +2848,53 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
 .panelResizeHandle:hover,
 .panelResizeHandleActive {
   background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f8ef7) 35%, transparent);
+}
+
+.panelResizeHandle:focus-visible {
+  outline: 2px solid var(--dsl-g-accent);
+  outline-offset: 1px;
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f8ef7) 45%, transparent);
+}
+
+.panelResizeBtns {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.panelResizeBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--dsl-g-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.panelResizeBtn:hover:not(:disabled) {
+  border-color: var(--dsl-g-accent);
+  color: var(--dsw-alias-label-primary);
+}
+
+.panelResizeBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.chart [data-genui-chart-item]:focus-visible,
+.lineChart [data-genui-chart-item]:focus-visible,
+.donut [data-genui-chart-item]:focus-visible {
+  outline: 2px solid var(--dsl-g-accent);
+  outline-offset: 2px;
 }
 
 /* Formula markup remains phrasing content inside labels and buttons. */

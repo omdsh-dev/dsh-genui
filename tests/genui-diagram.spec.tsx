@@ -45,7 +45,11 @@ describe('DiagramNode', () => {
     const spec: GenuiDiagram = { type: 'diagram', kind: 'architecture',
       nodes: [{ id: 'review', label, tag: '数据', sub: '等待教练复核', x: 20, y: 20, w: 80, h: 48 }] }
     const { container } = render(<DiagramNode node={spec} />)
-    const button = screen.getByRole('button', { name: label })
+    // WCAG 2.5.3: accessible name derives from visible SVG text; full truncated text is linked via aria-describedby.
+    const button = screen.getByRole('button', { name: /训练数据👩‍💻/ })
+    const descId = button.getAttribute('aria-describedby')
+    expect(descId).toBeTruthy()
+    expect(document.getElementById(descId!)?.textContent).toContain(label)
     const lines = button.querySelectorAll('tspan')
     expect(lines).toHaveLength(2)
     expect(lines[0]?.textContent).toContain('👩‍💻')
@@ -83,11 +87,12 @@ describe('DiagramNode', () => {
       nodes: base.nodes.map((item, index) => index === 0 ? { ...item, description: 'Receives and routes requests.' } : item),
     }
     render(<DiagramNode node={spec} />)
-    const web = screen.getByRole('button', { name: 'Web' })
+    // WCAG 2.5.3: accessible name derives from visible SVG text (tag + label / label + sub).
+    const web = screen.getByRole('button', { name: /Web/ })
     fireEvent.click(web)
     expect(web.getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByText('Receives and routes requests.')).not.toBeNull()
-    const database = screen.getByRole('button', { name: 'Postgres' })
+    const database = screen.getByRole('button', { name: /Postgres/ })
     fireEvent.keyDown(database, { key: ' ' })
     expect(database.getAttribute('aria-pressed')).toBe('true')
   })

@@ -184,6 +184,7 @@
 .tools {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--dsl-g-gap-xs, 4px);
   flex-shrink: 0;
 }
@@ -245,6 +246,11 @@
 
 .stage:active {
   cursor: grabbing;
+}
+
+.stage:focus-visible {
+  outline: 2px solid var(--dsl-g-accent);
+  outline-offset: -2px;
 }
 
 .surface {

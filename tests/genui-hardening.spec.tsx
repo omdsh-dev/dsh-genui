@@ -173,7 +173,10 @@ describe('a11y wiring', () => {
     render(<MarkdownText text={fenced({ items: [
       { type: 'quiz', question: 'q', options: [{ label: '对', correct: true }, { label: '错' }] },
     ] })} />)
-    expect(document.querySelector('[aria-live="polite"]')).toBeNull()
+    // WCAG 4.1.3: live region is mounted persistently before status changes so AT registers it.
+    const liveBefore = document.querySelector('[aria-live="polite"]')
+    expect(liveBefore).not.toBeNull()
+    expect(liveBefore!.textContent).toBe('')
     fireEvent.click(screen.getByRole('button', { name: '对' }))
     const live = document.querySelector('[aria-live="polite"]')
     expect(live).not.toBeNull()

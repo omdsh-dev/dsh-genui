@@ -9,10 +9,11 @@
  * curve in place. The plot itself supports drag-to-pan and wheel-to-zoom.
  */
 import { renderInline } from './inline.ts'
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { sampleExpr } from './safe-math.ts'
 import css from './PlotBlock.module.css'
 import { useT } from './i18n/index.ts'
+import { ViewportControls, useViewportKeyboard } from './a11y/index.ts'
 
 export interface PlotSeriesParam {
   name: string
@@ -354,9 +355,31 @@ export const PlotBlock = memo(function PlotBlock({
   // offers a one-click return.
   const initialX = useRef({ min: propXMin, max: propXMax })
   const viewMoved = Math.abs(xMin - initialX.current.min) > 1e-6 || Math.abs(xMax - initialX.current.max) > 1e-6
-  const resetView = (): void => {
+  const resetView = useCallback((): void => {
     setView(prev => ({ ...prev, xMin: initialX.current.min, xMax: initialX.current.max }))
-  }
+  }, [])
+  const panBy = useCallback((direction: -1 | 1): void => {
+    setView(prev => {
+      const span = prev.xMax - prev.xMin
+      const delta = direction * span * 0.15
+      return { ...prev, xMin: prev.xMin + delta, xMax: prev.xMax + delta }
+    })
+  }, [])
+  const zoomBy = useCallback((factor: number): void => {
+    setView(prev => {
+      const span = prev.xMax - prev.xMin
+      const center = (prev.xMin + prev.xMax) / 2
+      const nextHalf = (span * factor) / 2
+      return { ...prev, xMin: center - nextHalf, xMax: center + nextHalf }
+    })
+  }, [])
+  const onSurfaceKeyDown = useViewportKeyboard({
+    onPanX: panBy,
+    onZoomIn: () => zoomBy(1 / 1.15),
+    onZoomOut: () => zoomBy(1.15),
+    onReset: resetView,
+  })
+  const domainText = `x ∈ [${formatTick(xMin)}, ${formatTick(xMax)}]`
 
   return (
     <div className={css.block} data-genui-plot>
@@ -364,13 +387,20 @@ export const PlotBlock = memo(function PlotBlock({
       {hasData && hasValidRange && (
         <div className={css.plotTools}>
           <span className={css.plotHint}>
-            {viewMoved
-              ? `x ∈ [${formatTick(xMin)}, ${formatTick(xMax)}]`
-              : t('plot.hint')}
+            {viewMoved ? domainText : t('plot.hint')}
           </span>
           {viewMoved && (
-            <button type="button" className={css.plotReset} onClick={resetView}>{t('plot.resetView')}</button>
+            <button type="button" className={css.plotReset} onClick={resetView}>
+              {t('plot.resetView')}
+            </button>
           )}
+          <ViewportControls
+            onPanLeft={() => panBy(-1)}
+            onPanRight={() => panBy(1)}
+            onZoomOut={() => zoomBy(1.15)}
+            onZoomIn={() => zoomBy(1 / 1.15)}
+            statusMessage={viewMoved ? domainText : undefined}
+          />
         </div>
       )}
       {hasData && hasValidRange ? (
@@ -378,9 +408,11 @@ export const PlotBlock = memo(function PlotBlock({
           width="100%"
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
           role="img"
+          tabIndex={0}
           aria-label={title ?? 'function plot'}
           className={css.surface}
           ref={svgRef}
+          onKeyDown={onSurfaceKeyDown}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}

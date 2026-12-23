@@ -11,6 +11,7 @@ import { GENUI_LIMITS } from '../genui-runtime/index.ts'
 import { useT } from '../i18n/index.ts'
 import { parseDecimalNumber } from '../safe-math.ts'
 import { isDatePickerValueValid } from '../date-picker.ts'
+import { StatusAnnouncer, useAccessibleField } from '../a11y/index.ts'
 import { resolveSubmitState } from '../submission-registry.ts'
 import type { RadioSubmissionMember } from '../submission-registry.ts'
 import type { AnswersState, GenuiBlockProps } from './state.ts'
@@ -137,89 +138,110 @@ export function SubmitNode({ node, onAction, answers }: {
   // display-only control — honest disabled affordance.
   const ready = answered > 0 && answered >= total
     && (shouldGradeLocally || canSendAction)
+  const gradeRef = useRef<HTMLDivElement>(null)
+  const submitBtnRef = useRef<HTMLButtonElement>(null)
+  const prevSubmitted = useRef(submitted)
 
-  if (submitted) {
-    // ── local grading result ──
-    const graded = scope.filter((member): member is RadioSubmissionMember => member.kind === 'radio' && recorded[member.key] !== undefined && member.answer !== undefined)
-    const score = graded.filter(member => recorded[member.key] === correctLabelOf(member)).length
-    return (
-      <div className={css.gradeWrap} data-genui-grade>
-        <div className={css.gradeScore}>
-          <span className={css.gradeScoreValue}>{score} / {graded.length}</span>
-          <span className={css.gradeScoreLabel}>{t('block.score')}{graded.length < scope.length ? t('block.scoreUngraded', { count: scope.length - graded.length }) : ''}</span>
-        </div>
-        <div className={css.gradeList}>
-          {scope.map(m => {
-            if (m.kind !== 'radio') return null
-            const entry = recorded[m.key]
-            if (entry === undefined) return null
-            const correct = correctLabelOf(m)
-            if (correct === undefined) {
-              return (
-                <div key={m.key} className={css.gradeItem}>
-                  <span className={css.gradeQ}>{renderInline(m.label)}</span>
-                  <span className={css.gradeAns}>{t('block.yourAnswer')}{renderInline(entry)}</span>
-                </div>
-              )
-            }
-            const isCorrect = entry === correct
-            return (
-              <div key={m.key} className={`${css.gradeItem} ${isCorrect ? css.gradeItemOk : css.gradeItemNo}`}>
-                <span className={css.gradeQ}>{renderInline(m.label)}</span>
-                <span className={css.gradeTag}>{isCorrect ? '✓' : '✗'}</span>
-                <span className={css.gradeAns}>
-                  {t('block.yourAnswer')}{renderInline(entry)}
-                  {!isCorrect && <span className={css.gradeRight}>{t('block.correctAnswer')}{renderInline(correct ?? '')}</span>}
-                </span>
-                {m.explanation !== undefined && <span className={css.gradeExp}>{renderInline(m.explanation)}</span>}
-              </div>
-            )
-          })}
-        </div>
-        <button
-          type="button"
-          className={`${css.button} ${css.ghost} ${css.submit}`}
-          onClick={() => {
-            answers?.clear()
-            if (node.resetAction !== undefined && onAction !== undefined) {
-              onAction(node.resetAction, { type: 'submit-reset', groups: expected ?? Object.keys(recorded) })
-            }
-          }}
-        >
-          {t('block.quizRetry')}
-        </button>
-      </div>
-    )
-  }
+  useEffect(() => {
+    if (submitted && !prevSubmitted.current) {
+      gradeRef.current?.focus()
+    } else if (!submitted && prevSubmitted.current) {
+      submitBtnRef.current?.focus()
+    }
+    prevSubmitted.current = submitted
+  }, [submitted])
+
+  const graded = submitted
+    ? scope.filter((member): member is RadioSubmissionMember => member.kind === 'radio' && recorded[member.key] !== undefined && member.answer !== undefined)
+    : []
+  const score = submitted
+    ? graded.filter(member => recorded[member.key] === correctLabelOf(member)).length
+    : 0
+  const scoreAnnouncement = submitted
+    ? `${score} / ${graded.length}${graded.length < scope.length ? t('block.scoreUngraded', { count: scope.length - graded.length }) : ''}`
+    : ''
 
   return (
-    <div className={css.submitRow}>
-      <button
-        type="button"
-        className={`${css.button} ${css.primary} ${css.submit}`}
-        disabled={!ready}
-        onClick={ready ? () => {
-          if (shouldGradeLocally) {
-            // Local grading: immediate in-place result, no model round trip.
-            answers?.setLocked(true)
-            if (answers) outcome('graded')
-          } else if (node.action !== undefined && onAction !== undefined) {
-            // `ready` already guarantees this branch, but the narrow keeps
-            // the optional-action type honest.
-            onAction(node.action, {
-              type: 'submit',
-              answers: collectedAnswers,
-              ...(Object.keys(filledFields).length > 0 ? { fields: filledFields } : {}),
-              total,
-              answered,
-            })
-          }
-        } : undefined}
-      >
-        {renderInline(node.label, false)}
-      </button>
-      {total > 0 && <span className={css.submitHint} aria-live="polite">{t('block.selectedCount', { answered, total })}</span>}
-    </div>
+    <>
+      {shouldGradeLocally && <StatusAnnouncer message={scoreAnnouncement} politeness="polite" />}
+      {submitted ? (
+        <div ref={gradeRef} tabIndex={-1} className={css.gradeWrap} data-genui-grade>
+          <div className={css.gradeScore}>
+            <span className={css.gradeScoreValue}>{score} / {graded.length}</span>
+            <span className={css.gradeScoreLabel}>{t('block.score')}{graded.length < scope.length ? t('block.scoreUngraded', { count: scope.length - graded.length }) : ''}</span>
+          </div>
+          <div className={css.gradeList}>
+            {scope.map(m => {
+              if (m.kind !== 'radio') return null
+              const entry = recorded[m.key]
+              if (entry === undefined) return null
+              const correct = correctLabelOf(m)
+              if (correct === undefined) {
+                return (
+                  <div key={m.key} className={css.gradeItem}>
+                    <span className={css.gradeQ}>{renderInline(m.label)}</span>
+                    <span className={css.gradeAns}>{t('block.yourAnswer')}{renderInline(entry)}</span>
+                  </div>
+                )
+              }
+              const isCorrect = entry === correct
+              return (
+                <div key={m.key} className={`${css.gradeItem} ${isCorrect ? css.gradeItemOk : css.gradeItemNo}`}>
+                  <span className={css.gradeQ}>{renderInline(m.label)}</span>
+                  <span className={css.gradeTag}>{isCorrect ? '✓' : '✗'}</span>
+                  <span className={css.gradeAns}>
+                    {t('block.yourAnswer')}{renderInline(entry)}
+                    {!isCorrect && <span className={css.gradeRight}>{t('block.correctAnswer')}{renderInline(correct ?? '')}</span>}
+                  </span>
+                  {m.explanation !== undefined && <span className={css.gradeExp}>{renderInline(m.explanation)}</span>}
+                </div>
+              )
+            })}
+          </div>
+          <button
+            type="button"
+            className={`${css.button} ${css.ghost} ${css.submit}`}
+            onClick={() => {
+              answers?.clear()
+              if (node.resetAction !== undefined && onAction !== undefined) {
+                onAction(node.resetAction, { type: 'submit-reset', groups: expected ?? Object.keys(recorded) })
+              }
+            }}
+          >
+            {t('block.quizRetry')}
+          </button>
+        </div>
+      ) : (
+        <div className={css.submitRow}>
+          <button
+            ref={submitBtnRef}
+            type="button"
+            className={`${css.button} ${css.primary} ${css.submit}`}
+            disabled={!ready}
+            onClick={ready ? () => {
+              if (shouldGradeLocally) {
+                // Local grading: immediate in-place result, no model round trip.
+                answers?.setLocked(true)
+                if (answers) outcome('graded')
+              } else if (node.action !== undefined && onAction !== undefined) {
+                // `ready` already guarantees this branch, but the narrow keeps
+                // the optional-action type honest.
+                onAction(node.action, {
+                  type: 'submit',
+                  answers: collectedAnswers,
+                  ...(Object.keys(filledFields).length > 0 ? { fields: filledFields } : {}),
+                  total,
+                  answered,
+                })
+              }
+            } : undefined}
+          >
+            {renderInline(node.label, false)}
+          </button>
+          {total > 0 && <span className={css.submitHint} aria-live="polite">{t('block.selectedCount', { answered, total })}</span>}
+        </div>
+      )}
+    </>
   )
 }
 
@@ -257,8 +279,10 @@ export function SliderNode({ node, onAction, answers }: {
   onAction?: GenuiBlockProps['onAction']
   answers?: AnswersState | undefined
 }) {
+  const t = useT()
   const action = node.action
   const id = node.id
+  const field = useAccessibleField({ label: node.label, name: id, fallbackLabel: t('block.slider') })
   const restored = id !== undefined && answers?.fields !== undefined && Object.hasOwn(answers.fields, id)
     ? Number(answers!.fields[id]!)
     : NaN
@@ -277,16 +301,17 @@ export function SliderNode({ node, onAction, answers }: {
     }
   }
   return (
-    <label className={css.sliderRow}>
+    <label className={css.sliderRow} htmlFor={field.inputId}>
       {node.label !== undefined && <span className={css.fieldLabel}>{renderInline(node.label, false)}</span>}
       <input
+        id={field.inputId}
         type="range"
         className={css.sliderInput}
         min={node.min}
         max={node.max}
         step={node.step ?? 1}
         value={value}
-        aria-label={node.label}
+        aria-label={node.label ?? field.ariaLabel}
         onChange={e => {
           const v = Number(e.currentTarget.value)
           setValue(v)
@@ -353,6 +378,7 @@ export function SelectNode({ node, onAction, answers }: {
   const t = useT()
   const action = node.action
   const id = node.id
+  const field = useAccessibleField({ label: node.label, name: id, fallbackLabel: t('block.select') })
   const options = node.options.slice(0, GENUI_LIMITS.maxOptions)
   const restored = id !== undefined && answers?.fields !== undefined && Object.hasOwn(answers.fields, id)
     ? options.indexOf(answers!.fields[id]!)
@@ -379,11 +405,13 @@ export function SelectNode({ node, onAction, answers }: {
     }
   }
   return (
-    <label className={css.field}>
+    <label className={css.field} htmlFor={field.inputId}>
       {node.label !== undefined && <span>{renderInline(node.label, false)}</span>}
       <select
+        id={field.inputId}
         className={css.select}
         value={value ?? ''}
+        aria-label={field.ariaLabel}
         onChange={e => {
           const v = e.currentTarget.value
           setValue(v)
@@ -442,17 +470,29 @@ export function InputNode({ node, onAction, answers }: {
     }
   }
   const ime = useImeComposing()
+  const invalidNumeric = numeric && value.trim() !== '' && parseDecimalNumber(value) === undefined
+  const field = useAccessibleField({
+    label: node.label,
+    placeholder: node.placeholder,
+    name: id,
+    fallbackLabel: t('block.input'),
+    hasError: invalidNumeric,
+  })
   // renderNode 按字段标识和类型设置输入项身份，流式更新或切换标签页后不会串到其他字段。
   useEffect(() => {
     if (!secret && id !== undefined && value.trim() !== '') setField?.(id, value)
   }, [id, value, secret, setField])
   return (
-    <label className={css.field}>
+    <label className={css.field} htmlFor={field.inputId}>
       {node.label !== undefined && <span>{renderInline(node.label, false)}</span>}
       <input
+        id={field.inputId}
         className={css.input}
         type={numeric ? 'text' : node.inputType ?? 'text'}
         inputMode={numeric ? 'decimal' : undefined}
+        aria-label={field.ariaLabel}
+        aria-invalid={field.ariaInvalid}
+        aria-describedby={field.ariaDescribedBy}
         style={node.inputType === 'color' ? {
           width: 64,
           height: 40,
@@ -480,7 +520,7 @@ export function InputNode({ node, onAction, answers }: {
           send(true)
         }}
       />
-      {numeric && value.trim() !== '' && parseDecimalNumber(value) === undefined && <span role="alert">{t('block.invalidNumber')}</span>}
+      {invalidNumeric && <span id={field.errorId} role="alert">{t('block.invalidNumber')}</span>}
     </label>
   )
 }
@@ -494,8 +534,15 @@ export function TextareaNode({ node, onAction, answers }: {
   onAction?: GenuiBlockProps['onAction']
   answers?: AnswersState | undefined
 }) {
+  const t = useT()
   const action = node.action
   const id = node.id
+  const field = useAccessibleField({
+    label: node.label,
+    placeholder: node.placeholder,
+    name: id,
+    fallbackLabel: t('block.textarea'),
+  })
   // Durable state wins over the spec default (same contract as InputNode).
   const restored = id !== undefined && answers?.fields !== undefined && Object.hasOwn(answers.fields, id)
     ? answers.fields[id]
@@ -524,11 +571,13 @@ export function TextareaNode({ node, onAction, answers }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   return (
-    <label className={css.field}>
+    <label className={css.field} htmlFor={field.inputId}>
       {node.label !== undefined && <span>{renderInline(node.label, false)}</span>}
       <textarea
+        id={field.inputId}
         className={css.textarea}
         placeholder={node.placeholder}
+        aria-label={field.ariaLabel}
         rows={node.rows ?? 4}
         value={value}
         onChange={e => {

@@ -1,0 +1,48 @@
+/* 共享视口控制栏样式：兼容宿主 --dsw-* 与独立导出页兜底令牌。 */
+.toolbar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dsl-g-gap-xs, 4px);
+}
+
+.group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 7px;
+  border: 1px solid var(--dsl-g-border, var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.14)));
+  border-radius: var(--dsl-g-radius-control, 8px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-family: inherit;
+  font-size: max(12px, calc(var(--dsh-content-font-size, 14px) * 0.72));
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.btn:not(:disabled):hover {
+  border-color: var(--dsl-g-accent, var(--dsw-alias-state-business-primary, #4f8ef7));
+  color: var(--dsw-alias-label-primary, inherit);
+  background: color-mix(in srgb, var(--dsl-g-accent, var(--dsw-alias-state-business-primary, #4f8ef7)) 10%, transparent);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--dsl-g-accent, var(--dsw-alias-state-business-primary, #4f8ef7));
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--dsw-alias-bg-base, #ffffff);
+}

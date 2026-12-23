@@ -106,10 +106,11 @@
 }
 
 .surface { cursor: grab; touch-action: pan-y; }
+.surface:focus-visible { outline: 2px solid var(--dsl-g-accent); outline-offset: 2px; border-radius: 6px; }
 /* The current x-domain only shows when it differs from the initial one, next
    to the way back. Without this, an accidental zoom left the reader with a
    domain nobody asked for and no visible affordance to restore it. */
-.plotTools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 4px; }
+.plotTools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 0 0 4px; }
 .plotHint { font-size: max(12.5px, calc(var(--dsh-content-font-size, 14px) * 0.735294118)); color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
 .plotReset {
   padding: 2px 9px;

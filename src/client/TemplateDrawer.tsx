@@ -6,7 +6,7 @@
  * "copy instruction". The user sees the result first and only then decides to
  * send the instruction to the model — the genui capability manual.
  */
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { genuiTemplates, TEMPLATE_CATEGORIES, categoryLabelKey, type GenuiTemplate, type TemplateCategory } from './templates.ts'
 import { useLocaleRevision, useT } from './i18n/index.ts'
 import { GenuiBlock } from './GenuiBlock.tsx'
@@ -14,8 +14,8 @@ import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { panelStateKey } from './interaction-store.ts'
 import { buildAchievementsSpec } from './achievements.ts'
 import { getAchievementSnapshot, subscribeAchievements } from './achievement-store.ts'
-import { useSyncExternalStore } from 'react'
 import { UsageControl } from './usage-notice.tsx'
+import { StatusAnnouncer, useLiveStatus, useRovingTabIndex } from './a11y/index.ts'
 import css from './TemplateDrawer.module.css'
 
 export interface TemplateDrawerProps {
@@ -51,17 +51,21 @@ function copyText(text: string): Promise<void> {
 
 export function TemplateDrawer({ onUse, tab }: TemplateDrawerProps) {
   const t = useT()
+  const uid = useId()
   const localeRevision = useLocaleRevision()
   const [category, setCategory] = useState<Category>('all')
   const [selected, setSelected] = useState<GenuiTemplate | null>(null)
   const [copied, setCopied] = useState(false)
   const timer = useRef(0)
+  const copyStatus = useLiveStatus()
   // Achievements tab: live state snapshot.
   const achievements = useSyncExternalStore(subscribeAchievements, () => getAchievementSnapshot())
   const achievementSpec = useMemo(
     () => buildAchievementsSpec(achievements.state, achievements.unlocked),
     [achievements, localeRevision],
   )
+
+  useEffect(() => () => window.clearTimeout(timer.current), [])
 
   // Rebuilt when the locale changes: `t` keeps a stable identity, so the
   // revision — not `t` — is what invalidates this memo.
@@ -73,15 +77,31 @@ export function TemplateDrawer({ onUse, tab }: TemplateDrawerProps) {
     [category, localeRevision],
   )
 
+  const activeCategoryIndex = CATEGORIES.indexOf(category)
+  const selectCategoryIndex = useCallback((index: number) => {
+    const next = CATEGORIES[index]
+    if (next !== undefined) {
+      setCategory(next)
+      setSelected(null)
+    }
+  }, [])
+  const roving = useRovingTabIndex({
+    count: CATEGORIES.length,
+    activeIndex: activeCategoryIndex < 0 ? 0 : activeCategoryIndex,
+    onSelect: selectCategoryIndex,
+    orientation: 'horizontal',
+    getItemId: index => `${uid}-cat-${CATEGORIES[index]}`,
+  })
+
   const copy = async (text: string): Promise<void> => {
     try {
       await copyText(text)
       setCopied(true)
+      copyStatus.announce(t('label.copiedToClipboard'))
       window.clearTimeout(timer.current)
       timer.current = window.setTimeout(() => setCopied(false), 1500)
     } catch {
-      // Clipboard denied: the instruction stays in the drawer; nothing else
-      // to do — the use flow does not depend on it.
+      copyStatus.announce(t('label.copyFailed'))
     }
   }
 
@@ -96,13 +116,22 @@ export function TemplateDrawer({ onUse, tab }: TemplateDrawerProps) {
         </div>
       ) : (
         <>
-          <div className={css.cats} role="tablist" aria-label={t('tpl.categories.aria')}>
-            {CATEGORIES.map(c => (
+          <div
+            className={css.cats}
+            role="tablist"
+            aria-orientation="horizontal"
+            aria-label={t('tpl.categories.aria')}
+            onKeyDown={roving.onKeyDown}
+          >
+            {CATEGORIES.map((c, index) => (
               <button
                 key={c}
+                id={`${uid}-cat-${c}`}
                 type="button"
                 role="tab"
+                tabIndex={roving.getTabIndex(index)}
                 aria-selected={category === c}
+                aria-controls={`${uid}-panel`}
                 className={`${css.cat}${category === c ? ` ${css.catActive}` : ''}`}
                 onClick={() => { setCategory(c); setSelected(null) }}
               >
@@ -110,11 +139,17 @@ export function TemplateDrawer({ onUse, tab }: TemplateDrawerProps) {
               </button>
             ))}
           </div>
-          <div className={css.list}>
+          <div
+            id={`${uid}-panel`}
+            role="tabpanel"
+            aria-labelledby={`${uid}-cat-${category}`}
+            className={css.list}
+          >
             {items.map(tpl => (
               <button
                 key={tpl.id}
                 type="button"
+                aria-expanded={selected?.id === tpl.id}
                 className={`${css.card}${selected?.id === tpl.id ? ` ${css.cardActive}` : ''}`}
                 onClick={() => setSelected(prev => (prev?.id === tpl.id ? null : tpl))}
               >
@@ -142,6 +177,7 @@ export function TemplateDrawer({ onUse, tab }: TemplateDrawerProps) {
               </div>
             </div>
           )}
+          <StatusAnnouncer message={copyStatus.message} politeness="polite" />
         </>
       )}
     </div>

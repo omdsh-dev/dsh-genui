@@ -20,6 +20,7 @@ import { obj } from './genui-runtime/value-utils.ts'
 import { CHART_COLORS } from './blocks/charts.tsx'
 import type { GenuiEChart } from './spec.ts'
 import { useT } from './i18n/index.ts'
+import { StatusAnnouncer } from './a11y/index.ts'
 
 /**
  * Categorical fallback palette. The host defines its `--dsw-static-*` tokens on
@@ -547,26 +548,31 @@ export function EChartNode({ node }: { node: GenuiEChart }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node, status])
 
-  if (status === 'error') {
-    return (
-      <div className={css.echartFallback} data-genui-echart>
-        <div className={css.echartErr}>{t('echart.failed')}</div>
-        {node.title !== undefined && <div className={css.echartHint}>{renderInline(node.title)}</div>}
-      </div>
-    )
-  }
-
   return (
-    <div className={css.echartWrap} data-genui-echart>
-      {node.title !== undefined && <div className={css.echartTitle}>{renderInline(node.title)}</div>}
-      <div
-        ref={ref}
-        className={css.echartCanvas}
-        style={{ height: `${node.height ?? 300}px` }}
-        role="img"
-        aria-label={node.title ?? 'ECharts chart'}
+    <div className={status === 'error' ? css.echartFallback : css.echartWrap} data-genui-echart>
+      {status !== 'error' && node.title !== undefined && <div className={css.echartTitle}>{renderInline(node.title)}</div>}
+      {status !== 'error' && (
+        <div
+          ref={ref}
+          className={css.echartCanvas}
+          style={{ height: `${node.height ?? 300}px` }}
+          role="img"
+          aria-label={node.title ?? 'ECharts chart'}
+        />
+      )}
+      <StatusAnnouncer
+        message={status === 'loading' ? t('echart.loading') : ''}
+        politeness="polite"
+        visuallyHidden={status !== 'loading'}
+        className={status === 'loading' ? css.echartHint : undefined}
       />
-      {status === 'loading' && <div className={css.echartHint}>{t('echart.loading')}</div>}
+      <StatusAnnouncer
+        message={status === 'error' ? t('echart.failed') : ''}
+        politeness="assertive"
+        visuallyHidden={status !== 'error'}
+        className={status === 'error' ? css.echartErr : undefined}
+      />
+      {status === 'error' && node.title !== undefined && <div className={css.echartHint}>{renderInline(node.title)}</div>}
     </div>
   )
 }

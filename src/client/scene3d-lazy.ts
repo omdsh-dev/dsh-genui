@@ -7,20 +7,25 @@
  * @module @changfenhuang/dsh-genui/client/scene3d-lazy
  */
 import { loadGenuiAsset } from './asset-loader.ts'
+import type { Scene3DHandle } from './scene3d-core.ts'
 import type { GenuiScene3D } from './spec.ts'
 
 /** The engine surface registered by the three asset bundle. */
 interface ThreeAssetApi {
-  mountScene: (container: HTMLElement, scene: GenuiScene3D) => Promise<() => void>
+  mountScene: (container: HTMLElement, scene: GenuiScene3D, options?: { ariaLabel?: string }) => Promise<Scene3DHandle>
 }
 
 /**
  * Mount a GenUI 3D scene into `container` (engine loaded on demand).
  * @param container - the DOM node to host the WebGL canvas.
  * @param scene - the declarative scene spec.
- * @returns a disposer that removes the renderer and its context.
+ * @returns a callable disposer handle with imperative camera controls.
  */
-export async function mountScene(container: HTMLElement, scene: GenuiScene3D): Promise<() => void> {
+export async function mountScene(
+  container: HTMLElement,
+  scene: GenuiScene3D,
+  options?: { ariaLabel?: string },
+): Promise<Scene3DHandle> {
   const api = await loadGenuiAsset<ThreeAssetApi>('three')
-  return api.mountScene(container, scene)
+  return api.mountScene(container, scene, options)
 }

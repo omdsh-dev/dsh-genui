@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type DialogHTMLAttributes, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import { useT } from '../i18n/index.ts'
+import { ViewportControls, useViewportKeyboard } from '../a11y/index.ts'
 import css from './mermaid-zoom.module.css'
 
 /** One button click is 1.25x; the bounds keep a pathological wheel burst usable. */
@@ -62,6 +63,18 @@ export function MermaidZoomDialog({ html, open, onClose }: MermaidZoomDialogProp
   const zoomBy = useCallback((factor: number) => {
     setScale(previous => Math.min(MAX_SCALE, Math.max(MIN_SCALE, previous * factor)))
   }, [])
+
+  const panBy = useCallback((dx: number, dy: number) => {
+    setOffset(prev => ({ x: prev.x + dx, y: prev.y + dy }))
+  }, [])
+
+  const onStageKeyDown = useViewportKeyboard({
+    onPanX: dir => panBy(-dir * 48, 0),
+    onPanY: dir => panBy(0, -dir * 48),
+    onZoomIn: () => zoomBy(STEP),
+    onZoomOut: () => zoomBy(1 / STEP),
+    onReset: reset,
+  })
 
   useLayoutEffect(() => {
     if (!open) return
@@ -278,9 +291,16 @@ export function MermaidZoomDialog({ html, open, onClose }: MermaidZoomDialogProp
         <div className={css.head}>
           <h3 className={css.title} id={`${id}-title`}>{t('block.mermaidZoom')}</h3>
           <div className={css.tools}>
-            <button type="button" className={css.tool} aria-label={t('block.mermaidZoomOut')} onClick={() => zoomBy(1 / STEP)}>−</button>
-            <button type="button" className={css.tool} aria-label={t('block.mermaidZoomIn')} onClick={() => zoomBy(STEP)}>+</button>
-            <button type="button" className={css.tool} aria-label={t('block.mermaidZoomReset')} onClick={reset}>{t('block.mermaidZoomReset')}</button>
+            <ViewportControls
+              onPanLeft={() => panBy(48, 0)}
+              onPanRight={() => panBy(-48, 0)}
+              onPanUp={() => panBy(0, 48)}
+              onPanDown={() => panBy(0, -48)}
+              onZoomOut={() => zoomBy(1 / STEP)}
+              onZoomIn={() => zoomBy(STEP)}
+              onReset={reset}
+              statusMessage={t('viewport.zoomLevel', { percent: Math.round(scale * 100) })}
+            />
             <button
               ref={fullscreenButtonRef}
               type="button"
@@ -301,7 +321,10 @@ export function MermaidZoomDialog({ html, open, onClose }: MermaidZoomDialogProp
           <div
             ref={stageRef}
             className={css.stage}
+            tabIndex={0}
+            aria-label={t('block.mermaidZoom')}
             data-genui-mermaid-stage
+            onKeyDown={onStageKeyDown}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}

@@ -291,8 +291,9 @@ describe('Mermaid click-to-zoom', () => {
     const view = await ready()
     fireEvent.click(opener(view))
     const pane = dialog(view)
+    // WCAG 2.5.7: shared ViewportControls adds single-pointer directional pan buttons alongside zoom/reset.
     expect([...pane.querySelectorAll('button')].map(b => b.getAttribute('aria-label')))
-      .toEqual(['缩小', '放大', '重置', '全屏查看', '关闭图表预览'])
+      .toEqual(['向左平移', '向上平移', '向下平移', '向右平移', '缩小', '放大', '重置', '全屏查看', '关闭图表预览'])
     const fullscreen = pane.querySelector<HTMLButtonElement>('button[aria-label="全屏查看"]')!
     expect(fullscreen.disabled).toBe(true)
     expect(fullscreen.title).toBe('当前环境不支持全屏')

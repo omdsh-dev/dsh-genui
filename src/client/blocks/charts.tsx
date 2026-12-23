@@ -24,6 +24,7 @@ import { GENUI_COMPUTED_CELL } from '../spec.ts'
 import type { GenuiChart, GenuiComputedCell, GenuiTable } from '../spec.ts'
 import { isTableGroupHeaderRow, tableRowsForDetails } from '../table-details.ts'
 import { tableCellText, tableToCsv, tableToMarkdown } from '../table-export.ts'
+import { ChartDataSummary, StatusAnnouncer, useLiveStatus, useRovingTabIndex } from '../a11y/index.ts'
 
 type TableCell = GenuiTable['rows'][number][number]
 
@@ -203,13 +204,18 @@ function CellRing({ cell }: { cell: TableCell }) {
 function TableExportChips({ columns, rows }: { columns: string[]; rows: Array<Array<TableCell>> }) {
   useT()
   const [copied, setCopied] = useState<'md' | 'csv' | null>(null)
+  const live = useLiveStatus()
   const outcome = useCardResult()
   const copy = (kind: 'md' | 'csv'): void => {
     const text = kind === 'md' ? tableToMarkdown(columns, rows) : tableToCsv(rows)
     void writeClipboard(text).then(ok => {
       outcome(ok ? 'table_copy' : 'copy_failed')
-      if (!ok) return
+      if (!ok) {
+        live.announce(tr('a11y.copyFailed'))
+        return
+      }
       setCopied(kind)
+      live.announce(tr('a11y.copiedToClipboard'))
       window.setTimeout(() => setCopied(null), 1200)
     })
   }
@@ -221,6 +227,7 @@ function TableExportChips({ columns, rows }: { columns: string[]; rows: Array<Ar
       <button type="button" className={css.tableTool} onClick={() => copy('csv')}>
         {copied === 'csv' ? tr('label.copiedDone') : tr('block.copyCsv')}
       </button>
+      <StatusAnnouncer message={live.message} politeness="polite" />
     </div>
   )
 }
@@ -525,11 +532,11 @@ interface TipState { x: number; y: number; rows: TipRow[] }
 function useChartTip(): {
   tip: TipState | null
   show: (event: ReactMouseEvent<Element>, rows: TipRow[]) => void
+  showForElement: (target: Element, rows: TipRow[]) => void
   hide: () => void
 } {
   const [tip, setTip] = useState<TipState | null>(null)
-  const show = useCallback((event: ReactMouseEvent<Element>, rows: TipRow[]) => {
-    const target = event.currentTarget as Element
+  const showForElement = useCallback((target: Element, rows: TipRow[]) => {
     const host = target.closest('[data-genui-chart], [data-genui-line], [data-genui-donut]')
     if (host === null) return
     const hostRect = host.getBoundingClientRect()
@@ -540,8 +547,11 @@ function useChartTip(): {
       rows,
     })
   }, [])
+  const show = useCallback((event: ReactMouseEvent<Element>, rows: TipRow[]) => {
+    showForElement(event.currentTarget as Element, rows)
+  }, [showForElement])
   const hide = useCallback(() => setTip(null), [])
-  return { tip, show, hide }
+  return { tip, show, showForElement, hide }
 }
 
 function ChartTip({ tip }: { tip: TipState | null }) {
@@ -708,7 +718,7 @@ function alignChartSeries(series: Array<{ data: GenuiChart['data'] }>): { labels
  *  draw downward instead of clamping to zero height. */
 export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart }) {
   useT()
-  const { tip, show, hide } = useChartTip()
+  const { tip, show, showForElement, hide } = useChartTip()
   const grouped = chart.series !== undefined ? chart.series.slice(0, GENUI_LIMITS.maxPlotSeries) : undefined
   const isGrouped = grouped !== undefined && grouped.length > 0
   const data = chart.data.slice(0, GENUI_LIMITS.maxChartPoints)
@@ -726,10 +736,33 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
   const categoryFractionDigits = labels.map((_label, i) => Math.max(...seriesValues.map(values => fractionDigits(values[i] ?? 0)), 0))
   const positiveMax = stacked ? Math.max(...categoryTotals, 0) : Math.max(...flat, 0)
 
+  const chartUid = useId().replace(/:/g, '')
+  const summaryId = `genui-bars-summary-${chartUid}`
+  const focusableCount = isGrouped
+    ? labels.reduce((acc, _l, i) => acc + seriesValues.reduce((s, values) => s + (values[i] === null || values[i] === undefined ? 0 : 1), 0), 0)
+    : labels.length
+  const [activeIdx, setActiveIdx] = useState(0)
+  const itemId = useCallback((idx: number) => `genui-bars-item-${chartUid}-${idx}`, [chartUid])
+  const roving = useRovingTabIndex({
+    count: focusableCount,
+    activeIndex: activeIdx,
+    onSelect: setActiveIdx,
+    orientation: 'both',
+    getItemId: itemId,
+  })
+  const summaryItems = useMemo(() => labels.map((label, i) => ({
+    label,
+    value: isGrouped
+      ? grouped.map((g, si) => `${g.label}: ${seriesValues[si]?.[i] ?? '—'}`).join(', ')
+      : String(data[i]?.value ?? ''),
+  })), [labels, isGrouped, grouped, seriesValues, data])
+  let itemIdx = 0
+
   // Horizontal: label column + one track per series. The axis is always
   // 0..max (a horizontal track has no zero line to cross).
   if (chart.horizontal === true) {
     const scale = Math.max(positiveMax, 1)
+    const hSummary = tr('block.chart.barsAria', { count: labels.length })
     const legend = isGrouped
       ? (
         <div className={css.chartLegend}>
@@ -743,7 +776,7 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
       )
       : null
     return (
-      <div className={css.chart} data-genui-chart="bars" role="img" aria-label={tr('block.chart.barsAria', { count: labels.length })} onMouseLeave={hide}>
+      <div className={css.chart} data-genui-chart="bars" role="img" aria-label={hSummary} aria-describedby={summaryId} onMouseLeave={hide}>
         <div className={css.hbars}>
           {labels.map((label, i) => (
             <div key={i} className={css.hbarRow}>
@@ -754,16 +787,25 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
                     <div className={css.hbarTrack} title={`${label}: ${formatChartValue(categoryTotals[i] ?? 0, categoryFractionDigits[i] ?? 0)}`}>
                       {seriesValues.map((values, si) => {
                         if (values[i] === null) return null
+                        const idx = itemIdx++
                         const v = Math.max(0, values[i] ?? 0)
                         const total = categoryTotals[i] ?? 0
                         const width = total === 0 ? 0 : (v / total) * Math.max(0, Math.min(100, (total / scale) * 100))
+                        const rows: TipRow[] = [[grouped[si]!.label, String(v)], [tr('block.total'), formatChartValue(total, categoryFractionDigits[i] ?? 0)]]
                         return (
                           <div
                             key={si}
+                            id={itemId(idx)}
+                            tabIndex={roving.getTabIndex(idx)}
                             className={css.hbarSeg}
+                            data-genui-chart-item=""
+                            aria-label={`${label}, ${grouped[si]!.label}: ${v}`}
                             style={{ width: `${width}%`, background: colors[si] }}
-                            onMouseEnter={event => show(event, [[grouped[si]!.label, String(v)], [tr('block.total'), formatChartValue(total, categoryFractionDigits[i] ?? 0)]])}
-                            onMouseMove={event => show(event, [[grouped[si]!.label, String(v)], [tr('block.total'), formatChartValue(total, categoryFractionDigits[i] ?? 0)]])}
+                            onMouseEnter={event => show(event, rows)}
+                            onMouseMove={event => show(event, rows)}
+                            onFocus={event => { setActiveIdx(idx); showForElement(event.currentTarget, rows) }}
+                            onBlur={hide}
+                            onKeyDown={event => { if (event.key === 'Escape') { hide(); return } roving.onKeyDown(event) }}
                           />
                         )
                       })}
@@ -771,15 +813,24 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
                   )
                   : seriesValues.map((values, si) => {
                     if (values[i] === null) return <div key={si} className={css.hbarTrack} />
+                    const idx = itemIdx++
                     const v = values[i] ?? 0
                     const width = Math.max(0, Math.min(100, (Math.max(0, v) / scale) * 100))
+                    const rows: TipRow[] = isGrouped ? [[grouped[si]!.label, String(v)], [tr('block.total'), formatChartValue(categoryTotals[i] ?? 0, categoryFractionDigits[i] ?? 0)]] : [[label, String(v)]]
                     return (
                       <div key={si} className={css.hbarTrack}>
                         <div
+                          id={itemId(idx)}
+                          tabIndex={roving.getTabIndex(idx)}
                           className={css.hbarFill}
+                          data-genui-chart-item=""
+                          aria-label={isGrouped ? `${label}, ${grouped[si]!.label}: ${v}` : `${label}: ${v}`}
                           style={{ width: `${width}%`, background: colors[si] }}
-                          onMouseEnter={event => show(event, isGrouped ? [[grouped[si]!.label, String(v)], [tr('block.total'), formatChartValue(categoryTotals[i] ?? 0, categoryFractionDigits[i] ?? 0)]] : [[label, String(v)]])}
-                          onMouseMove={event => show(event, isGrouped ? [[grouped[si]!.label, String(v)], [tr('block.total'), formatChartValue(categoryTotals[i] ?? 0, categoryFractionDigits[i] ?? 0)]] : [[label, String(v)]])}
+                          onMouseEnter={event => show(event, rows)}
+                          onMouseMove={event => show(event, rows)}
+                          onFocus={event => { setActiveIdx(idx); showForElement(event.currentTarget, rows) }}
+                          onBlur={hide}
+                          onKeyDown={event => { if (event.key === 'Escape') { hide(); return } roving.onKeyDown(event) }}
                         />
                       </div>
                     )
@@ -795,6 +846,7 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
         </div>
         {legend}
         <ChartTip tip={tip} />
+        <ChartDataSummary id={summaryId} items={summaryItems} />
       </div>
     )
   }
@@ -810,7 +862,7 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
   const zero = pct(0)
   const summary = tr('block.chart.barsSummary', { count: labels.length, max: formatTick(Math.max(...flat, 0)) })
   return (
-    <div className={css.chart} data-genui-chart="bars" role="img" aria-label={summary} onMouseLeave={hide}>
+    <div className={css.chart} data-genui-chart="bars" role="img" aria-label={summary} aria-describedby={summaryId} onMouseLeave={hide}>
       <ChartTip tip={tip} />
       <div className={css.chartBody}>
         <YAxis ticks={ticks} lo={lo} span={span} />
@@ -832,6 +884,7 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
                       {grouped.map((entry, si) => {
                         const raw = seriesValues[si]?.[i]
                         if (raw === null || raw === undefined) return null
+                        const idx = itemIdx++
                         const v = Math.max(0, raw)
                         const total = categoryTotals[i] ?? 0
                         const segHeight = total === 0 ? 0 : (v / total) * pct(total)
@@ -839,10 +892,17 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
                         return (
                           <div
                             key={si}
+                            id={itemId(idx)}
+                            tabIndex={roving.getTabIndex(idx)}
                             className={css.stackSeg}
+                            data-genui-chart-item=""
+                            aria-label={`${label}, ${entry.label}: ${raw}`}
                             style={{ height: total === 0 ? '0%' : `${(v / total) * 100}%`, background: colors[si] }}
                             onMouseEnter={event => show(event, rows)}
                             onMouseMove={event => show(event, rows)}
+                            onFocus={event => { setActiveIdx(idx); showForElement(event.currentTarget, rows) }}
+                            onBlur={hide}
+                            onKeyDown={event => { if (event.key === 'Escape') { hide(); return } roving.onKeyDown(event) }}
                           >
                             {segHeight >= 11 && <span className={css.stackValue}>{raw}</span>}
                           </div>
@@ -857,18 +917,27 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
                     {grouped.map((entry, si) => {
                       const value = seriesValues[si]?.[i]
                       if (value === null || value === undefined) return <div key={si} className={css.groupedBar} />
+                      const idx = itemIdx++
                       const v = value
+                      const rows: TipRow[] = [[entry.label, String(value)], [tr('block.total'), formatChartValue(categoryTotals[i] ?? 0, categoryFractionDigits[i] ?? 0)]]
                       return (
                         <div key={si} className={css.groupedBar}>
                           {showValues && <span className={css.groupValue}>{String(value)}</span>}
                           <div
+                            id={itemId(idx)}
+                            tabIndex={roving.getTabIndex(idx)}
                             className={css.groupedFill}
+                            data-genui-chart-item=""
+                            aria-label={`${label}, ${entry.label}: ${value}`}
                             style={{
                               height: `${Math.max(0, pct(Math.max(0, v)))}%`,
                               background: colors[si],
                             }}
-                            onMouseEnter={event => show(event, [[entry.label, String(value)], [tr('block.total'), formatChartValue(categoryTotals[i] ?? 0, categoryFractionDigits[i] ?? 0)]])}
-                            onMouseMove={event => show(event, [[entry.label, String(value)], [tr('block.total'), formatChartValue(categoryTotals[i] ?? 0, categoryFractionDigits[i] ?? 0)]])}
+                            onMouseEnter={event => show(event, rows)}
+                            onMouseMove={event => show(event, rows)}
+                            onFocus={event => { setActiveIdx(idx); showForElement(event.currentTarget, rows) }}
+                            onBlur={hide}
+                            onKeyDown={event => { if (event.key === 'Escape') { hide(); return } roving.onKeyDown(event) }}
                           />
                         </div>
                       )
@@ -876,24 +945,33 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
                   </div>
                 )
                 : (() => {
+                  const idx = itemIdx++
                   const v = seriesValues[0]![i] ?? 0
                   const top = Math.max(pct(v), zero)
                   const bottom = Math.min(pct(v), zero)
+                  const rows: TipRow[] = [[label, String(data[i]?.value ?? '')]]
                   return (
                     <>
                       {showValues && (
                         <span className={css.barValue} style={{ bottom: `calc(${top}% + 4px)` }}>{String(data[i]?.value ?? '')}</span>
                       )}
                       <div
+                        id={itemId(idx)}
+                        tabIndex={roving.getTabIndex(idx)}
                         className={css.barFill}
+                        data-genui-chart-item=""
+                        aria-label={`${label}: ${String(data[i]?.value ?? '')}`}
                         style={{
                           bottom: `${bottom}%`,
                           height: `${Math.max(top - bottom, 0.6)}%`,
                           ...(v < 0 ? { borderRadius: '0 0 5px 5px' } : {}),
                           ...(data[i]?.color !== undefined ? { background: data[i]!.color } : {}),
                         }}
-                        onMouseEnter={event => show(event, [[label, String(data[i]?.value ?? '')]])}
-                        onMouseMove={event => show(event, [[label, String(data[i]?.value ?? '')]])}
+                        onMouseEnter={event => show(event, rows)}
+                        onMouseMove={event => show(event, rows)}
+                        onFocus={event => { setActiveIdx(idx); showForElement(event.currentTarget, rows) }}
+                        onBlur={hide}
+                        onKeyDown={event => { if (event.key === 'Escape') { hide(); return } roving.onKeyDown(event) }}
                       />
                     </>
                   )
@@ -915,6 +993,7 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
           ))}
         </div>
       )}
+      <ChartDataSummary id={summaryId} items={summaryItems} />
     </div>
   )
 })
@@ -924,7 +1003,7 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
 export const LineChartNode = memo(function LineChartNode({ chart }: { chart: GenuiChart }) {
   useT()
   const [ref, measured] = useMeasuredWidth()
-  const { tip, show, hide } = useChartTip()
+  const { tip, show, showForElement, hide } = useChartTip()
   const gradientId = `genui-line-${useId().replace(/:/g, '')}`
   const grouped = chart.series !== undefined && chart.series.length > 0
     ? chart.series.slice(0, GENUI_LIMITS.maxPlotSeries)
@@ -977,8 +1056,26 @@ export const LineChartNode = memo(function LineChartNode({ chart }: { chart: Gen
     min: formatTick(Math.min(...flat, 0)),
     max: formatTick(Math.max(...flat, 0)),
   })
+  const summaryId = `${gradientId}-summary`
+  const dotCount = seriesValues.reduce((acc, values) => acc + values.filter(v => v !== null).length, 0)
+  const [activeDot, setActiveDot] = useState(0)
+  const dotId = useCallback((idx: number) => `${gradientId}-dot-${idx}`, [gradientId])
+  const roving = useRovingTabIndex({
+    count: dotCount,
+    activeIndex: activeDot,
+    onSelect: setActiveDot,
+    orientation: 'both',
+    getItemId: dotId,
+  })
+  const summaryItems = useMemo(() => labels.map((label, i) => ({
+    label,
+    value: multi
+      ? grouped!.map((g, si) => `${g.label}: ${seriesValues[si]?.[i] ?? '—'}`).join(', ')
+      : String(seriesValues[0]?.[i] ?? ''),
+  })), [labels, multi, grouped, seriesValues])
+  let dotIdx = 0
   return (
-    <div className={css.lineChart} data-genui-chart="line" data-genui-line ref={ref} role="img" aria-label={summary} onMouseLeave={hide}>
+    <div className={css.lineChart} data-genui-chart="line" data-genui-line ref={ref} role="img" aria-label={summary} aria-describedby={summaryId} onMouseLeave={hide}>
       <ChartTip tip={tip} />
       <svg width="100%" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
         <defs>
@@ -1000,19 +1097,27 @@ export const LineChartNode = memo(function LineChartNode({ chart }: { chart: Gen
         {paths.map((d, si) => <path key={si} d={d} className={css.linePath} style={{ stroke: colors[si] }} />)}
         {seriesValues.map((values, si) => values.map((v, i) => {
           if (v === null) return null
+          const idx = dotIdx++
           const rows: TipRow[] = multi
             ? [[grouped![si]!.label, String(v)], [tr('block.chart.node'), labels[i] ?? '']]
             : [[labels[i] ?? '', String(v)]]
           return (
             <circle
               key={`${si}-${i}`}
+              id={dotId(idx)}
+              tabIndex={roving.getTabIndex(idx)}
               cx={x(i)}
               cy={y(v)}
               r={multi ? 3 : 3.5}
               className={css.lineDot}
+              data-genui-chart-item=""
+              aria-label={multi ? `${grouped![si]!.label}, ${labels[i] ?? ''}: ${v}` : `${labels[i] ?? ''}: ${v}`}
               style={{ fill: colors[si] }}
               onMouseEnter={event => show(event, rows)}
               onMouseMove={event => show(event, rows)}
+              onFocus={event => { setActiveDot(idx); showForElement(event.currentTarget, rows) }}
+              onBlur={hide}
+              onKeyDown={event => { if (event.key === 'Escape') { hide(); return } roving.onKeyDown(event) }}
             />
           )
         }))}
@@ -1032,6 +1137,7 @@ export const LineChartNode = memo(function LineChartNode({ chart }: { chart: Gen
           ))}
         </div>
       )}
+      <ChartDataSummary id={summaryId} items={summaryItems} />
     </div>
   )
 })
@@ -1040,7 +1146,7 @@ export const LineChartNode = memo(function LineChartNode({ chart }: { chart: Gen
  *  slice's value AND percentage (the old legend was unstyled text). */
 export const DonutNode = memo(function DonutNode({ chart }: { chart: GenuiChart }) {
   useT()
-  const { tip, show, hide } = useChartTip()
+  const { tip, show, showForElement, hide } = useChartTip()
   const data = chart.data.slice(0, GENUI_LIMITS.maxChartPoints)
   const clamped = data.map(d => ({ ...d, v: Math.max(0, Number(d.value) || 0) }))
   const total = clamped.reduce((s, d) => s + d.v, 0) || 1
@@ -1054,30 +1160,53 @@ export const DonutNode = memo(function DonutNode({ chart }: { chart: GenuiChart 
   const SIZE = 160
   const C = 2 * Math.PI * R
   let offset = 0
+  const donutUid = useId().replace(/:/g, '')
+  const summaryId = `genui-donut-summary-${donutUid}`
   const summary = tr('block.chart.donutSummary', { count: clamped.length, total: totalText })
+  const [activeSlice, setActiveSlice] = useState(0)
+  const sliceId = useCallback((idx: number) => `genui-donut-slice-${donutUid}-${idx}`, [donutUid])
+  const roving = useRovingTabIndex({
+    count: clamped.length,
+    activeIndex: activeSlice,
+    onSelect: setActiveSlice,
+    orientation: 'both',
+    getItemId: sliceId,
+  })
+  const summaryItems = useMemo(() => clamped.map(d => ({
+    label: d.label,
+    value: `${String(d.value)} (${(d.v / total * 100).toFixed(1)}%)`,
+  })), [clamped, total])
   return (
-    <div className={css.donut} data-genui-chart="donut" data-genui-donut role="img" aria-label={summary} onMouseLeave={hide}>
+    <div className={css.donut} data-genui-chart="donut" data-genui-donut role="img" aria-label={summary} aria-describedby={summaryId} onMouseLeave={hide}>
       <ChartTip tip={tip} />
       <svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`}>
         <circle cx={SIZE / 2} cy={SIZE / 2} r={R} fill="none" strokeWidth={STROKE} className={css.donutTrack} />
         {clamped.map((d, i) => {
           const frac = d.v / total
           const len = frac * C
+          const rows: TipRow[] = [[d.label, `${String(d.value)} · ${(frac * 100).toFixed(1)}%`]]
           const el = (
             <circle
               key={i}
+              id={sliceId(i)}
+              tabIndex={roving.getTabIndex(i)}
               cx={SIZE / 2}
               cy={SIZE / 2}
               r={R}
               fill="none"
               strokeWidth={STROKE}
               className={css.donutSeg}
+              data-genui-chart-item=""
+              aria-label={`${d.label}: ${String(d.value)} (${(frac * 100).toFixed(1)}%)`}
               style={{ stroke: seriesColor(i, data.length, d.color, chart.palette) ?? 'var(--dsw-alias-state-business-primary, #4f8ef7)' }}
               strokeDasharray={`${len} ${C - len}`}
               strokeDashoffset={-offset}
               transform={`rotate(-90 ${SIZE / 2} ${SIZE / 2})`}
-              onMouseEnter={event => show(event, [[d.label, `${String(d.value)} · ${(frac * 100).toFixed(1)}%`]])}
-              onMouseMove={event => show(event, [[d.label, `${String(d.value)} · ${(frac * 100).toFixed(1)}%`]])}
+              onMouseEnter={event => show(event, rows)}
+              onMouseMove={event => show(event, rows)}
+              onFocus={event => { setActiveSlice(i); showForElement(event.currentTarget, rows) }}
+              onBlur={hide}
+              onKeyDown={event => { if (event.key === 'Escape') { hide(); return } roving.onKeyDown(event) }}
             />
           )
           offset += len
@@ -1095,6 +1224,7 @@ export const DonutNode = memo(function DonutNode({ chart }: { chart: GenuiChart 
           </span>
         ))}
       </div>
+      <ChartDataSummary id={summaryId} items={summaryItems} />
     </div>
   )
 })

@@ -38,6 +38,9 @@ import css from './GenuiBlock.module.css'
 /** Resize bounds for the panel body, in px. */
 const PANEL_HEIGHT_MIN = 120
 const PANEL_HEIGHT_MAX = 600
+const PANEL_HEIGHT_DEFAULT = 360
+const PANEL_HEIGHT_STEP = 24
+const PANEL_HEIGHT_PAGE_STEP = 80
 
 /** First-panel hint dismissal flag (module-level localStorage key):
  *  shown once beside the first rendered spec, never again. */
@@ -178,8 +181,44 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
     handle.addEventListener('pointercancel', onUp)
   }, [bodyHeight])
 
+  const clampHeight = useCallback(
+    (next: number): number => Math.min(PANEL_HEIGHT_MAX, Math.max(PANEL_HEIGHT_MIN, Math.round(next))),
+    [],
+  )
+  const currentHeight = bodyHeight ?? PANEL_HEIGHT_DEFAULT
+  const stepHeight = useCallback((delta: number) => {
+    setBodyHeight(prev => clampHeight((prev ?? PANEL_HEIGHT_DEFAULT) + delta))
+  }, [clampHeight])
+
+  const onResizeKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? PANEL_HEIGHT_PAGE_STEP : PANEL_HEIGHT_STEP
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      stepHeight(step)
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      stepHeight(-step)
+    } else if (e.key === 'PageUp') {
+      e.preventDefault()
+      stepHeight(PANEL_HEIGHT_PAGE_STEP)
+    } else if (e.key === 'PageDown') {
+      e.preventDefault()
+      stepHeight(-PANEL_HEIGHT_PAGE_STEP)
+    } else if (e.key === 'Home') {
+      e.preventDefault()
+      setBodyHeight(PANEL_HEIGHT_MIN)
+    } else if (e.key === 'End') {
+      e.preventDefault()
+      setBodyHeight(PANEL_HEIGHT_MAX)
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      setBodyHeight(PANEL_HEIGHT_DEFAULT)
+    }
+  }, [stepHeight])
+
   if (!hasSpec) return null
 
+  const heightPercent = Math.round(((currentHeight - PANEL_HEIGHT_MIN) / (PANEL_HEIGHT_MAX - PANEL_HEIGHT_MIN)) * 100)
   const showFlash = (text: string): void => {
     setFlash(text)
     window.clearTimeout(flashTimer.current)
@@ -188,16 +227,22 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
 
   return (
     <div className={css.panel} data-genui-panel>
-      {/* Resize grip on the panel's TOP EDGE (above the header): the drag
+      {/* Resize grip on the panel's TOP edge (above the header): the drag
           target the user described — the outermost top border, not a strip
           under the title. */}
       {!collapsed && (
         <div
           role="separator"
+          tabIndex={0}
           aria-orientation="horizontal"
           aria-label={t('panel.resize.aria')}
+          aria-valuenow={currentHeight}
+          aria-valuemin={PANEL_HEIGHT_MIN}
+          aria-valuemax={PANEL_HEIGHT_MAX}
+          aria-valuetext={t('panel.resize.value', { height: currentHeight, percent: heightPercent })}
           className={`${css.panelResizeHandle}${resizing ? ` ${css.panelResizeHandleActive}` : ''}`}
           onPointerDown={startResize}
+          onKeyDown={onResizeKeyDown}
         />
       )}
       <div className={css.panelHeader}>
@@ -216,12 +261,37 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
             </svg>
           </span>
         </button>
+        {!collapsed && (
+          <div className={css.panelResizeBtns}>
+            <button
+              type="button"
+              className={css.panelResizeBtn}
+              aria-label={t('panel.resize.decrease')}
+              title={t('panel.resize.decrease')}
+              disabled={currentHeight <= PANEL_HEIGHT_MIN}
+              onClick={() => stepHeight(-PANEL_HEIGHT_PAGE_STEP)}
+            >
+              <span aria-hidden="true">−</span>
+            </button>
+            <button
+              type="button"
+              className={css.panelResizeBtn}
+              aria-label={t('panel.resize.increase')}
+              title={t('panel.resize.increase')}
+              disabled={currentHeight >= PANEL_HEIGHT_MAX}
+              onClick={() => stepHeight(PANEL_HEIGHT_PAGE_STEP)}
+            >
+              <span aria-hidden="true">+</span>
+            </button>
+          </div>
+        )}
         {/* Template center (0.9.4): one button — the discovery surface for
             new users and a quick-start entry for everyone. */}
         <button
           type="button"
           className={`${css.panelTpl}${drawer === 'templates' ? ` ${css.panelTplActive}` : ''}`}
           aria-label={t('panel.templates.aria')}
+          aria-expanded={!collapsed && drawer === 'templates'}
           title={t('panel.templates.title')}
           onClick={() => { if (drawer !== 'templates') track('template.open'); setCollapsed(false); setDrawer(d => (d === 'templates' ? null : 'templates')) }}
         >
@@ -233,6 +303,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
           type="button"
           className={`${css.panelTpl}${drawer === 'achievements' ? ` ${css.panelTplActive}` : ''}`}
           aria-label={t('panel.achievements.aria')}
+          aria-expanded={!collapsed && drawer === 'achievements'}
           title={t('panel.achievements.title')}
           onClick={() => { if (drawer !== 'achievements') track('achievements.open'); setCollapsed(false); setDrawer(d => (d === 'achievements' ? null : 'achievements')) }}
         >
