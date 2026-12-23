@@ -28,11 +28,17 @@ import { isTableDetailReachable, tableRowsForDetails } from './table-details.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
 
+/** 最大组合条件嵌套深度（0 为顶层原子条件，最多允许 3 层嵌套）。 */
+export const MAX_WHEN_DEPTH = 3
+/** 单个 when/enableWhen 允许包含的原子条件上限。 */
+export const MAX_WHEN_ATOMS = 8
+
 /** The slice of block state a condition can read. */
 export interface ConditionState {
   fields: Readonly<Record<string, string>>
   answers: Readonly<Record<string, string>>
   multiAnswers: Readonly<Record<string, string[]>>
+  computed?: Readonly<Record<string, number>>
   conditionHidden?: ReadonlySet<string>
 }
 
@@ -43,7 +49,13 @@ function readValue(field: string, state: ConditionState): string | readonly stri
   if (inFields !== undefined) return inFields
   const multi = Object.hasOwn(state.multiAnswers, field) ? state.multiAnswers[field] : undefined
   if (multi !== undefined) return multi
-  return Object.hasOwn(state.answers, field) ? state.answers[field] : undefined
+  const inAnswers = Object.hasOwn(state.answers, field) ? state.answers[field] : undefined
+  if (inAnswers !== undefined) return inAnswers
+  if (state.computed !== undefined && Object.hasOwn(state.computed, field)) {
+    const computedValue = state.computed[field]
+    if (computedValue !== undefined && Number.isFinite(computedValue)) return String(computedValue)
+  }
+  return undefined
 }
 
 function asNumbers(left: unknown, right: unknown): [number, number] | undefined {
@@ -60,13 +72,60 @@ function isBlank(value: string | readonly string[] | undefined): boolean {
   return value.length === 0
 }
 
-/**
- * Evaluate one condition against block state.
- * @param when - the condition carried by a node.
- * @param state - current field/answer state.
- * @returns true when the node should render.
- */
-export function evaluateWhen(when: GenuiWhen, state: ConditionState): boolean {
+/** 递归提取条件树中引用的全部字段名与诊断路径。 */
+export function extractWhenFields(
+  when: GenuiWhen,
+  basePath = 'when',
+  depth = 0,
+): Array<{ field: string; path: string }> {
+  if (depth > MAX_WHEN_DEPTH + 1 || when === null || typeof when !== 'object') return []
+  if ('and' in when && Array.isArray(when.and)) {
+    return when.and.flatMap((child, index) => extractWhenFields(child, `${basePath}.and[${index}]`, depth + 1))
+  }
+  if ('all' in when && Array.isArray(when.all)) {
+    return when.all.flatMap((child, index) => extractWhenFields(child, `${basePath}.all[${index}]`, depth + 1))
+  }
+  if ('or' in when && Array.isArray(when.or)) {
+    return when.or.flatMap((child, index) => extractWhenFields(child, `${basePath}.or[${index}]`, depth + 1))
+  }
+  if ('any' in when && Array.isArray(when.any)) {
+    return when.any.flatMap((child, index) => extractWhenFields(child, `${basePath}.any[${index}]`, depth + 1))
+  }
+  if ('not' in when && when.not !== null && typeof when.not === 'object') {
+    return extractWhenFields(when.not, `${basePath}.not`, depth + 1)
+  }
+  if ('field' in when && typeof when.field === 'string') {
+    return [{ field: when.field, path: `${basePath}.field` }]
+  }
+  return []
+}
+
+function evaluateWhenNode(
+  when: GenuiWhen,
+  state: ConditionState,
+  depth: number,
+  budget: { atoms: number },
+): boolean {
+  if (depth > MAX_WHEN_DEPTH || when === null || typeof when !== 'object') return false
+  if ('and' in when && Array.isArray(when.and)) {
+    return when.and.length > 0 && when.and.every(child => evaluateWhenNode(child, state, depth + 1, budget))
+  }
+  if ('all' in when && Array.isArray(when.all)) {
+    return when.all.length > 0 && when.all.every(child => evaluateWhenNode(child, state, depth + 1, budget))
+  }
+  if ('or' in when && Array.isArray(when.or)) {
+    return when.or.length > 0 && when.or.some(child => evaluateWhenNode(child, state, depth + 1, budget))
+  }
+  if ('any' in when && Array.isArray(when.any)) {
+    return when.any.length > 0 && when.any.some(child => evaluateWhenNode(child, state, depth + 1, budget))
+  }
+  if ('not' in when && when.not !== null && typeof when.not === 'object') {
+    return !evaluateWhenNode(when.not, state, depth + 1, budget)
+  }
+  if (!('field' in when) || typeof when.field !== 'string') return false
+  budget.atoms += 1
+  if (budget.atoms > MAX_WHEN_ATOMS) return false
+
   const actual = readValue(when.field, state)
 
   switch (when.op) {
@@ -113,6 +172,16 @@ export function evaluateWhen(when: GenuiWhen, state: ConditionState): boolean {
     default:
       return false
   }
+}
+
+/**
+ * Evaluate one condition (atomic or compound and/or/not) against block state.
+ * @param when - the condition carried by a node.
+ * @param state - current field/answer/computed state.
+ * @returns true when the node should render.
+ */
+export function evaluateWhen(when: GenuiWhen, state: ConditionState): boolean {
+  return evaluateWhenNode(when, state, 0, { atoms: 0 })
 }
 
 /** A node that can carry an identity a submit collects by. */

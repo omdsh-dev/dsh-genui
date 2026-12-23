@@ -86,7 +86,16 @@ export const KeyValueNode = memo(function KeyValueNode({ node }: { node: GenuiKe
 export const PlotNode = memo(function PlotNode({ plot }: { plot: GenuiPlot }) {
   const series = useMemo(
     () => plot.series.slice(0, GENUI_LIMITS.maxPlotSeries)
-      .map(s => ({ expr: s.expr, label: s.label, color: s.color, kind: s.kind, params: s.params })),
+      .map(s => ({
+        expr: s.expr,
+        label: s.label,
+        color: s.color,
+        kind: s.kind,
+        params: s.params?.map(p => ({
+          ...p,
+          value: typeof p.value === 'number' && Number.isFinite(p.value) ? p.value : 0,
+        })),
+      })),
     [plot],
   )
   return (

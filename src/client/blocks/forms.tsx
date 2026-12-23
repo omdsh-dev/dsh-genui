@@ -223,10 +223,29 @@ export function SubmitNode({ node, onAction, answers }: {
   )
 }
 
-/** Switch: toggle with local state. */
-export function SwitchNode({ node, onAction }: { node: GenuiSwitch; onAction?: GenuiBlockProps['onAction'] }) {
-  const [on, setOn] = useState(node.checked === true)
+/** Switch: toggle with local state; when `id` is set, syncs `'true'`/`'false'` into shared block fields. */
+export function SwitchNode({ node, onAction, answers }: {
+  node: GenuiSwitch
+  onAction?: GenuiBlockProps['onAction']
+  answers?: AnswersState | undefined
+}) {
+  const id = node.id
+  const restored = id !== undefined && answers?.fields !== undefined && Object.hasOwn(answers.fields, id)
+    ? answers.fields[id]
+    : undefined
+  const initial = restored === 'true' ? true : restored === 'false' ? false : node.checked === true
+  const [localOn, setLocalOn] = useState(initial)
+  const on = id !== undefined && answers !== undefined && Object.hasOwn(answers.fields, id)
+    ? answers.fields[id] === 'true'
+    : localOn
   const action = node.action
+  const mounted = useRef(false)
+  useEffect(() => {
+    if (mounted.current) return
+    mounted.current = true
+    if (id !== undefined && restored === undefined) answers?.setField(id, initial ? 'true' : 'false')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   return (
     <label className={css.switchRow}>
       <span className={css.switchLabel}>{renderInline(node.label, false)}</span>
@@ -237,8 +256,11 @@ export function SwitchNode({ node, onAction }: { node: GenuiSwitch; onAction?: G
         className={`${css.switch} ${on ? css.switchOn : ''}`}
         onClick={() => {
           const next = !on
-          setOn(next)
-          if (action !== undefined && onAction !== undefined) onAction(action, { type: 'switch', checked: next })
+          setLocalOn(next)
+          if (id !== undefined) answers?.setField(id, next ? 'true' : 'false')
+          if (action !== undefined && onAction !== undefined) {
+            onAction(action, { type: 'switch', checked: next, ...(id !== undefined ? { id } : {}) })
+          }
         }}
       >
         <span className={css.switchKnob} />

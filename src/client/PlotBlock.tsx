@@ -10,7 +10,7 @@
  */
 import { renderInline } from './inline.ts'
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
-import { sampleExpr } from './safe-math.ts'
+import { compileMathExprProgram, sampleExpr } from './safe-math.ts'
 import css from './PlotBlock.module.css'
 import { useT } from './i18n/index.ts'
 
@@ -177,6 +177,44 @@ export const PlotBlock = memo(function PlotBlock({
   // falls back to the param's declared default at render time. This makes
   // remounts during slider drags crash-proof.
   const [params, setParams] = useState<Record<string, number>>(() => ({}))
+  const [hoverX, setHoverX] = useState<number | null>(null)
+
+  // Sync external parameter updates (e.g. from `$computed` bindings): when a
+  // prop param's value changes, drop any stale local slider override for that
+  // key so the curve and slider immediately reflect the new computed value.
+  const prevPropParamsRef = useRef<Record<string, number>>({})
+  const propParamSignature = series
+    .flatMap((s, si) => (s.params ?? []).map(p => (p !== null && p !== undefined ? `${si}:${p.name}=${p.value}` : '')))
+    .join('|')
+  useEffect(() => {
+    const prev = prevPropParamsRef.current
+    const next: Record<string, number> = {}
+    const changedKeys: string[] = []
+    for (const [si, s] of series.entries()) {
+      for (const p of s.params ?? []) {
+        if (p === null || p === undefined) continue
+        const key = `${si}:${p.name}`
+        next[key] = p.value
+        if (Object.hasOwn(prev, key) && prev[key] !== p.value) {
+          changedKeys.push(key)
+        }
+      }
+    }
+    prevPropParamsRef.current = next
+    if (changedKeys.length > 0) {
+      setParams(current => {
+        let mutated = false
+        const updated = { ...current }
+        for (const key of changedKeys) {
+          if (Object.hasOwn(updated, key)) {
+            delete updated[key]
+            mutated = true
+          }
+        }
+        return mutated ? updated : current
+      })
+    }
+  }, [propParamSignature, series])
 
   // Animation: pick the first parameter that declares animateTo. A play/pause
   // button drives it from its current value to animateTo over durationMs
@@ -258,6 +296,7 @@ export const PlotBlock = memo(function PlotBlock({
     const pts = sampleExpr(s.expr, xMin, xMax, SAMPLES, p)
     return {
       series: s,
+      paramValues: p,
       points: pts.map(([x, y]) => `${toX(x).toFixed(2)},${toY(y).toFixed(2)}`).join(' '),
     }
   })
@@ -266,6 +305,22 @@ export const PlotBlock = memo(function PlotBlock({
   const yTicks = niceTicks(lo, hi)
   const hasData = sampled.some(p => p.points.length > 1)
   const hasValidRange = Number.isFinite(xMin) && Number.isFinite(xMax) && xMax > xMin && Number.isFinite(hi) && Number.isFinite(lo) && hi > lo
+
+  const hoverReadout = (() => {
+    if (hoverX === null || !hasData || !hasValidRange || !Number.isFinite(hoverX)) return null
+    const cx = toX(hoverX)
+    if (cx < PAD_L - 0.5 || cx > WIDTH - PAD_R + 0.5) return null
+    const values = sampled.map(({ series: s, paramValues }, i) => {
+      const compiled = compileMathExprProgram(s.expr, { vars: paramValues })
+      const y = compiled === null ? NaN : compiled.evaluateWithVars(paramValues, hoverX)
+      const color = seriesColor(i, sampled.length, s.color) ?? 'var(--dsw-alias-state-business-primary, #4f8ef7)'
+      const finite = Number.isFinite(y)
+      const cy = finite ? toY(y) : NaN
+      const inPlot = finite && cy >= PAD_T && cy <= HEIGHT - PAD_B
+      return { label: s.label ?? s.expr, color, y, cy, finite, inPlot }
+    })
+    return { x: hoverX, cx, values }
+  })()
 
   // v2.9 draw shapes: line (polyline), area (fill to the locked baseline),
   // scatter (dots only). Colors stay on the shared categorical palette.
@@ -298,24 +353,38 @@ export const PlotBlock = memo(function PlotBlock({
   // window only; the y range stays locked so parameter changes stay visible.
   const onPointerDown = (e: React.PointerEvent): void => {
     dragRef.current = { startX: e.clientX, startY: e.clientY, xMin, xMax }
+    setHoverX(null)
     ;(e.target as Element).setPointerCapture?.(e.pointerId)
   }
   const onPointerMove = (e: React.PointerEvent): void => {
     const d = dragRef.current
-    if (d === null) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    if (!Number.isFinite(rect.width) || rect.width <= 0) return
+    if (d === null) {
+      const svgX = ((e.clientX - rect.left) / rect.width) * WIDTH
+      if (svgX >= PAD_L && svgX <= WIDTH - PAD_R) {
+        setHoverX(fromX(svgX))
+      } else {
+        setHoverX(null)
+      }
+      return
+    }
     // A few pixels of slack: a plain click or a text-selection drag must not
     // shift the domain.
     if (Math.abs(e.clientX - d.startX) < 4) return
+    setHoverX(null)
     // Pointer coordinates are CSS pixels, while plotW is in SVG viewBox
     // units. Use the SVG surface (not the event's curve/tick target) so
     // responsive plots track the pointer at both wide and narrow widths.
-    const width = e.currentTarget.getBoundingClientRect().width
-    if (!Number.isFinite(width) || width <= 0) return
     const span = d.xMax - d.xMin
-    const dx = (((d.startX - e.clientX) * WIDTH / width) / plotW) * span
+    const dx = (((d.startX - e.clientX) * WIDTH / rect.width) / plotW) * span
     setView(prev => ({ xMin: d.xMin + dx, xMax: d.xMax + dx, yMin: prev.yMin, yMax: prev.yMax }))
   }
   const onPointerUp = (): void => { dragRef.current = null }
+  const onPointerLeave = (): void => {
+    dragRef.current = null
+    setHoverX(null)
+  }
 
   // Wheel-to-zoom must not scroll the enclosing dialog (#63): React attaches
   // onWheel as a passive listener, where preventDefault() is ignored and the
@@ -384,7 +453,7 @@ export const PlotBlock = memo(function PlotBlock({
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onPointerLeave={onPointerUp}
+          onPointerLeave={onPointerLeave}
         >
           {/* y grid */}
           {yTicks.map(t => (
@@ -405,10 +474,46 @@ export const PlotBlock = memo(function PlotBlock({
           <line x1={PAD_L} x2={PAD_L} y1={PAD_T} y2={HEIGHT - PAD_B} className={css.axis} />
           {/* series */}
           {sampled.map(({ series: s, points }, i) => renderSeries(s, i, points))}
+          {/* hover crosshair & highlight dots */}
+          {hoverReadout !== null && (
+            <g data-genui-plot-crosshair>
+              <line
+                x1={hoverReadout.cx}
+                x2={hoverReadout.cx}
+                y1={PAD_T}
+                y2={HEIGHT - PAD_B}
+                className={css.crosshair}
+              />
+              {hoverReadout.values.map((item, i) => (
+                item.inPlot ? (
+                  <circle
+                    key={i}
+                    cx={hoverReadout.cx}
+                    cy={item.cy}
+                    r={3.5}
+                    className={css.hoverDot}
+                    style={{ fill: item.color }}
+                  />
+                ) : null
+              ))}
+            </g>
+          )}
         </svg>
       ) : (
         <div className={css.empty}>
           {series.map((s, i) => <div key={i} className={css.emptyRow}>{t('plot.cannotDraw', { expr: s.expr })}</div>)}
+        </div>
+      )}
+      {hoverReadout !== null && (
+        <div className={css.readout} data-genui-plot-readout>
+          <span className={css.readoutX}>x = {formatTick(hoverReadout.x)}</span>
+          {hoverReadout.values.map((item, i) => (
+            <span key={i} className={css.readoutItem}>
+              <span className={css.readoutDot} style={{ background: item.color }} />
+              {sampled.length > 1 ? `${item.label}: ` : 'y = '}
+              {item.finite ? formatTick(item.y) : '—'}
+            </span>
+          ))}
         </div>
       )}
       {hasParams && (

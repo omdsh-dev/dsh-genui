@@ -12,7 +12,7 @@
  * @module @changfenhuang/dsh-genui/client/EChartNode
  */
 import { renderInline } from './inline.ts'
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import css from './GenuiBlock.module.css'
 import { createChart as lazyCreateChart, type EChartsInstance } from './echarts-lazy.ts'
 import { echartEngineFor } from './echarts-engine.ts'
@@ -477,7 +477,7 @@ function themeAwareOption(node: GenuiEChart, el: HTMLElement | null, change?: 'f
   }, change !== undefined)
 }
 
-export function EChartNode({ node }: { node: GenuiEChart }) {
+export const EChartNode = memo(function EChartNode({ node }: { node: GenuiEChart }) {
   const t = useT()
   const ref = useRef<HTMLDivElement | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -569,4 +569,4 @@ export function EChartNode({ node }: { node: GenuiEChart }) {
       {status === 'loading' && <div className={css.echartHint}>{t('echart.loading')}</div>}
     </div>
   )
-}
+})

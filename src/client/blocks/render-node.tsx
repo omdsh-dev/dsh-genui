@@ -639,7 +639,7 @@ function renderNodeBody(
     case 'code': return <CodeNode key={key} node={node} />
     case 'radio': return <RadioNode key={JSON.stringify([path, node.group, answers?.round ?? 0])} node={node} onAction={onAction} answers={answers} />
     case 'submit': return <SubmitNode key={key} node={node} onAction={onAction} answers={answers} />
-    case 'switch': return <SwitchNode key={key} node={node} onAction={onAction} />
+    case 'switch': return <SwitchNode key={node.id !== undefined ? JSON.stringify([path, node.id]) : key} node={node} onAction={onAction} answers={answers} />
     case 'slider': return <SliderNode key={JSON.stringify([path, node.id])} node={node} onAction={onAction} answers={answers} />
     case 'textarea': return <TextareaNode key={JSON.stringify([path, node.id])} node={node} onAction={onAction} answers={answers} />
     case 'accordion': return <AccordionNode key={key} node={node} onAction={onAction} depth={depth + 1} answers={answers} path={path} />

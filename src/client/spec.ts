@@ -25,13 +25,21 @@ export type GenuiWhenOp = typeof WHEN_OPS[number]
  * `submit` payload — a hidden field must never submit a stale value the reader
  * cannot see.
  */
-export interface GenuiWhen {
-  /** 要读取的字段 ID 或答案组名。 */
+export interface GenuiWhenAtom {
+  /** 要读取的字段 ID、答案组名或计算字段 ID。 */
   field: string
   op: GenuiWhenOp
   /** Comparison target: a scalar for eq/neq/gt/…, a list for in/not-in. */
   value?: string | number | boolean | (string | number)[]
 }
+
+export type GenuiWhen =
+  | GenuiWhenAtom
+  | { and: GenuiWhen[] }
+  | { or: GenuiWhen[] }
+  | { not: GenuiWhen }
+  | { all: GenuiWhen[] }
+  | { any: GenuiWhen[] }
 
 export interface GenuiLayoutHints {
   span?: number
@@ -369,6 +377,8 @@ export interface GenuiSegmentedControl {
   value?: string
   id?: string
   action?: string
+  /** 可选：将选项文本映射为有限数值，供 `computed` 公式读取。 */
+  numericValues?: Record<string, number>
 }
 
 /** 保存计算后复选框显示文案对应的运行时身份。 */
@@ -506,6 +516,8 @@ export interface GenuiChoices {
   answer?: number | string
   /** Per-question explanation shown after local grading. */
   explanation?: string
+  /** 可选：将选项标签映射为有限数值，供单选模式下 `computed` 公式读取。 */
+  numericValues?: Record<string, number>
 }
 
 /**
@@ -594,7 +606,7 @@ export interface GenuiStat {
 
 export interface GenuiProgress {
   type: 'progress'
-  value: number
+  value: number | GenuiComputedRef
   label?: string
   valueLabel?: string
   /** `bar` (default) draws a track; `ring` draws a circular gauge. */
@@ -841,7 +853,7 @@ export interface GenuiPlotSeries {
   /** v2: adjustable parameters (e.g. {a: 2} in "a*sin(x)") — one slider each, live re-render. */
   params?: Array<{
     name: string
-    value: number
+    value: number | GenuiComputedRef
     min?: number
     max?: number
     step?: number
@@ -940,6 +952,8 @@ export interface GenuiRadio {
   answer?: number | string
   /** v2.6: per-question explanation shown after local grading. */
   explanation?: string
+  /** 可选：将选项文本映射为有限数值，供 `computed` 公式读取。 */
+  numericValues?: Record<string, number>
 }
 
 /** 提交节点收集当前 block 的答案和字段值；纯 radio 范围可在本地判卷。 */
@@ -973,6 +987,8 @@ export interface GenuiSwitch {
   checked?: boolean
   /** v2: when set, interaction sends this action back to the model. */
   action?: string
+  /** 可选字段 ID：参与共享状态、`computed`（1/0）与 `when` 条件联动。 */
+  id?: string
 }
 
 /**

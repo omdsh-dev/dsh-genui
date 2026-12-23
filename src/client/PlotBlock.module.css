@@ -169,3 +169,51 @@
 .resetBtn:hover { border-color: var(--dsl-g-accent); color: var(--dsl-g-accent); }
 .slidersHead { display: flex; align-items: center; justify-content: space-between; }
 .slidersTitle { font-size: var(--dsl-g-font-meta); color: var(--dsw-alias-label-tertiary); }
+
+/* ---------- hover crosshair & coordinate readout ---------- */
+
+.crosshair {
+  stroke: var(--dsw-alias-label-tertiary);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+}
+
+.hoverDot {
+  stroke: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base, #17171a));
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dsl-g-gap-sm) var(--dsl-g-gap-md);
+  padding: 5px 10px;
+  border-radius: var(--dsl-g-radius-control);
+  background: var(--dsw-alias-bg-layer-2, var(--dsl-g-accent-soft));
+  border: 1px solid var(--dsl-g-border);
+  font-family: var(--dsl-g-font-mono);
+  font-size: var(--dsl-g-font-data);
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.readoutX {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+}
+
+.readoutItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.readoutDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}

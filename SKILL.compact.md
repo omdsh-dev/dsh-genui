@@ -27,7 +27,7 @@ description: "Render UI inline through the dsh-ui fence. Use built-in components
 
 - `stat`：`{"type":"stat","label":"...","value":"...","delta":"+12.4%|-3%"?,"spark":[3,5,4,8,6]?,"size":"hero"?}`；delta 以 `-` 自动红、`+` 绿，hero 数字每回答最多用一次。
 - `badge`：`{"type":"badge","label":"...","tone":"success|warn|danger|accent"?,"icon":"emoji?"}`。
-- `progress`：`{"type":"progress","label":"...","value":0-100,"valueLabel":"70%"?,"variant":"ring"?,"target":70?}`。
+- `progress`：`{"type":"progress","label":"...","value":0-100或{"$computed":"id"},"valueLabel":"70%"?,"variant":"ring"?,"target":70?}`。
 - `list`：`{"type":"list","items":[...]}`；项可为字符串、`{"title":"...","desc":"..."}` 或嵌套节点。
 - `table`：`{"type":"table","columns":[...],"rows":[[...]],"types":["text|num|delta|bar|ring|spark|badge|index|group"]?,"total":true?,"filter":"input-id"?,"filterColumn":"列?"?,"sortField":"select-id"?,"export":true?,"wrap":true?,"details":[[...]|null]?}`。数值自动右对齐/识别千分位、万/亿、%; `types:["bar"]` 单元格 0–100 画条；`total:true` 自动合计；`details` 与 rows 同序，点击展开该行明细节点。`filter` 绑定 `input.id` 即时过滤，`export` 加复制 Markdown/CSV；长文本/标识符用 wrap，否则单元格单行横向滚动。仅 ≤5 行不必加 filter，无逐行明细别加 details。
 - `keyvalue`：`{"type":"keyvalue","pairs":[{"key":"...","value":"..."}]}`。
@@ -50,11 +50,11 @@ description: "Render UI inline through the dsh-ui fence. Use built-in components
 - `button`：`{"type":"button","label":"...","action":"refresh","tone":"primary|danger|success|ghost"?,"icon":"emoji?"?,"full":true?,"small":true?}`。
 - `input`：`{"type":"input","label":"...","placeholder":"..."?,"inputType":"text|email|color|number"?,"value":"..."?,"action":"name"?,"id":"field-id"?}`；失焦仅值变化时触发 action，回车也触发并带 `submit:true`。
 - `select`：`{"type":"select","label":"...","options":["..."],"selected":0?,"action":"pick"?,"id":"field-id"?}`；`textarea`：`{"type":"textarea","label":"...","placeholder":"..."?,"rows":n?,"value":"..."?,"action":"save"?,"id":"field-id"?}`（失焦或 Ctrl/Cmd+Enter，值变才发 action）。
-- `checkbox`：`{"type":"checkbox","label":"...","checked":true?,"action":"toggle"?,"group":"group-id"?}`；带 group 时同组多次勾选先本地聚合，由兄弟 submit 一次收集已选 label 数组。`switch`：`{"type":"switch","label":"...","checked":true?,"action":"toggle"?}`。
+- `checkbox`：`{"type":"checkbox","label":"...","checked":true?,"action":"toggle"?,"group":"group-id"?}`；带 group 时同组多次勾选先本地聚合，由兄弟 submit 一次收集已选 label 数组。`switch`：`{"type":"switch","label":"...","checked":true?,"action":"toggle"?,"id":"field-id"?}`（带 id 可参与 `computed`/`when`/提交，布尔值为 1/0）。
 - `slider`：`{"type":"slider","label":"...","min":0,"max":100,"step":1,"value":n?,"action":"name"?,"id":"field-id"?}`。
 - `choices`（让读者做决定；新问答优先于旧 radio）：`{"type":"choices","title":"...","prompt":"...","mode":"single|multi"?,"max":2?,"submit":"提交按钮文字"?,"action":"choose"?,"group":"group-id"?,"items":[{"label":"...","hint":"一行代价/说明","meta":"证据/价格"?,"recommended":true?,"disabled":true?,"reason":"为何不可用"}]}`，最多 8 项；disabled 的项保留并说明原因，不删。需要模型接收选择时必须同时写非空 `action` 和 `submit`；提交回传 `{question,selected,mode}`。同表单多个 choices 每组给唯一 `group`，由同一 submit.groups 收集。
-- `submit`：`{"type":"submit","label":"提交","action":"grade","groups":["q1","styles"]?,"resetAction":"redo"?}`。`groups` 引用 radio/checkbox/choices 的 group、带 id 的 input/textarea/editor/select/slider/date-picker/segmented-control/map/diagram；带 id 的字段值进入 `fields`，answers 收选择结果。旧 `radio` 及本地判卷细节见完整规范。
-- `when`（任意节点条件显隐）：`"when":{"field":"input-id 或 group","op":"eq|neq|in|not-in|gt|gte|lt|lte|empty|not-empty|checked","value":...}`。`in`/`not-in` 的 value 是数组；隐藏字段不提交、不算未填；无法求值时保持可见。
+- `submit`：`{"type":"submit","label":"提交","action":"grade","groups":["q1","styles"]?,"resetAction":"redo"?}`。`groups` 引用 radio/checkbox/choices 的 group、带 id 的 input/textarea/editor/select/slider/switch/date-picker/segmented-control/map/diagram；带 id 的字段值进入 `fields`，answers 收选择结果。旧 `radio` 及本地判卷细节见完整规范。
+- `when`（任意节点条件显隐）：`"when":{"field":"input-id、group 或 computed id","op":"eq|neq|in|not-in|gt|gte|lt|lte|empty|not-empty|checked","value":...}`，也支持 `{"and":[...]}` / `{"or":[...]}` / `{"not":{...}}`（最多 3 层、8 个原子条件）。`in`/`not-in` 的 value 是数组；隐藏字段不提交、不算未填、不参与下游计算；无法求值时保持可见。
 - 轻量补充：`tabs`：`{"type":"tabs","tabs":[{"label":"...","items":[...]}]}`；`accordion`：`{"type":"accordion","items":[{"title":"...","items":[...]}]}`；`copy`：`{"type":"copy","label":"...","text":"...","expandable":true?,"previewLines":n?}`；`link`：`{"type":"link","label":"...","href":"https://..."?}`。
 
 ## 文字、校验与交付

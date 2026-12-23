@@ -21,7 +21,7 @@ import type { AnswersState, GenuiBlockProps } from './blocks/state.ts'
 import { collectHiddenKeys } from './conditions.ts'
 import type { GenuiSpec } from './spec.ts'
 import { compileSubmissionRegistry } from './submission-registry.ts'
-import { evaluateComputed, resolveComputedSpec } from './computed.ts'
+import { evaluateComputed, getComputedPlanInputIds, hasDynamicSubmissionLabels, resolveComputedSpec } from './computed.ts'
 import { parseDecimalNumber } from './safe-math.ts'
 import { isDatePickerValueValid } from './date-picker.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
@@ -116,7 +116,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     const segmentedDefaults = new Map<string, string>()
     const datePickers = new Map<string, { mode: 'single' | 'range'; min?: string; max?: string }>()
     walkGenuiNodes(spec, node => {
-      if ((node.type === 'input' || node.type === 'textarea' || node.type === 'editor' || node.type === 'select' || node.type === 'slider' || node.type === 'map' || node.type === 'date-picker' || node.type === 'segmented-control' || node.type === 'diagram') && node.id !== undefined) declared.add(node.id)
+      if ((node.type === 'input' || node.type === 'textarea' || node.type === 'editor' || node.type === 'select' || node.type === 'slider' || node.type === 'switch' || node.type === 'map' || node.type === 'date-picker' || node.type === 'segmented-control' || node.type === 'diagram') && node.id !== undefined) declared.add(node.id)
       if (node.type === 'date-picker' && node.id !== undefined) {
         datePickers.set(node.id, { mode: node.mode ?? 'single', ...(node.min === undefined ? {} : { min: node.min }), ...(node.max === undefined ? {} : { max: node.max }) })
       }
@@ -165,23 +165,60 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
         .filter(([id]) => fieldKinds.numeric.has(id) && !secretFields.has(id))) }
     })
   }, [fieldKinds, secretFields])
-  const computedSpec = useMemo(() => {
-    const numericValues = Object.fromEntries(Object.entries(fieldState.numericValues).filter(([id]) => fieldKinds.numeric.has(id)))
-    return resolveComputedSpec(spec, evaluateComputed(spec, { ...fields, ...numericValues }))
-  }, [spec, fields, fieldState.numericValues, fieldKinds, localeRevision])
-  const submissionRegistry = useMemo(() => compileSubmissionRegistry(computedSpec), [computedSpec])
+  const baseSubmissionRegistry = useMemo(() => compileSubmissionRegistry(spec), [spec])
   const answers = useMemo(() => Object.fromEntries(Object.entries(storedAnswers).filter(([group, choice]) => {
-    const member = submissionRegistry.members.get(group)
+    const member = baseSubmissionRegistry.members.get(group)
     return member?.kind === 'radio' && member.options.includes(choice)
-  })), [storedAnswers, submissionRegistry])
-  const multiAnswers = useMemo(() => Object.fromEntries([...submissionRegistry.members].flatMap(([group, member]) => {
+  })), [storedAnswers, baseSubmissionRegistry])
+  const multiAnswers = useMemo(() => Object.fromEntries([...baseSubmissionRegistry.members].flatMap(([group, member]) => {
     if (member.kind !== 'checkbox') return []
     const recorded = Object.hasOwn(storedMultiAnswers, group) ? storedMultiAnswers[group] : undefined
     // Earlier clients saved a grouped multi-choice selection as a single answer.
     const legacy = member.limit !== undefined && Object.hasOwn(storedAnswers, group) ? storedAnswers[group] : undefined
     const choices = recorded ?? (legacy !== undefined && member.choices.has(legacy) ? [legacy] : undefined)
     return choices === undefined ? [] : [[group, choices.filter(choice => member.choices.has(choice)).slice(0, member.limit ?? choices.length)]]
-  })), [storedAnswers, storedMultiAnswers, submissionRegistry])
+  })), [storedAnswers, storedMultiAnswers, baseSubmissionRegistry])
+  const { computedResult, hiddenKeys } = useMemo(() => {
+    const numericValues = Object.fromEntries(Object.entries(fieldState.numericValues).filter(([id]) => fieldKinds.numeric.has(id)))
+    const effectiveFields = { ...fields, ...numericValues }
+    let result = evaluateComputed(spec, effectiveFields, { answers, multiAnswers })
+    let hidden = collectHiddenKeys(spec.items, { fields, answers, multiAnswers, computed: result.values })
+    const inputIds = getComputedPlanInputIds(spec)
+    const hasHiddenComputedInput = (keys: ReadonlySet<string>): boolean => {
+      for (const key of keys) {
+        if (inputIds.has(key)) return true
+      }
+      return false
+    }
+    if (hasHiddenComputedInput(hidden)) {
+      const maxIterations = Math.min(16, inputIds.size + 2)
+      let converged = false
+      for (let iter = 0; iter < maxIterations; iter++) {
+        result = evaluateComputed(spec, effectiveFields, { answers, multiAnswers, hidden })
+        const nextHidden = collectHiddenKeys(spec.items, { fields, answers, multiAnswers, computed: result.values })
+        if (nextHidden.size === hidden.size && [...nextHidden].every(k => hidden.has(k))) {
+          converged = true
+          break
+        }
+        hidden = nextHidden
+      }
+      if (!converged) {
+        const union = new Set(hidden)
+        result = evaluateComputed(spec, effectiveFields, { answers, multiAnswers, hidden: union })
+        for (const key of collectHiddenKeys(spec.items, { fields, answers, multiAnswers, computed: result.values })) {
+          union.add(key)
+        }
+        hidden = union
+        result = evaluateComputed(spec, effectiveFields, { answers, multiAnswers, hidden })
+      }
+    }
+    return { computedResult: result, hiddenKeys: hidden }
+  }, [spec, fields, fieldState.numericValues, fieldKinds, answers, multiAnswers, localeRevision])
+  const computedSpec = useMemo(() => resolveComputedSpec(spec, computedResult), [spec, computedResult])
+  const submissionRegistry = useMemo(
+    () => (hasDynamicSubmissionLabels(spec) ? compileSubmissionRegistry(computedSpec) : baseSubmissionRegistry),
+    [spec, computedSpec, baseSubmissionRegistry],
+  )
   const [locked, setLocked] = useState(persisted?.locked === true)
   const [round, setRound] = useState(0)
   // Secret (password) field ids: their values never persist and never join
@@ -190,13 +227,6 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   const invalidNumericFields = useMemo(() => new Set(Object.entries(fields)
     .filter(([id, value]) => fieldKinds.numeric.has(id) && value.trim() !== '' && parseDecimalNumber(value) === undefined)
     .map(([id]) => id)), [fields, fieldKinds])
-  // Field ids / answer groups hidden by a `when` condition right now. Submit
-  // uses this to drop their values and their required-status: a hidden control
-  // must not submit a stale value, nor block submission by looking unanswered.
-  const hiddenKeys = useMemo(
-    () => collectHiddenKeys(computedSpec.items, { fields, answers, multiAnswers }),
-    [computedSpec, fields, answers, multiAnswers],
-  )
   const setAnswer = useCallback((group: string, choice: string) => {
     setAnswers(prev => (prev[group] === choice ? prev : { ...prev, [group]: choice }))
   }, [])
@@ -252,10 +282,10 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   }, [])
   const answersState = useMemo<AnswersState>(
     () => ({
-      answers, multiAnswers, fields, secretFields, invalidNumericFields, hidden: hiddenKeys, conditionHidden: hiddenKeys, registry: submissionRegistry, locked, round,
+      answers, multiAnswers, fields, computed: computedResult.values, secretFields, invalidNumericFields, hidden: hiddenKeys, conditionHidden: hiddenKeys, registry: submissionRegistry, locked, round,
       setAnswer, setMultiAnswer, setField, clear, setLocked,
     }),
-    [answers, multiAnswers, fields, secretFields, invalidNumericFields, hiddenKeys, submissionRegistry, locked, round, setAnswer, setMultiAnswer, setField, clear],
+    [answers, multiAnswers, fields, computedResult.values, secretFields, invalidNumericFields, hiddenKeys, submissionRegistry, locked, round, setAnswer, setMultiAnswer, setField, clear],
   )
   const durableState = useMemo(() => {
     const safeFields = Object.fromEntries(Object.entries(fields).filter(([id]) => !secretFields.has(id)))

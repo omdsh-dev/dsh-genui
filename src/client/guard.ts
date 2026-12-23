@@ -40,7 +40,8 @@ import { repairSchedule, validateSchedule } from './schedule-data.ts'
 import { classifyLinkTarget } from './file-link.ts'
 import { buildComputedGraph, getComputedInputIds, getDuplicateComputedInputIds, getComputedTemplateScope, getComputedChildNodeScope } from './computed.ts'
 import type { ComputedTemplateScope, ComputedNodeScope } from './computed.ts'
-import { SAFE_MATH_LIMITS } from './safe-math.ts'
+import { extractWhenFields, MAX_WHEN_ATOMS, MAX_WHEN_DEPTH } from './conditions.ts'
+import { compileMathExprProgram, SAFE_MATH_LIMITS } from './safe-math.ts'
 
 /** Result of `validateGenuiSpec`. */
 export interface GenuiValidation {
@@ -287,13 +288,67 @@ function repairNode(value: unknown, ctx: RepairCtx, depth: number): GenuiNode | 
   return Object.keys(extras).length === 0 ? node : ({ ...node, ...extras } as GenuiNode)
 }
 
-/** Repair a `when` clause; a malformed one is dropped (node stays visible). */
-function repairWhen(value: unknown): GenuiWhen | undefined {
+/** Repair optional option->number map for computed formulas. */
+function repairNumericValues(value: unknown): Record<string, number> | undefined {
   const v = obj(value)
   if (v === undefined) return undefined
+  const out: Record<string, number> = {}
+  let count = 0
+  for (const [k, raw] of Object.entries(v)) {
+    if (count >= GENUI_LIMITS.maxOptions) break
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      out[k.slice(0, GENUI_LIMITS.maxString)] = raw
+      count += 1
+    }
+  }
+  return count > 0 ? out : undefined
+}
+
+/** Validate optional option->number map. */
+function validateNumericValues(value: unknown, at: string, errors: string[]): void {
+  if (value === undefined) return
+  const v = obj(value)
+  if (v === undefined) {
+    errors.push(`${at} must be an object mapping option labels to finite numbers`)
+    return
+  }
+  for (const [k, raw] of Object.entries(v)) {
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+      errors.push(`${at}.${k} must be a finite number`)
+    }
+  }
+}
+
+/** Repair a `when` clause (atomic or compound and/or/not/all/any); malformed ones are dropped. */
+function repairWhen(value: unknown, depth = 0, budget: { atoms: number } = { atoms: 0 }): GenuiWhen | undefined {
+  if (depth > MAX_WHEN_DEPTH) return undefined
+  const v = obj(value)
+  if (v === undefined) return undefined
+  const andList = Array.isArray(v.and) ? v.and : Array.isArray(v.all) ? v.all : undefined
+  if (andList !== undefined) {
+    const repaired = andList.flatMap(child => {
+      const next = repairWhen(child, depth + 1, budget)
+      return next === undefined ? [] : [next]
+    })
+    return repaired.length > 0 ? { and: repaired } : undefined
+  }
+  const orList = Array.isArray(v.or) ? v.or : Array.isArray(v.any) ? v.any : undefined
+  if (orList !== undefined) {
+    const repaired = orList.flatMap(child => {
+      const next = repairWhen(child, depth + 1, budget)
+      return next === undefined ? [] : [next]
+    })
+    return repaired.length > 0 ? { or: repaired } : undefined
+  }
+  if (v.not !== undefined) {
+    const inner = repairWhen(v.not, depth + 1, budget)
+    return inner === undefined ? undefined : { not: inner }
+  }
   const field = str(v.field, 80)
   const op = enu(v.op, WHEN_OPS)
   if (field === undefined || op === undefined) return undefined
+  budget.atoms += 1
+  if (budget.atoms > MAX_WHEN_ATOMS) return undefined
   const raw = v.value
   const value_ = Array.isArray(raw)
     ? (raw.length > 0 && raw.length <= 12
@@ -304,6 +359,57 @@ function repairWhen(value: unknown): GenuiWhen | undefined {
     : (typeof raw === 'string' || typeof raw === 'number' || typeof raw === 'boolean' ? raw : undefined)
   const value2 = Array.isArray(value_) && value_.length === 0 ? undefined : value_
   return { field, op, ...(value2 === undefined ? {} : { value: value2 }) }
+}
+
+/** Recursively validate a `when` / `enableWhen` condition with depth and atom-count guardrails. */
+function validateWhen(
+  value: unknown,
+  at: string,
+  errors: string[],
+  depth = 0,
+  budget: { atoms: number } = { atoms: 0 },
+): void {
+  if (depth > MAX_WHEN_DEPTH) {
+    errors.push(`${at}: 组合条件嵌套深度不能超过 ${MAX_WHEN_DEPTH} 层`)
+    return
+  }
+  const when = obj(value)
+  if (when === undefined) {
+    errors.push(`${at}: must be an object`)
+    return
+  }
+  const combinators = (['and', 'or', 'not', 'all', 'any'] as const).filter(k => when[k] !== undefined)
+  const hasAtomKeys = when.field !== undefined || when.op !== undefined
+  if (combinators.length > 1 || (combinators.length > 0 && hasAtomKeys)) {
+    errors.push(`${at}: 组合条件只能包含单一逻辑键（and/or/not/all/any），不能与 field/op 混用`)
+    return
+  }
+  if (combinators.length === 1) {
+    const key = combinators[0]!
+    if (key === 'not') {
+      validateWhen(when.not, `${at}.not`, errors, depth + 1, budget)
+      return
+    }
+    const list = when[key]
+    if (!Array.isArray(list) || list.length === 0) {
+      errors.push(`${at}.${key}: 必须是非空条件数组`)
+      return
+    }
+    for (let i = 0; i < list.length; i += 1) {
+      validateWhen(list[i], `${at}.${key}[${i}]`, errors, depth + 1, budget)
+    }
+    return
+  }
+  budget.atoms += 1
+  if (budget.atoms > MAX_WHEN_ATOMS) {
+    errors.push(`${at}: 单个条件最多包含 ${MAX_WHEN_ATOMS} 个原子判断`)
+    return
+  }
+  if (typeof when.field !== 'string' || when.field.trim() === '') errors.push(`${at}.field: requires a field id or group (string)`)
+  if (enu(when.op, WHEN_OPS) === undefined) errors.push(`${at}.op: must be one of ${WHEN_OPS.join(' / ')}`)
+  if ((when.op === 'in' || when.op === 'not-in') && !Array.isArray(when.value)) {
+    errors.push(`${at}.value: '${String(when.op)}' requires an array`)
+  }
 }
 
 function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiNode | null {
@@ -532,6 +638,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
         ...opt('max', int(v.max, 1, items.length)),
         ...opt('group', str(v.group, 60)),
         ...opt('explanation', str(v.explanation, GENUI_LIMITS.maxString)),
+        ...opt('numericValues', repairNumericValues(v.numericValues)),
         // `answer` is an index OR a label; both are legal, so only the shape is
         // checked here and the grader resolves it against the item list.
         ...(typeof v.answer === 'number' || typeof v.answer === 'string' ? { answer: v.answer } : {}),
@@ -626,6 +733,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
         ...opt('value', str(v.value, GENUI_LIMITS.maxString)),
         ...opt('id', str(v.id, 200)),
         ...opt('action', str(v.action, 200)),
+        ...opt('numericValues', repairNumericValues(v.numericValues)),
       }
     }
     case 'select': {
@@ -734,7 +842,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
       }
     }
     case 'progress': {
-      const value = num(v.value, 0, 100)
+      const value = num(v.value, 0, 100) ?? repairComputedRef(v.value)
       if (value === undefined) return null
       return {
         type: 'progress', value,
@@ -877,6 +985,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
           ? repairOptionIndex(v.answer, indices)
           : typeof v.answer === 'string' ? v.answer.slice(0, 512) : undefined),
         ...opt('explanation', str(v.explanation, GENUI_LIMITS.maxString)),
+        ...opt('numericValues', repairNumericValues(v.numericValues)),
       }
     }
     case 'submit': {
@@ -894,7 +1003,13 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
     case 'switch': {
       const label = str(v.label, GENUI_LIMITS.maxString)
       if (label === undefined) return null
-      return { type: 'switch', label, ...opt('checked', v.checked === true ? true : undefined), ...opt('action', str(v.action, 200)) }
+      return {
+        type: 'switch',
+        label,
+        ...opt('checked', v.checked === true ? true : undefined),
+        ...opt('action', str(v.action, 200)),
+        ...opt('id', str(v.id, 200)),
+      }
     }
     case 'slider': {
       const min = num(v.min, -1e9, 1e9) ?? 0
@@ -1232,7 +1347,7 @@ function repairPlotSeries(v: unknown, cap: number): GenuiPlot['series'] | undefi
         if (params.length >= GENUI_LIMITS.maxPlotParams) break
         const po = obj(p)
         const name = po === undefined ? undefined : str(po.name, 64)
-        const value = po === undefined ? undefined : num(po.value, -1e9, 1e9)
+        const value = po === undefined ? undefined : (num(po.value, -1e9, 1e9) ?? repairComputedRef(po.value))
         if (name === undefined || value === undefined) continue
         params.push({
           name, value,
@@ -1928,12 +2043,29 @@ function validateWhenDependencyCycles(spec: GenuiSpec): string[] {
     const key = fieldId ?? group
     if (key === undefined) return
     const edges = dependencies.get(key) ?? []
-    for (const ancestor of ancestorConditions) edges.push({ field: ancestor.condition.field, path: ancestor.path })
+    for (const ancestor of ancestorConditions) {
+      edges.push(...extractWhenFields(ancestor.condition, ancestor.path))
+    }
     if (node.when !== undefined) {
-      edges.push({ field: node.when.field, path: `${path}.when.field` })
+      edges.push(...extractWhenFields(node.when, `${path}.when`))
     }
     dependencies.set(key, edges)
   })
+  // 将 computed 公式依赖边并入依赖图，检测 when -> computed -> input 跨层闭环。
+  if (Array.isArray(spec.computed) && spec.computed.length > 0) {
+    const inputIds = getComputedInputIds(spec)
+    const computedIds = spec.computed.slice(0, GENUI_LIMITS.maxComputedFields).map(item => item.id)
+    const symbols = Object.fromEntries([...inputIds, ...computedIds].map(id => [id, 0]))
+    for (const [index, formula] of spec.computed.slice(0, GENUI_LIMITS.maxComputedFields).entries()) {
+      const program = compileMathExprProgram(formula.expr, { vars: symbols, allowImplicitVariables: false })
+      if (program === null) continue
+      const edges = dependencies.get(formula.id) ?? []
+      for (const variable of program.variables) {
+        edges.push({ field: variable, path: `spec.computed[${index}].expr` })
+      }
+      dependencies.set(formula.id, edges)
+    }
+  }
   const errors: string[] = []
   const visited = new Set<string>()
   const active = new Set<string>()
@@ -2356,6 +2488,8 @@ function validateComputedReferences(title: unknown, items: unknown, computedIds:
         || nodeType === 'table' && key === 'rows'
         || (nodeType === 'chart' || nodeType === 'echart') && (key === 'data' || key === 'series')
         || nodeType === 'echart' && key === 'option'
+        || nodeType === 'progress' && key === 'value'
+        || nodeType === 'plot' && key === 'series'
       visit(child, `${path}.${key}`, childAllowsReference, depth + 1, getComputedTemplateScope(nodeType, key, templateAllowed), getComputedChildNodeScope(nodeType, key, nodeScope))
     }
   }
@@ -2511,13 +2645,7 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
   // per-type switch.
   for (const key of ['when', 'enableWhen'] as const) {
     if (v[key] === undefined) continue
-    const when = obj(v[key])
-    if (when === undefined) { errors.push(`${at}.${key}: must be an object`); continue }
-    if (typeof when.field !== 'string' || when.field.trim() === '') errors.push(`${at}.${key}.field: requires a field id or group (string)`)
-    if (enu(when.op, WHEN_OPS) === undefined) errors.push(`${at}.${key}.op: must be one of ${WHEN_OPS.join(' / ')}`)
-    if ((when.op === 'in' || when.op === 'not-in') && !Array.isArray(when.value)) {
-      errors.push(`${at}.${key}.value: '${String(when.op)}' requires an array`)
-    }
+    validateWhen(v[key], `${at}.${key}`, errors)
   }
   const isStr = (name: string): void => { if (v[name] !== undefined && typeof v[name] !== 'string') errors.push(`${at}: '${name}' must be a string`) }
   const isNum = (name: string): void => { if (v[name] !== undefined && (typeof v[name] !== 'number' || !Number.isFinite(v[name]))) errors.push(`${at}: '${name}' must be a finite number`) }
@@ -2537,6 +2665,7 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
     case 'button': case 'checkbox': case 'link': case 'switch':
       if (typeof v.label !== 'string') errors.push(`${at}: type '${type}' requires label (string)`)
       isStr('label')
+      if (type === 'switch') isStr('id')
       break
     case 'image-group':
       if (!Array.isArray(v.items)) errors.push(`${at}: type 'image-group' requires items (array)`)
@@ -2569,6 +2698,7 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
       isStr('prompt')
       isStr('mode')
       isStr('submit')
+      validateNumericValues(v.numericValues, `${at}.numericValues`, errors)
       break
     }
     case 'compare':
@@ -2614,6 +2744,7 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
       break
     case 'segmented-control':
       isStr('label'); isStr('value'); isStr('id'); isStr('action')
+      validateNumericValues(v.numericValues, `${at}.numericValues`, errors)
       if (!Array.isArray(v.options) || v.options.length === 0) {
         errors.push(`${at}: type 'segmented-control' requires a non-empty options array`)
       } else {
@@ -2628,6 +2759,7 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
       break
     case 'select': case 'radio':
       if (!Array.isArray(v.options)) errors.push(`${at}: type '${type}' requires options (array)`)
+      if (type === 'radio') validateNumericValues(v.numericValues, `${at}.numericValues`, errors)
       break
     case 'submit':
       if (typeof v.label !== 'string') errors.push(`${at}: type 'submit' requires label (string)`)
@@ -2651,10 +2783,10 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
       isStr('delta')
       break
     case 'progress':
-      if (typeof v.value !== 'number' || !Number.isFinite(v.value) || (v.value as number) < 0 || (v.value as number) > 100) {
+      if ((typeof v.value !== 'number' || !Number.isFinite(v.value) || (v.value as number) < 0 || (v.value as number) > 100)
+        && repairComputedRef(v.value) === undefined) {
         errors.push(`${at}: type 'progress' requires value (number 0..100)`)
       }
-      isNum('value')
       break
     case 'avatar':
       if (typeof v.name !== 'string') errors.push(`${at}: type 'avatar' requires name (string)`)
@@ -2722,6 +2854,19 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
     }
     case 'plot':
       if (!Array.isArray(v.series)) errors.push(`${at}: type 'plot' requires series (array)`)
+      else {
+        v.series.forEach((entry, sIdx) => {
+          const s = obj(entry)
+          if (s === undefined || !Array.isArray(s.params)) return
+          s.params.forEach((param, pIdx) => {
+            const p = obj(param)
+            if (p === undefined) return
+            if ((typeof p.value !== 'number' || !Number.isFinite(p.value)) && repairComputedRef(p.value) === undefined) {
+              errors.push(`${at}.series[${sIdx}].params[${pIdx}].value must be a finite number`)
+            }
+          })
+        })
+      }
       break
     case 'callout':
       if (typeof v.content !== 'string') errors.push(`${at}: type 'callout' requires content (string)`)
