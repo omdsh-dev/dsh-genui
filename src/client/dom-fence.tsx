@@ -214,8 +214,6 @@ const FENCE_ATTRIBUTES = ['data-streaming', 'class', 'style', 'data-code-block-c
   'data-chat-anchor-key', 'data-chat-flow', 'data-chat-flow-key', 'data-chat-flow-kind', 'data-chat-node-key',
   'data-chat-group-part', 'data-tool', 'data-sidebar-chat', 'data-sidebar-right-session',
   'data-sidebar-right-panel', 'data-panel-conversation', 'data-plugin-panel', 'data-genui-svg-fence', 'data-genui-surface']
-/** Re-check transcript roots so session-view replacement cannot detach the observer. */
-const ROOT_WATCH_MS = 200
 /** Retry a temporarily unavailable ChatSnapshot binding without sweeping mounted fences. */
 const SOURCE_RETRY_MS = 1000
 /** Full mount maintenance is a safety net; DOM and source notifications drive normal work. */
@@ -298,6 +296,7 @@ interface Mount {
   root: Root
   container: HTMLElement
   block: HTMLElement
+  mountKey: Key
   lastRaw: string
   lastSettled: boolean
   language: 'dsh-ui' | 'svg'
@@ -681,15 +680,14 @@ function rowOf(block: Element): Element {
   return block.closest('[data-chat-anchor-key]') ?? block.closest(FLOW_ROW) ?? block
 }
 
-/** Return a stable one-based ordinal among settled GenUI fences in this row. */
+/** Return a stable one-based ordinal among GenUI fences in this row (including streaming fences). */
 function fenceIndexOf(row: Element, block: Element, sourceLanguage: (block: Element) => string | null | undefined, documentIndex: (block: Element) => number): number {
   if (row.getAttribute('data-chat-anchor-key') === null) return documentIndex(block)
   if (!row.matches(ASSISTANT_FLOW_ROW)) {
     let fallbackIndex = 0
     for (const candidate of findFenceCandidates(row)) {
-      if (candidate.closest(STREAMING) !== null) continue
       const language = resolveFenceLanguage(candidate, sourceLanguage)
-      if (language !== 'dsh-ui' && !(language === undefined && isGenericGenuiFence(candidate, rawOf(candidate)))) continue
+      if (language !== 'dsh-ui' && !(language === undefined && isSettled(candidate) && isGenericGenuiFence(candidate, rawOf(candidate)))) continue
       fallbackIndex += 1
       if (candidate === block) return fallbackIndex
     }
@@ -697,11 +695,10 @@ function fenceIndexOf(row: Element, block: Element, sourceLanguage: (block: Elem
   }
   let index = 0
   for (const candidate of findFenceCandidates(row)) {
-    if (candidate.closest(STREAMING) !== null) continue
     if (candidate.closest(ASSISTANT_FLOW_ROW) !== row) continue
     if (candidate.closest('[data-chat-group-part="reasoning"]') !== null) continue
     const language = resolveFenceLanguage(candidate, sourceLanguage)
-    if (language !== 'dsh-ui' && !(language === undefined && isGenericGenuiFence(candidate, rawOf(candidate)))) continue
+    if (language !== 'dsh-ui' && !(language === undefined && isSettled(candidate) && isGenericGenuiFence(candidate, rawOf(candidate)))) continue
     index += 1
     if (candidate === block) return index
   }
@@ -940,8 +937,9 @@ export function installDomFenceRenderer(
   // and streaming body text must not rediscover every span in the transcript.
   let documentFences: Map<Element, number> | undefined
   let documentOrdinalsDirty = true
-  let settledFenceCount = 0
+  let documentFenceCount = 0
   let documentRows: Map<Element, number> | undefined
+  let nextMountId = 0
 
   function invalidateDocumentTopology(): void {
     documentFences = undefined
@@ -952,16 +950,16 @@ export function installDomFenceRenderer(
   function documentFenceIndex(block: Element): number {
     documentFences ??= new Map(findFenceCandidates().map(candidate => [candidate, 0]))
     if (documentOrdinalsDirty) {
-      settledFenceCount = 0
+      documentFenceCount = 0
       for (const candidate of documentFences.keys()) {
-        const language = isSettled(candidate) ? resolveFenceLanguage(candidate, sourceLanguages.get) : null
+        const language = resolveFenceLanguage(candidate, sourceLanguages.get)
         const eligible = language === 'dsh-ui'
-          || (language === undefined && isGenericGenuiFence(candidate, rawOf(candidate)))
-        documentFences.set(candidate, eligible ? ++settledFenceCount : 0)
+          || (language === undefined && isSettled(candidate) && isGenericGenuiFence(candidate, rawOf(candidate)))
+        documentFences.set(candidate, eligible ? ++documentFenceCount : 0)
       }
       documentOrdinalsDirty = false
     }
-    return documentFences.get(block) || settledFenceCount + 1
+    return documentFences.get(block) || documentFenceCount + 1
   }
 
   function documentRowIndex(row: Element): number {
@@ -1141,7 +1139,13 @@ export function installDomFenceRenderer(
    * only once settled — streaming renders are identity-less (no panel
    * publish, no durable state), matching inline fence behavior. */
   const streamedBlocks = new WeakSet<Element>()
-  function contextOf(row: Element, block: Element, settled: boolean, preserveSessionIdentity = false): { key: Key; context: GenuiFenceContext } {
+  function contextOf(
+    row: Element,
+    block: Element,
+    settled: boolean,
+    preserveSessionIdentity = false,
+    mountKey?: Key,
+  ): { key: Key; context: GenuiFenceContext } {
     if (settled && row.getAttribute('data-chat-anchor-key') === null) {
       // Safari / fallback render path: the host omitted the row anchor (the
       // attribute is a React key that React drops when undefined). Fences
@@ -1157,6 +1161,7 @@ export function installDomFenceRenderer(
     const context: GenuiFenceContext = {
       ...(streamedBlocks.has(block) ? { streamed: true } : {}),
       ...(sessionId === undefined ? {} : { sessionId }),
+      ...(mountKey === undefined ? {} : { mountKey }),
       ...(settled ? { source: { id: key as string, order: [anchorSeqOf(row, documentRowIndex), 0, fenceIndex] as const } } : {}),
     }
     return { key, context }
@@ -1290,7 +1295,8 @@ export function installDomFenceRenderer(
       if (settled) warnOnce(block, `settled ${language ?? 'dsh-ui'} fence has an empty body; keeping the code block`)
       return
     }
-    const { key, context } = contextOf(row, block, settled)
+    const mountKey = `mount:${++nextMountId}` as Key
+    const { key, context } = contextOf(row, block, settled, false, mountKey)
     const acceptedLanguage = language === 'svg' ? 'svg' : 'dsh-ui'
     const node: ReactNode | null = acceptedLanguage === 'svg' ? renderSvgFence(raw, key) : renderResolvedFenceNode(raw, key, context)
     // Null = no finished component yet (streaming half) or unrepairable: the
@@ -1347,7 +1353,7 @@ export function installDomFenceRenderer(
     }
     block.style.display = 'none'
     block.setAttribute(PROCESSED, '')
-    mounts.set(block, { root, container, block, lastRaw: raw, lastSettled: settled, language: acceptedLanguage, lastNode: payload, skeleton: node === null })
+    mounts.set(block, { root, container, block, mountKey, lastRaw: raw, lastSettled: settled, language: acceptedLanguage, lastNode: payload, skeleton: node === null })
     containerBlocks.set(container, block)
     observeExternalFence(block, container)
   }
@@ -1674,7 +1680,7 @@ export function installDomFenceRenderer(
       const contentWiped = !isPanelRoot(mount.lastNode) && mount.container.childElementCount === 0
       if (mount.lastRaw !== raw || mount.lastSettled !== settled || contentWiped) {
         const anchor = rowOf(block)
-        const { key, context } = contextOf(anchor, block, settled, true)
+        const { key, context } = contextOf(anchor, block, settled, true, mount.mountKey)
         const node = mount.language === 'svg' ? renderSvgFence(raw, key) : renderResolvedFenceNode(raw, key, context)
         if (node === null) {
           if (mount.skeleton && !settled) {
@@ -1789,6 +1795,7 @@ export function installDomFenceRenderer(
 
   const unsubscribeSessions = typeof ctx.sessions.list.subscribe === 'function'
     ? ctx.sessions.list.subscribe(() => {
+      refreshObserverRoots()
       fullMaintenance = true
       schedule()
     })
@@ -2062,6 +2069,67 @@ export function installDomFenceRenderer(
   const outsideObserver = new MutationObserver(handleOutsideMutations)
   const outsideObserverOptions: MutationObserverInit = { childList: true }
 
+  /** Lightweight event-driven root lifecycle observer replacing 200ms polling.
+   * Watches only `document.body` (when not in documentFallback mode) for root
+   * additions/removals and `data-chat-flow`/`data-chat-flow-kind` attribute
+   * changes; skips characterData and mutations already inside observed roots. */
+  const ROOT_SELECTOR = `${CHAT_FLOW_ROOT}, ${ASSISTANT_FLOW_ROW}`
+  function isInsideObservedRoot(node: Node): boolean {
+    return observedRoots.some(root => root instanceof Element && root.contains(node))
+  }
+  function handleRootMutations(records: MutationRecord[]): void {
+    if (disposed || document.hidden || records.length === 0) return
+    let needsRebind = false
+    for (const record of records) {
+      if (record.type === 'attributes') {
+        const target = record.target instanceof Element ? record.target : null
+        if (target !== null
+          && target.closest(IGNORED_MUTATION_SCOPE) === null
+          && !observedRoots.some(root => root instanceof Element && root !== target && root.contains(target))) {
+          needsRebind = true
+          break
+        }
+        continue
+      }
+      if (record.type !== 'childList') continue
+      const target = record.target instanceof Element ? record.target : record.target.parentElement
+      if (target !== null && (target.closest(IGNORED_MUTATION_SCOPE) !== null || isInsideObservedRoot(target))) continue
+      for (const node of record.removedNodes) {
+        if (!(node instanceof Element)) continue
+        if (observedRoots.some(root => root === node || (root instanceof Element && node.contains(root)))) {
+          needsRebind = true
+          break
+        }
+      }
+      if (needsRebind) break
+      for (const node of record.addedNodes) {
+        if (!(node instanceof Element)) continue
+        if (node.closest(IGNORED_MUTATION_SCOPE) !== null) continue
+        if (node.matches(ROOT_SELECTOR) || (node.childElementCount > 0 && node.querySelector(ROOT_SELECTOR) !== null)) {
+          needsRebind = true
+          break
+        }
+      }
+      if (needsRebind) break
+    }
+    if (needsRebind) refreshObserverRoots()
+  }
+  const rootObserver = new MutationObserver(handleRootMutations)
+  const rootObserverOptions: MutationObserverInit = {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['data-chat-flow', 'data-chat-flow-kind'],
+  }
+
+  /** Bind root lifecycle observer to body only while non-document roots are observed. */
+  function refreshRootObserver(): void {
+    rootObserver.takeRecords()
+    rootObserver.disconnect()
+    if (observedRoots.length === 1 && observedRoots[0] === document) return
+    if (document.body !== null) rootObserver.observe(document.body, rootObserverOptions)
+  }
+
   /** Bind outside-root discovery to the body while transcript roots are observed. */
   function refreshOutsideObserver(): void {
     const pending = outsideObserver.takeRecords()
@@ -2094,6 +2162,7 @@ export function installDomFenceRenderer(
       observeStreamingAncestors(root)
     }
     refreshOutsideObserver()
+    refreshRootObserver()
 
     if (removedRoots.length > 0) {
       // A removed root may contain mounted blocks that must be restored.
@@ -2116,12 +2185,9 @@ export function installDomFenceRenderer(
 
   // Bind the initial roots before the initial full discovery pass.
   refreshObserverRoots(false)
-  const rootWatchInterval = window.setInterval(() => {
-    if (document.hidden || (observedRoots.length === 1 && observedRoots[0] === document)) return
-    refreshObserverRoots()
-  }, ROOT_WATCH_MS)
   const maintenanceInterval = window.setInterval(() => {
     if (document.hidden) return
+    refreshObserverRoots()
     sweep(true)
   }, FULL_MAINTENANCE_MS)
   const rotationInterval = window.setInterval(() => {
@@ -2133,6 +2199,7 @@ export function installDomFenceRenderer(
     if (document.hidden) return
     const pending = observer.takeRecords()
     if (pending.length > 0) handleMutations(pending)
+    rootObserver.takeRecords()
     refreshObserverRoots()
     fullMaintenance = true
     invalidateDocumentTopology()
@@ -2156,9 +2223,10 @@ export function installDomFenceRenderer(
     disposed = true
     observer.disconnect()
     outsideObserver.disconnect()
+    rootObserver.takeRecords()
+    rootObserver.disconnect()
     externalRoots.clear()
     document.removeEventListener('visibilitychange', onVisibilityChange)
-    window.clearInterval(rootWatchInterval)
     if (sourceRetryTimer !== null) window.clearTimeout(sourceRetryTimer)
     window.clearInterval(maintenanceInterval)
     window.clearInterval(rotationInterval)

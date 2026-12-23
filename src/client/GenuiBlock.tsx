@@ -106,6 +106,10 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   // state into one action. Block-local state survives streaming/panel
   // re-renders, and with a stateKey it also survives refresh/reopen.
   const [persisted] = useState(() => initialState ?? (onStateChange !== undefined || stateKey === undefined ? null : loadBlockState(stateKey)))
+  // 仅当组件从当前 stateKey 水合出有效存储，或发生真实用户交互后，才允许写回本地存储，
+  // 防止未水合/未修改的空草稿在流式切换或卸载阶段覆盖已有历史记录。
+  const hydratedFromStorageRef = useRef(onStateChange === undefined && stateKey !== undefined && persisted !== null)
+  const dirtyRef = useRef(false)
   const [storedAnswers, setAnswers] = useState<Record<string, string>>(persisted?.answers ?? {})
   const [storedMultiAnswers, setMultiAnswers] = useState<Record<string, string[]>>(persisted?.multiAnswers ?? {})
   const fieldKinds = useMemo(() => {
@@ -182,7 +186,11 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     const choices = recorded ?? (legacy !== undefined && member.choices.has(legacy) ? [legacy] : undefined)
     return choices === undefined ? [] : [[group, choices.filter(choice => member.choices.has(choice)).slice(0, member.limit ?? choices.length)]]
   })), [storedAnswers, storedMultiAnswers, submissionRegistry])
-  const [locked, setLocked] = useState(persisted?.locked === true)
+  const [locked, setLockedState] = useState(persisted?.locked === true)
+  const setLocked = useCallback((value: boolean) => {
+    dirtyRef.current = true
+    setLockedState(value)
+  }, [])
   const [round, setRound] = useState(0)
   // Secret (password) field ids: their values never persist and never join
   // submit collection — the input itself stays masked and its own action
@@ -198,10 +206,12 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     [computedSpec, fields, answers, multiAnswers],
   )
   const setAnswer = useCallback((group: string, choice: string) => {
+    dirtyRef.current = true
     setAnswers(prev => (prev[group] === choice ? prev : { ...prev, [group]: choice }))
   }, [])
   const setMultiAnswer = useCallback((group: string, choice: string, checked: boolean) => {
     const member = submissionRegistry.members.get(group)
+    dirtyRef.current = true
     setMultiAnswers(prev => {
       const recorded = Object.hasOwn(prev, group) ? prev[group] : undefined
       let current = recorded ?? (Object.hasOwn(multiAnswers, group) ? multiAnswers[group] : undefined) ?? []
@@ -229,6 +239,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     // SubmitNode's filledFields filter (and from persistence for secrets), so
     // this does not change what the model receives.
     if (secretFields.has(id)) return
+    dirtyRef.current = true
     setFieldState(prev => {
       const validNumber = fieldKinds.numeric.has(id) && (value.trim() === '' || parseDecimalNumber(value) !== undefined)
       let numericValues = prev.numericValues
@@ -245,9 +256,10 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     })
   }, [fieldKinds, secretFields])
   const clear = useCallback(() => {
+    dirtyRef.current = true
     setAnswers({})
     setMultiAnswers({})
-    setLocked(false)
+    setLockedState(false)
     setRound(r => r + 1) // radios remount (key carries the round) with clean selections
   }, [])
   const answersState = useMemo<AnswersState>(
@@ -271,9 +283,21 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   }, [durableState, onStateSnapshot])
   const durableRef = useRef(durableState)
   durableRef.current = durableState
-  // 收起面板会卸载表单；卸载时立即保存草稿，避免丢失防抖等待期间的修改。
+  // 流式围栏进入稳定态（stateKey 从 undefined 升级为稳定键）时，若流式期存在用户交互，
+  // 立即将内存草稿同步写入新的 stateKey；若未修改，绝不以空状态覆盖已有存储。
+  const prevStateKeyRef = useRef(stateKey)
+  useEffect(() => {
+    const prev = prevStateKeyRef.current
+    prevStateKeyRef.current = stateKey
+    if (!savesExternally && prev === undefined && stateKey !== undefined && dirtyRef.current) {
+      saveBlockState(stateKey, durableRef.current)
+    }
+  }, [stateKey, savesExternally])
+  // 卸载时仅在已完成有效水合或存在真实用户修改时立即写回，避免丢失防抖期间修改或覆盖历史草稿。
   useEffect(() => () => {
-    if (!savesExternally && stateKey !== undefined) saveBlockState(stateKey, durableRef.current)
+    if (!savesExternally && stateKey !== undefined && (dirtyRef.current || hydratedFromStorageRef.current)) {
+      saveBlockState(stateKey, durableRef.current)
+    }
   }, [stateKey, savesExternally])
   // Achievement telemetry: every emitted action counts as one interaction
   // (the debounced emit fires once per real user action).
@@ -291,7 +315,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       stateChangeRef.current?.(durableState)
       return
     }
-    if (stateKey === undefined) return
+    if (stateKey === undefined || (!dirtyRef.current && !hydratedFromStorageRef.current)) return
     const timer = setTimeout(() => saveBlockState(stateKey, durableState), 300)
     return () => clearTimeout(timer)
   }, [stateKey, durableState, savesExternally])

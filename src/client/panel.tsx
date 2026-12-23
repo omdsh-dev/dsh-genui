@@ -23,7 +23,7 @@
  * sendGenuiAction injection (built from the scoped conversation service in
  * apply) queues a [genui-action] user message back to the model.
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import { GenuiActionContext, type GenuiActionHandler } from './action-context.ts'
 import { withFileLinkContext, type FileLinkAvailability, type FileLinkCordisContext } from './file-link-context.tsx'
@@ -70,17 +70,23 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   const spec = useSyncExternalStore(subscribePanel, () => getPanelSpec(sessionId))
   const expandToken = useSyncExternalStore(subscribePanelExpand, () => getPanelExpandToken(sessionId))
   const [collapsed, setCollapsed] = useState(true)
+  // 首次展开后保持内容组件树挂载，收起或切抽屉时改为受控隐藏以保留未持久化状态。
+  const [everExpanded, setEverExpanded] = useState(false)
   // Custom body height from the resize drag; null = the CSS default (360px).
   const [bodyHeight, setBodyHeight] = useState<number | null>(null)
   const [resizing, setResizing] = useState(false)
   const dragStart = useRef<{ y: number; height: number } | null>(null)
   const bodyRef = useRef<HTMLDivElement | null>(null)
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const contentScrollTopRef = useRef(0)
   // Template center (0.9.4) + achievements (0.9.5): the drawer host —
   // null = closed, 'templates' | 'achievements' = open on that tab.
   const [drawer, setDrawer] = useState<null | 'templates' | 'achievements'>(null)
   const [flash, setFlash] = useState<string | null>(null)
   const flashTimer = useRef(0)
   const hasSpec = spec !== null && spec.items.length > 0
+  if (!collapsed && hasSpec && !everExpanded) setEverExpanded(true)
+  if (!hasSpec && everExpanded) setEverExpanded(false)
   // First-panel hint: shown once beside the first rendered spec (never on the
   // hero — the host composer hero flex-compresses dock items with no content,
   // and the template button is a permanent header entry anyway).
@@ -140,6 +146,29 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
 
   // Template-center flash timer must not outlive the dock.
   useEffect(() => () => window.clearTimeout(flashTimer.current), [])
+
+  const contentHidden = collapsed || drawer !== null
+  // 隐藏期间通过 DOM inert 属性阻断键盘焦点、快捷键与意外提交（React 18 用命令式属性同步）。
+  useLayoutEffect(() => {
+    const body = bodyRef.current
+    if (body !== null) {
+      if (collapsed) body.setAttribute('inert', '')
+      else body.removeAttribute('inert')
+    }
+    const content = contentRef.current
+    if (content !== null) {
+      if (contentHidden) {
+        content.setAttribute('inert', '')
+        const active = document.activeElement
+        if (active instanceof HTMLElement && content.contains(active)) active.blur()
+      } else {
+        content.removeAttribute('inert')
+      }
+    }
+    if (!contentHidden && body !== null && contentScrollTopRef.current > 0) {
+      body.scrollTop = contentScrollTopRef.current
+    }
+  }, [collapsed, contentHidden, everExpanded, hasSpec])
 
   /** Start a vertical resize drag on the panel's top edge. Dragging UP grows
    * the panel (the edge moves toward the message flow); dragging down shrinks
@@ -256,14 +285,21 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
           {t('panel.hint')}
         </div>
       )}
-      {!collapsed && (
+      {everExpanded && (
         <div
           ref={bodyRef}
           className={css.panelBody}
           data-genui-panel-body
+          hidden={collapsed}
+          aria-hidden={collapsed || undefined}
           style={bodyHeight === null ? undefined : { height: bodyHeight }}
+          onScroll={() => {
+            if (!contentHidden && bodyRef.current !== null) {
+              contentScrollTopRef.current = bodyRef.current.scrollTop
+            }
+          }}
         >
-          {drawer !== null ? (
+          {drawer !== null && (
             <TemplateDrawer
               tab={drawer}
               onUse={(text) => {
@@ -273,25 +309,33 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
                 showFlash(t('panel.flash.inserted'))
               }}
             />
-          ) : spec !== null ? (
-            <GenuiActionContext.Provider value={sendGenuiAction}>
-              {fileLinkContext === undefined
-                ? <ErrorBoundary label={t('panel.boundary')}>
-                  {/* 追加沿用基项身份，替换操作使用自身内容身份 */}
-                  <ExportableGenuiBlock spec={spec} sessionId={sessionId} stateKey={getPanelStateKey(sessionId)} />
-                </ErrorBoundary>
-                : withFileLinkContext(
-                  fileLinkContext.ctx,
-                  fileLinkContext.availability,
-                  sessionId,
-                  false,
-                  <ErrorBoundary label={t('panel.boundary')}>
+          )}
+          {spec !== null && (
+            <div
+              ref={contentRef}
+              data-genui-panel-content
+              hidden={contentHidden}
+              aria-hidden={contentHidden || undefined}
+            >
+              <GenuiActionContext.Provider value={sendGenuiAction}>
+                {fileLinkContext === undefined
+                  ? <ErrorBoundary label={t('panel.boundary')}>
                     {/* 追加沿用基项身份，替换操作使用自身内容身份 */}
                     <ExportableGenuiBlock spec={spec} sessionId={sessionId} stateKey={getPanelStateKey(sessionId)} />
-                  </ErrorBoundary>,
-                )}
-            </GenuiActionContext.Provider>
-          ) : null}
+                  </ErrorBoundary>
+                  : withFileLinkContext(
+                    fileLinkContext.ctx,
+                    fileLinkContext.availability,
+                    sessionId,
+                    false,
+                    <ErrorBoundary label={t('panel.boundary')}>
+                      {/* 追加沿用基项身份，替换操作使用自身内容身份 */}
+                      <ExportableGenuiBlock spec={spec} sessionId={sessionId} stateKey={getPanelStateKey(sessionId)} />
+                    </ErrorBoundary>,
+                  )}
+              </GenuiActionContext.Provider>
+            </div>
+          )}
         </div>
       )}
       {flash !== null && (

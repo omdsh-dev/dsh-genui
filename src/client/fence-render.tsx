@@ -29,6 +29,8 @@ export interface GenuiFenceContext {
   readonly streamed?: boolean
   /** Owning session route; absent outside a session-scoped render. */
   readonly sessionId?: string
+  /** Stable mount-instance React key; decouples tree lifetime from source.id changes. */
+  readonly mountKey?: Key
   /** Present only for settled/interrupted renders with a stable identity. */
   readonly source?: GenuiFenceSource
 }
@@ -200,13 +202,14 @@ function renderInlineFence(key: Key, context: GenuiFenceContext | undefined, spe
   const stateKey = sessionId === undefined || context?.source === undefined
     ? undefined
     : fenceStateKey(sessionId, context.source.id, JSON.stringify(spec))
+  const boundaryKey = context?.mountKey ?? key
   return (
     // Keep the document slot mounted across streaming→settled; GenuiBlock
     // owns durable-state changes, while a session change resets the tree.
     // Repaired specs render SILENTLY: once the UI renders, no amber note
     // tells the user something was wrong — only an unrecoverable body keeps
     // the red diagnostic.
-    <ErrorBoundary key={JSON.stringify([sessionId, key])} label={t('err.boundary.fence')}>
+    <ErrorBoundary key={JSON.stringify([sessionId, boundaryKey])} label={t('err.boundary.fence')}>
       <ExportableGenuiBlock usageSurface="inline" streamed={context?.streamed === true} spec={spec} sessionId={context?.source ? sessionId : undefined} animateEntrance={context?.source === undefined} stateKey={stateKey} exportEnabled={context?.source !== undefined} />
     </ErrorBoundary>
   )

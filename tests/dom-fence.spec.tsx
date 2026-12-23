@@ -2455,3 +2455,106 @@ describe('incremental discovery (scan budget, dedupe, source rescan)', () => {
     }
   }, 15000)
 })
+
+describe('multi-fence streaming settle keep-alive and event-driven root observer', () => {
+  it('preserves input DOM node, draft, and tab selection on 2nd fence across streaming→settled', async () => {
+    localStorage.clear()
+    const row = assistantRow('multi-fence-settle', true)
+    const firstBlock = stockCodeBlock(VALID_SPEC, 'dsh-ui')
+    const secondSpec = JSON.stringify({
+      items: [
+        { type: 'input', id: 'query', label: 'Query' },
+        {
+          type: 'tabs',
+          tabs: [
+            { label: 'Tab 1', items: [{ type: 'text', content: 'First tab' }] },
+            { label: 'Tab 2', items: [{ type: 'text', content: 'Second tab' }] },
+          ],
+        },
+      ],
+    })
+    const secondBlock = stockCodeBlock(secondSpec, 'dsh-ui')
+    row.append(firstBlock, secondBlock)
+    document.body.append(row)
+
+    const dispose = installDomFenceRenderer(makeModernCtx('multi-fence-session'), () => {})
+    try {
+      expect(await waitFor(() => secondBlock.nextElementSibling?.querySelector('input') != null)).toBe(true)
+      const secondContainer = secondBlock.nextElementSibling as HTMLElement
+      const input = secondContainer.querySelector('input')!
+      fireEvent.change(input, { target: { value: 'keep draft across settle' } })
+      const tab2 = Array.from(secondContainer.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+        .find(button => button.textContent === 'Tab 2')!
+      fireEvent.click(tab2)
+      expect(tab2.getAttribute('aria-selected')).toBe('true')
+      // 流式阶段不提前写入持久化存储。
+      expect(localStorage.getItem('dsh.genui.interaction')).toBeNull()
+
+      row.removeAttribute('data-streaming')
+      expect(await waitFor(() => (localStorage.getItem('dsh.genui.interaction') ?? '').includes('keep draft across settle'))).toBe(true)
+
+      expect(input.isConnected).toBe(true)
+      expect(secondContainer.querySelector('input')).toBe(input)
+      expect(input.value).toBe('keep draft across settle')
+      expect(tab2.isConnected).toBe(true)
+      expect(tab2.getAttribute('aria-selected')).toBe('true')
+    } finally {
+      dispose()
+      localStorage.clear()
+    }
+  })
+
+  it('keeps component mounted and persists draft when data-chat-anchor-key arrives at settle', async () => {
+    localStorage.clear()
+    const row = document.createElement('div')
+    row.setAttribute('data-chat-flow-kind', 'assistant-step')
+    row.setAttribute('data-streaming', '')
+    const formSpec = JSON.stringify({ items: [{ type: 'input', id: 'late', label: 'Late Anchor' }] })
+    const block = stockCodeBlock(formSpec, 'dsh-ui')
+    row.append(block)
+    document.body.append(row)
+
+    const dispose = installDomFenceRenderer(makeModernCtx('delayed-anchor-session'), () => {})
+    try {
+      expect(await waitFor(() => block.nextElementSibling?.querySelector('input') != null)).toBe(true)
+      const container = block.nextElementSibling as HTMLElement
+      const input = container.querySelector('input')!
+      fireEvent.change(input, { target: { value: 'delayed anchor draft' } })
+      expect(localStorage.getItem('dsh.genui.interaction')).toBeNull()
+
+      row.setAttribute('data-chat-anchor-key', '14:assistant-step9:0')
+      row.removeAttribute('data-streaming')
+
+      expect(await waitFor(() => {
+        const raw = localStorage.getItem('dsh.genui.interaction') ?? ''
+        return raw.includes('dom:14:assistant-step9:0:1') && raw.includes('delayed anchor draft')
+      })).toBe(true)
+      expect(input.isConnected).toBe(true)
+      expect(container.querySelector('input')).toBe(input)
+      expect(input.value).toBe('delayed anchor draft')
+    } finally {
+      dispose()
+      localStorage.clear()
+    }
+  })
+
+  it('performs zero document.querySelectorAll calls over 600ms idle when [data-chat-flow] is mounted', async () => {
+    const transcript = document.createElement('div')
+    transcript.setAttribute('data-chat-flow', '')
+    const row = assistantRow('zero-poll-row')
+    row.append(stockCodeBlock(VALID_SPEC, 'dsh-ui'))
+    transcript.append(row)
+    document.body.append(transcript)
+
+    const dispose = installDomFenceRenderer(makeModernCtx('zero-poll-session'), () => {})
+    try {
+      expect(await waitFor(() => row.querySelector('.genui-dom-fence')?.textContent?.includes('你好，世界') === true)).toBe(true)
+      await tick(60)
+      const queries = vi.spyOn(document, 'querySelectorAll')
+      await tick(600)
+      expect(queries).not.toHaveBeenCalled()
+    } finally {
+      dispose()
+    }
+  })
+})
