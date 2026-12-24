@@ -8,7 +8,7 @@
  * Keys are namespaced by surface: `panel.*`, `tpl.*`, `ach.*`, `label.*`,
  * `block.*`, `err.*`.
  */
-export const EN = {
+const messages = {
   'map.title': 'Locations',
   'map.canvas': 'Interactive map',
   'map.marker': 'Select {label} on map',
@@ -107,21 +107,15 @@ export const EN = {
   // -------------------------------------------------------- panel command
   'panel.cmd.hint': 'Open the GenUI panel; /panel <instruction> to customize; /panel clear to empty',
   'panel.cmd.description': 'Open the GenUI panel (/panel clear empties it; /panel <instruction> tailors the content)',
-  'panel.default.heading': 'GenUI generative interface',
-  'panel.default.subtitle': 'The panel updates in place: say “update the panel” in chat, or run /panel again to refresh.',
-  'panel.default.stat.components': 'Components',
-  'panel.default.stat.single': 'Primitives',
-  'panel.default.stat.composite': 'Composites',
-  'panel.default.stat.advanced': 'Advanced',
+  'panel.default.heading': 'GenUI · {count} components',
+  'panel.default.subtitle': 'Ask to update the panel in the conversation.',
   'panel.default.group.single': 'Primitives ×{count}',
   'panel.default.group.composite': 'Composites ×{count}',
   'panel.default.group.data': 'Data ×{count}',
   'panel.default.group.interactive': 'Interactive ×{count}',
   'panel.default.group.media': 'Media ×{count}',
   'panel.default.group.advanced': 'Advanced ×{count}',
-  'panel.default.group.teaching': 'Teaching ×1',
-  'panel.default.callout.title': 'How to update',
-  'panel.default.callout.body': 'Say “update the panel” in chat → the model emits a panel:true fence; /panel clear empties it.',
+  'panel.default.callout.body': 'Use /panel to refresh or /panel clear to clear the panel.',
 
   // ------------------------------------------------------ template center
   'tpl.category.all': 'All',
@@ -304,22 +298,25 @@ export const EN = {
   'tpl.echart.desc': 'Full ECharts bar + line visualization with hover tooltips, zoom, and PNG export.',
   'tpl.echart.instruction': 'Use dsh-ui to render an echart combining a bar series and a smooth line series over the last 6 weeks, with a one-line trend conclusion above it.',
   'tpl.echart.demo.title': 'Weekly delivery (example)',
-  'tpl.echart.demo.conclusion': 'Conclusion: completions rose 3 weeks running and overtook plan this week.',
+  'tpl.echart.demo.conclusion': 'Completions rose three weeks in a row and exceeded the plan for the first time this week.',
   'tpl.echart.demo.caption': 'Completed vs planned',
   'tpl.echart.demo.seriesA': 'Completed',
   'tpl.echart.demo.seriesB': 'Planned',
 
   'tpl.choices.name': 'Choice cards',
   'tpl.choices.desc': 'Structured option cards with descriptions — pick a plan clearly instead of typing free text.',
-  'tpl.choices.instruction': 'Use dsh-ui to present 3 deployment strategy options using choices (each with a short title and description) so I can pick one directly.',
+  'tpl.choices.instruction': 'Use dsh-ui choices with a group to compare three rollout strategies. Use when to show the first step for the selected strategy locally.',
   'tpl.choices.demo.title': 'Select rollout strategy (example)',
-  'tpl.choices.demo.prompt': 'Choose the release strategy for this deployment:',
+  'tpl.choices.demo.prompt': 'Pick a strategy to see the first step',
   'tpl.choices.demo.opt1': 'Canary rollout',
   'tpl.choices.demo.opt1Desc': 'Shift 5% traffic first, monitor error rate, then ramp up.',
   'tpl.choices.demo.opt2': 'Blue / Green',
   'tpl.choices.demo.opt2Desc': 'Keep two identical environments and switch traffic atomically.',
   'tpl.choices.demo.opt3': 'Rolling update',
-  'tpl.choices.demo.opt3Desc': 'Replace instances gradually with zero extra infrastructure.',
+  'tpl.choices.demo.opt3Desc': 'Replace a small batch of instances at a time.',
+  'tpl.choices.demo.canary': 'Set a rollback threshold for the error rate before routing any traffic.',
+  'tpl.choices.demo.blueGreen': 'Run a smoke test in the idle environment before switching traffic.',
+  'tpl.choices.demo.rolling': 'Check how many instances can go offline together without overloading the rest.',
 
   'tpl.gantt.name': 'Gantt schedule',
   'tpl.gantt.desc': 'Project phases, timelines, and completion progress in a single visual schedule.',
@@ -338,7 +335,7 @@ export const EN = {
   'tpl.xpost.instruction': 'Use dsh-ui to draft a 2-post X thread (x-post) announcing our new release, keeping each post within 280 characters.',
   'tpl.xpost.demo.title': 'X thread draft (example)',
   'tpl.xpost.demo.p1': 'Shipping our latest GenUI update today: one-click social copy, chart zoom & PNG/SVG export, and smarter quiz feedback.',
-  'tpl.xpost.demo.p2': 'Try it directly in your workspace with /panel or open Templates from any card menu.',
+  'tpl.xpost.demo.p2': 'Enter /panel in your workspace and open Templates from the panel menu.',
 
   'tpl.breadcrumb.name': 'Path breadcrumb',
   'tpl.breadcrumb.desc': 'Long paths as breadcrumbs: file location and org hierarchy read instantly.',
@@ -772,4 +769,8 @@ export const EN = {
   'settings.qrTtlInvalid': 'Enter a positive whole number of minutes.',
   'streaming.generating': 'Generating…',
   'streaming.truncated': 'Content may be incomplete because the response was interrupted.',
-} as const
+}
+
+// Publish the exact readonly keys without duplicating every translated
+// sentence as a literal type in the package's declaration files.
+export const EN: Readonly<typeof messages> = messages

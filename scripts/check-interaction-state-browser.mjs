@@ -85,6 +85,21 @@ try {
   await command('Page.navigate', { url: `http://127.0.0.1:${address.port}/tests/browser/interaction-state.html` })
   await waitFor('Boolean(window.genuiInteraction)', 'fixture load')
 
+  // Inactive when branches must not add vertical space between visible rows.
+  const choice = { type: 'choices', group: 'rollout', items: [{ label: 'A' }, { label: 'B' }] }
+  const details = ['A', 'B'].map(value => ({ type: 'text', content: value, when: { field: 'rollout', op: 'eq', value } }))
+  await mount([choice, ...details])
+  const rowHeight = () => evaluate("document.querySelector('[data-genui]').getBoundingClientRect().height")
+  const initial = await rowHeight()
+  await mount([choice])
+  assert.equal(initial, await rowHeight(), 'Unselected alternatives leave no blank rows')
+  await mount([choice, ...details])
+  await evaluate("document.querySelectorAll('input[type=radio]')[0].click()")
+  const first = await rowHeight()
+  await evaluate("document.querySelectorAll('input[type=radio]')[1].click()")
+  assert.ok(first > initial)
+  assert.equal(first, await rowHeight(), 'Switching equivalent alternatives keeps the same height')
+
   await mount([
     { type: 'input', id: 'name', label: 'Name', action: 'saveName' },
     { type: 'popover', label: 'Hover info', content: 'Details', trigger: 'hover' },

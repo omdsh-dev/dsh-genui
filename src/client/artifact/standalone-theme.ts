@@ -1,5 +1,5 @@
 /** standalone 页面使用的基础颜色和版面样式。 */
-export const STANDALONE_THEME_CSS = `
+export const STANDALONE_THEME_CSS: string = `
 :root {
   color-scheme: light;
   --dsw-static-neutral-bluish-00: rgb(255, 255, 255);

@@ -2395,6 +2395,9 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
 .reveal {
   animation: genuiReveal var(--dsl-g-dur-reveal) var(--dsl-g-ease-out);
 }
+/* A false when condition leaves an empty error-boundary wrapper. It must
+   not consume a flex gap for each inactive alternative. */
+.reveal:empty { display: none; }
 
 /* "✓ 已触发" confirmation chip: appears next to the button without layout
    shift risk (it inherits the flex row's gap). `backwards`, not `both`: the
