@@ -14,3 +14,50 @@
 }
 
 :global(body[data-ds-dark-theme]) .frame { color-scheme: dark; }
+
+.request {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--dsl-g-gap-sm);
+  margin-top: var(--dsl-g-gap-sm);
+  padding-top: var(--dsl-g-gap-sm);
+  border-top: 1px solid var(--dsl-g-border);
+  font-size: var(--dsl-g-font-meta);
+  overflow-wrap: anywhere;
+}
+
+.heading, .fields, .fields > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--dsl-g-gap-sm);
+}
+
+.heading bdi { font-weight: 600; }
+.heading span, .fields dt { color: var(--dsw-alias-label-secondary); }
+.fields { column-gap: var(--dsl-g-gap-lg, 20px); }
+.fields dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+.fields, .request pre {
+  margin: 0;
+  max-height: 9em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.request pre {
+  font: var(--dsl-g-font-data) / 1.5 var(--dsl-g-font-mono);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--dsl-g-gap-sm);
+}
+
+.receipt {
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsl-g-font-meta);
+}
