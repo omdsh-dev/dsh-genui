@@ -7,8 +7,9 @@
  * @module @changfenhuang/dsh-genui/client
  */
 
+import { ErrorNotice } from './ErrorNotice.tsx'
 import { track } from './usage.ts'
-import { Component, type CSSProperties, type ErrorInfo, type ReactNode } from 'react'
+import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { t } from './i18n/index.ts'
 
 interface ErrorBoundaryProps {
@@ -25,52 +26,6 @@ interface ErrorBoundaryProps {
 
 interface ErrorBoundaryState {
   error: Error | null
-}
-
-const fallbackStyle: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: '6px',
-  padding: '8px 12px',
-  margin: '4px 0',
-  borderRadius: '8px',
-  border: '1px solid var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.35))',
-  borderInlineStart: '3px solid var(--dsw-alias-state-error-primary, #d94848)',
-  background: 'var(--dsw-alias-bg-layer-2, rgba(127, 127, 127, 0.08))',
-  color: 'var(--dsw-alias-label-primary, inherit)',
-  fontSize: '12px',
-  lineHeight: 1.5,
-  fontFamily: 'inherit',
-}
-
-const compactFallbackStyle: CSSProperties = {
-  ...fallbackStyle,
-  gap: '4px',
-  padding: '6px 10px',
-  margin: 0,
-  borderRadius: '6px',
-}
-
-const headerStyle: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: '8px',
-  flexWrap: 'wrap',
-}
-
-const retryButtonStyle: CSSProperties = {
-  appearance: 'none',
-  border: '1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.4))',
-  background: 'var(--dsw-alias-bg-layer-1, transparent)',
-  color: 'var(--dsw-alias-label-primary, inherit)',
-  borderRadius: '6px',
-  padding: '2px 8px',
-  fontSize: '12px',
-  lineHeight: 1.4,
-  fontFamily: 'inherit',
-  cursor: 'pointer',
-  flexShrink: 0,
 }
 
 /**
@@ -122,28 +77,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       ? t('err.boundary.nodeBody', { label: this.props.label ?? t('err.boundary.node') })
       : t('err.boundary.body', { label: this.props.label ?? t('err.boundary.generic') })
     return (
-      <div
-        style={compact ? compactFallbackStyle : fallbackStyle}
-        role="alert"
-        data-genui-error={compact ? 'node' : ''}
-      >
-        <div style={headerStyle}>
-          <span style={{ fontWeight: 600 }}>{headline}</span>
-          <button
-            type="button"
-            style={retryButtonStyle}
-            data-genui-error-retry=""
-            onClick={this.handleRetry}
-          >
-            {t('err.boundary.retry')}
-          </button>
-        </div>
-        {error.message !== '' && (
-          <span style={{ color: 'var(--dsw-alias-label-secondary, inherit)', opacity: 0.85, overflowWrap: 'anywhere' }}>
-            {error.message}
-          </span>
-        )}
-      </div>
+      <ErrorNotice
+        boundary={compact ? 'node' : ''}
+        message={headline}
+        detail={error.message}
+        retry={this.handleRetry}
+      />
     )
   }
 }

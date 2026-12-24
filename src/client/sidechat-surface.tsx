@@ -168,7 +168,7 @@ export function mountSidechatSurface(surface: SidechatSurface): () => void {
       if (spec === null || spec.panel === true) continue
       // Match the existing bounded interaction store, without persisting raw
       // specs (which can contain password defaults) as storage keys.
-      const stateKey = fenceStateKey(surface.threadId, id, fence.value)
+      const stateKey = fenceStateKey(surface.threadId, id, fence.value, spec.stateId)
       const state = surfaceState(stateKey)
       const container = document.createElement('div')
       container.setAttribute(MOUNT, '')
@@ -188,8 +188,10 @@ export function mountSidechatSurface(surface: SidechatSurface): () => void {
           }}>
           <GenuiActionContext.Provider value={(action, payload) => {
             if (!active || surface.root.getAttribute('data-genui-surface') !== surface.source
-              || mounts.get(block)?.root !== ownedRoot || !surface.root.contains(block)) return
-            trackSend('sidechat', () => surface.sendPrompt(`[genui-action] ${action} ${JSON.stringify(payload)}`), payload.type === 'submit')
+              || mounts.get(block)?.root !== ownedRoot || !surface.root.contains(block)) {
+              return Promise.resolve({ status: 'unavailable' as const })
+            }
+            return trackSend('sidechat', () => surface.sendPrompt(`[genui-action] ${action} ${JSON.stringify(payload)}`), payload.type === 'submit')
           }}>
             <ErrorBoundary key={stateKey} resetKey={`${stateKey}:${fingerprint(JSON.stringify(spec))}`} label="sidechat dsh-ui fence">
               <ExportableGenuiBlock usageSurface="sidechat" spec={spec} stateKey={stateKey}

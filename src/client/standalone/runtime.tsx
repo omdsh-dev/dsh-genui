@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client'
+import '../tokens.module.css'
 import { GenuiBlock } from '../GenuiBlock.tsx'
 import { GenuiActionContext } from '../action-context.ts'
 import { ErrorBoundary } from '../ErrorBoundary.tsx'

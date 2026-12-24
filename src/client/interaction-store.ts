@@ -167,17 +167,38 @@ export function fingerprint(raw: string): string {
   return h.toString(36)
 }
 
-/** Build the durable state key for a fence block: session + fence slot + content fingerprint. */
-export function fenceStateKey(sessionId: string, fenceKey: number | string, raw: string): string {
+function normalizeStateId(stateId?: string): string | undefined {
+  if (typeof stateId !== 'string') return undefined
+  const trimmed = stateId.trim()
+  return trimmed === '' ? undefined : trimmed
+}
+
+/** Build a session-scoped durable state key for a card declaring an explicit `stateId`. */
+export function sessionStateKey(sessionId: string, stateId: string): string {
+  return `s:${encodeURIComponent(sessionId)}:${encodeURIComponent(stateId)}`
+}
+
+/** Build the durable state key for a fence block: prefers `sessionId + stateId`
+ *  when `stateId` is declared, otherwise falls back to session + fence slot + content fingerprint. */
+export function fenceStateKey(sessionId: string, fenceKey: number | string, raw: string, stateId?: string): string {
+  const stableId = normalizeStateId(stateId)
+  if (stableId !== undefined) return sessionStateKey(sessionId, stableId)
   return `f:${sessionId}:${String(fenceKey)}:${fingerprint(raw)}`
 }
 
-/** Build the durable state key for a panel publish (content-keyed). */
-export function panelStateKey(sessionId: string, raw: string): string {
+/** Build the durable state key for a panel publish (prefers `sessionId + stateId`, else content-keyed). */
+export function panelStateKey(sessionId: string, raw: string, stateId?: string): string {
+  const stableId = normalizeStateId(stateId)
+  if (stableId !== undefined) return sessionStateKey(sessionId, stableId)
   return `p:${sessionId}:${fingerprint(raw)}`
 }
 
 /** Build the durable state key for a render_ui tool card (call-keyed). */
 export function toolStateKey(sessionId: string, callId: string): string {
   return `t:${sessionId}:${callId}`
+}
+
+/** Build the cross-session durable state key for a saved personal tool. */
+export function savedToolStateKey(toolId: string): string {
+  return `tool:${toolId}`
 }

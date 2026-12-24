@@ -80,7 +80,7 @@
   height: 100%;
   min-height: 72px;
   font-size: var(--dsl-g-font-title);
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsl-g-ink-muted);
 }
 
 /* Label chip: names the side. Never hover-revealed — the pair only means
@@ -116,7 +116,7 @@
   border-radius: var(--dsl-g-radius-sm);
   background: color-mix(in srgb, #000 55%, transparent);
   color: #fff;
-  font-size: 12px;
+  font-size: var(--dsl-g-font-data);
   opacity: 0;
   transition: opacity var(--dsl-g-dur-fast);
 }
@@ -127,7 +127,7 @@
 .caption {
   font-size: var(--dsl-g-font-meta);
   line-height: 1.5;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsl-g-ink-muted);
 }
 
 .srOnly {
@@ -179,9 +179,9 @@
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: var(--dsl-g-accent);
-  color: #fff;
-  font-size: 12px;
+  background: var(--dsl-g-accent-fill);
+  color: var(--dsl-g-ink-on-accent);
+  font-size: var(--dsl-g-font-data);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 
@@ -198,9 +198,10 @@
   touch-action: pan-y;
 }
 
-.slider:focus-within {
-  outline: 2px solid var(--dsl-g-accent);
-  outline-offset: 2px;
+.slider:has(:focus-visible) {
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+  outline-offset: var(--dsl-g-ring-offset, 2px);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff);
 }
 
 /* ---------- zoom dialog ---------- */
@@ -238,7 +239,7 @@
   border: 1px solid var(--dsl-g-border);
   background: transparent;
   color: var(--dsw-alias-label-secondary);
-  font-size: 16px;
+  font-size: var(--dsl-g-font-h3);
   line-height: 1;
   cursor: pointer;
 }
@@ -246,6 +247,16 @@
 .close:hover {
   border-color: var(--dsl-g-accent);
   color: var(--dsw-alias-label-primary);
+}
+
+.close:active:not(:disabled) {
+  transform: var(--dsl-g-active-press, translateY(1px));
+}
+
+.close:focus-visible {
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+  outline-offset: var(--dsl-g-ring-offset, 2px);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff);
 }
 
 .expandedFrame {
@@ -260,4 +271,10 @@
   max-width: 100%;
   height: auto;
   max-height: 76vh;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .expand {
+    transition: none;
+  }
 }

@@ -12,14 +12,19 @@
  * @module @changfenhuang/dsh-genui/client/EChartNode
  */
 import { renderInline } from './inline.ts'
-import { useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import css from './GenuiBlock.module.css'
+import { ErrorNotice } from './ErrorNotice.tsx'
+import { ChartZoomButton, MermaidZoomDialog } from './blocks/mermaid-zoom.tsx'
+import { downloadDataUrl, resolveChartBackground } from './blocks/chart-export.ts'
+import { useCardResult } from './card-result.ts'
 import { createChart as lazyCreateChart, type EChartsInstance } from './echarts-lazy.ts'
 import { echartEngineFor } from './echarts-engine.ts'
 import { obj } from './genui-runtime/value-utils.ts'
 import { CHART_COLORS } from './blocks/charts.tsx'
 import type { GenuiEChart } from './spec.ts'
 import { useT } from './i18n/index.ts'
+import { StatusAnnouncer } from './a11y/index.ts'
 
 /**
  * Categorical fallback palette. The host defines its `--dsw-static-*` tokens on
@@ -59,6 +64,49 @@ function readFontSize(name: string, fallback: number, el?: HTMLElement | null): 
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
 }
 
+interface CachedFontSizes {
+  fontData: number
+  fontMeta: number
+  fontDisplay: number
+}
+
+const fontSizeCache = new WeakMap<HTMLElement, CachedFontSizes>()
+
+function readCachedFontSizes(el?: HTMLElement | null): CachedFontSizes {
+  if (el === undefined || el === null) {
+    return { fontData: 12, fontMeta: 12.5, fontDisplay: 28 }
+  }
+  const cached = fontSizeCache.get(el)
+  if (cached !== undefined) return cached
+  const measured: CachedFontSizes = {
+    fontData: readFontSize('--dsl-g-font-data', 12, el),
+    fontMeta: readFontSize('--dsl-g-font-meta', 12.5, el),
+    fontDisplay: readFontSize('--dsl-g-font-display', 28, el),
+  }
+  fontSizeCache.set(el, measured)
+  return measured
+}
+
+/** Detect dark theme from host attribute, computed color-scheme, or OS preference. */
+function isDarkTheme(): boolean {
+  if (typeof document !== 'undefined' && document.body !== null) {
+    if (document.body.hasAttribute('data-ds-dark-theme')) return true
+    const scheme = getComputedStyle(document.body).colorScheme
+    if (scheme === 'dark') return true
+    if (scheme === 'light') return false
+  }
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-color-scheme: dark)').matches
+}
+
+/** SSR-safe reduced-motion preference check. */
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
 /** Resolve the host accent and label colors for ECharts theming. */
 function themeColors(el?: HTMLElement | null): {
   accent: string
@@ -66,23 +114,27 @@ function themeColors(el?: HTMLElement | null): {
   labelSecondary: string
   labelTertiary: string
   border: string
+  track: string
   bgLayer1: string
   fontData: number
   fontMeta: number
   fontDisplay: number
 } {
+  const fonts = readCachedFontSizes(el)
+  const dark = isDarkTheme()
   return {
-    accent: readToken('--dsw-alias-state-business-primary', '#4f8ef7', el),
-    labelPrimary: readToken('--dsw-alias-label-primary', '#e6e6e6', el),
-    labelSecondary: readToken('--dsw-alias-label-secondary', '#a0a0a0', el),
-    labelTertiary: readToken('--dsw-alias-label-tertiary', '#6b6b6b', el),
-    border: readToken('--dsw-alias-border-l1', 'rgba(255,255,255,0.12)', el),
-    bgLayer1: readToken('--dsw-alias-bg-layer-1', '#1a1a1e', el),
+    accent: readToken('--dsw-alias-state-business-primary', dark ? '#7aaaff' : '#4f8ef7', el),
+    labelPrimary: readToken('--dsw-alias-label-primary', dark ? '#e6e6e6' : '#1f2329', el),
+    labelSecondary: readToken('--dsw-alias-label-secondary', dark ? '#a0a0a0' : '#505766', el),
+    labelTertiary: readToken('--dsw-alias-label-tertiary', dark ? '#6b6b6b' : '#737b8a', el),
+    border: readToken('--dsw-alias-border-l1', dark ? 'rgba(255,255,255,0.14)' : 'rgba(15,17,21,0.12)', el),
+    track: readToken('--dsw-alias-border-l2', dark ? 'rgba(255,255,255,0.22)' : 'rgba(15,17,21,0.16)', el),
+    bgLayer1: readToken('--dsw-alias-bg-layer-1', dark ? '#1a1a1e' : '#ffffff', el),
     // The --dsl-g-* scale is declared on the .block/.panel roots; the chart
     // container inherits it. Detached renders fall back to these literals.
-    fontData: readFontSize('--dsl-g-font-data', 12, el),
-    fontMeta: readFontSize('--dsl-g-font-meta', 12.5, el),
-    fontDisplay: readFontSize('--dsl-g-font-display', 28, el),
+    fontData: fonts.fontData,
+    fontMeta: fonts.fontMeta,
+    fontDisplay: fonts.fontDisplay,
   }
 }
 
@@ -112,12 +164,14 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
     ...extra,
   })
 
+  const reducedMotion = prefersReducedMotion()
   const base = {
     color: colors,
     textStyle: { color: t.labelSecondary, fontFamily: 'inherit', fontSize: t.fontData },
     backgroundColor: 'transparent',
     grid: { left: 48, right: 16, top: 24, bottom: 32 },
     tooltip: tt({ trigger: 'item' }),
+    ...(reducedMotion ? { animation: false } : {}),
   }
 
   switch (node.preset) {
@@ -155,8 +209,8 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
       return {
         ...base,
         tooltip: tt({ trigger: 'item' }),
-        xAxis: { type: 'category', data: data.map(d => d.label), axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border, opacity: 0.5 } } },
-        yAxis: { type: 'value', axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border, opacity: 0.5 } } },
+        xAxis: { type: 'category', data: data.map(d => d.label), axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border } } },
+        yAxis: { type: 'value', axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border } } },
         series: [{
           type: 'scatter',
           symbolSize: 10,
@@ -169,7 +223,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
         ...base,
         tooltip: tt({ trigger: 'axis' }),
         xAxis: { type: 'category', data: data.map(d => d.label), axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData } },
-        yAxis: { type: 'value', axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border, opacity: 0.5 } } },
+        yAxis: { type: 'value', axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border } } },
         series: (series ?? [{ label: '', data }]).map((s, i) => ({
           name: s.label,
           type: 'line',
@@ -186,7 +240,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
         ...base,
         tooltip: tt({ trigger: 'axis' }),
         xAxis: { type: 'category', data: data.map(d => d.label), axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData } },
-        yAxis: { type: 'value', axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border, opacity: 0.5 } } },
+        yAxis: { type: 'value', axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border } } },
         series: (series ?? [{ label: '', data }]).map((s, i) => ({
           name: s.label,
           type: 'line',
@@ -247,13 +301,13 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
           center: data.length > 1 ? [`${(i + 0.5) * (100 / Math.min(data.length, 4))}%`, '58%'] : ['50%', '58%'],
           radius: data.length > 1 ? '62%' : '82%',
           progress: { show: true, width: 12 },
-          axisLine: { lineStyle: { width: 12, color: [[1, t.border]] } },
+          axisLine: { lineStyle: { width: 12, color: [[1, t.track]] } },
           axisTick: { show: false },
           splitLine: { show: false },
           axisLabel: { show: false },
           pointer: { show: false },
           title: { offsetCenter: [0, '32%'], color: t.labelTertiary, fontSize: t.fontData },
-          detail: { valueAnimation: true, fontSize: t.fontDisplay, offsetCenter: [0, '2%'], formatter: '{value}', color: t.labelPrimary },
+          detail: { valueAnimation: !reducedMotion, fontSize: t.fontDisplay, offsetCenter: [0, '2%'], formatter: '{value}', color: t.labelPrimary },
           data: [{ value: Number(d.value) || 0, name: d.label }],
         })),
       }
@@ -371,7 +425,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
           { type: 'slider', height: 16, bottom: 8, borderColor: t.border, textStyle: { color: t.labelTertiary, fontSize: t.fontData } },
         ],
         xAxis: { type: 'category', boundaryGap: false, data: data.map(d => d.label), axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, axisLine: { lineStyle: { color: t.border } } },
-        yAxis: { type: 'value', axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border, opacity: 0.5 } } },
+        yAxis: { type: 'value', axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border } } },
         series: (series ?? [{ label: '', data }]).map((s2, i) => ({
           name: s2.label,
           type: 'line',
@@ -390,7 +444,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
         ...base,
         tooltip: tt({ trigger: 'axis', axisPointer: { type: 'shadow' } }),
         xAxis: { type: 'category', data: data.map(d => d.label), axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData } },
-        yAxis: { type: 'value', axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border, opacity: 0.5 } } },
+        yAxis: { type: 'value', axisLine: { lineStyle: { color: t.border } }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, splitLine: { lineStyle: { color: t.border } } },
         series: (series ?? [{ label: '', data }]).map(s => ({
           name: s.label,
           type: 'bar',
@@ -457,7 +511,21 @@ function withThemeDefaults(option: Record<string, unknown>, defaults: Record<str
   return result
 }
 
-function themeAwareOption(node: GenuiEChart, el: HTMLElement | null, change?: 'font' | 'theme'): Record<string, unknown> {
+function themeAwareOption(node: GenuiEChart, el: HTMLElement | null, change?: 'font' | 'theme' | 'motion'): Record<string, unknown> {
+  const reducedMotion = prefersReducedMotion()
+  if (change === 'motion') {
+    if (node.option !== undefined) {
+      return reducedMotion ? { animation: false } : { animation: node.option.animation ?? true }
+    }
+    if (node.preset === 'gauge') {
+      const count = (node.data ?? []).filter(d => typeof d.value === 'number' && Number.isFinite(d.value)).slice(0, 4).length
+      return {
+        animation: !reducedMotion,
+        series: Array.from({ length: count }, () => ({ detail: { valueAnimation: !reducedMotion } })),
+      }
+    }
+    return { animation: !reducedMotion }
+  }
   if (node.option === undefined) {
     const preset = presetOption(node, el)
     return change ? presetAppearance(preset, change === 'theme') : preset
@@ -469,29 +537,184 @@ function themeAwareOption(node: GenuiEChart, el: HTMLElement | null, change?: 'f
     axisLine: { lineStyle: { color: t.border } },
     splitLine: { lineStyle: { color: t.border } },
   }
-  return withThemeDefaults(raw, {
+  const merged = withThemeDefaults(raw, {
     textStyle: { color: t.labelPrimary },
     ...(raw.xAxis !== undefined ? { xAxis: axis } : {}),
     ...(raw.yAxis !== undefined ? { yAxis: axis } : {}),
     ...(raw.legend !== undefined ? { legend: { textStyle: { color: t.labelSecondary } } } : {}),
   }, change !== undefined)
+  if (change === undefined && reducedMotion) {
+    return { ...merged, animation: false }
+  }
+  return merged
 }
 
-export function EChartNode({ node }: { node: GenuiEChart }) {
+interface ChartStructure {
+  mode: 'preset' | 'option'
+  preset: string
+  topLevelKeys: string[]
+  coordKeys: string[]
+  axisTypes: string
+  seriesKeys: string[]
+  hasLegend: boolean
+  dataZoomShape: string
+  legendSelectedRaw: string
+}
+
+const COORD_KEYS = ['xAxis', 'yAxis', 'radar', 'polar', 'geo', 'calendar', 'parallel', 'singleAxis', 'grid'] as const
+
+function axisTypeList(axis: unknown): string[] {
+  if (Array.isArray(axis)) return axis.map(item => String(obj(item)?.type ?? ''))
+  const record = obj(axis)
+  return record ? [String(record.type ?? '')] : []
+}
+
+function seriesKeyList(series: unknown): string[] {
+  const items = Array.isArray(series) ? series : (obj(series) ? [series] : [])
+  return items.map(item => {
+    const record = obj(item)
+    return `${String(record?.type ?? '')}:${String(record?.name ?? '')}`
+  })
+}
+
+function dataZoomShapeOf(dataZoom: unknown): string {
+  if (dataZoom === undefined) return 'none'
+  const items = Array.isArray(dataZoom) ? dataZoom : [dataZoom]
+  // Preserve user interaction only when the author-supplied zoom is unchanged.
+  return JSON.stringify(items)
+}
+
+function legendSelectedOf(legend: unknown): string {
+  if (legend === undefined) return 'none'
+  if (Array.isArray(legend)) return JSON.stringify(legend.map(item => obj(item)?.selected ?? null))
+  return JSON.stringify(obj(legend)?.selected ?? null)
+}
+
+function extractStructure(node: GenuiEChart, option: Record<string, unknown>): ChartStructure {
+  return {
+    mode: node.option !== undefined ? 'option' : 'preset',
+    preset: node.preset ?? 'bar',
+    topLevelKeys: Object.keys(option).filter(k => option[k] !== undefined).sort(),
+    coordKeys: COORD_KEYS.filter(k => option[k] !== undefined),
+    axisTypes: JSON.stringify([axisTypeList(option.xAxis), axisTypeList(option.yAxis)]),
+    seriesKeys: seriesKeyList(option.series),
+    hasLegend: option.legend !== undefined,
+    dataZoomShape: dataZoomShapeOf(option.dataZoom),
+    legendSelectedRaw: legendSelectedOf(option.legend),
+  }
+}
+
+function canIncrementalMerge(prev: ChartStructure, next: ChartStructure): boolean {
+  if (prev.mode !== next.mode) return false
+  if (prev.mode === 'preset' && prev.preset !== next.preset) return false
+  if (prev.coordKeys.join(',') !== next.coordKeys.join(',')) return false
+  if (prev.axisTypes !== next.axisTypes) return false
+  if (prev.dataZoomShape !== next.dataZoomShape) return false
+  if (prev.hasLegend && !next.hasLegend) return false
+  if (prev.seriesKeys.length > next.seriesKeys.length) return false
+  for (let i = 0; i < prev.seriesKeys.length; i++) {
+    if (prev.seriesKeys[i] !== next.seriesKeys[i]) return false
+  }
+  if (prev.mode === 'option') {
+    for (const key of prev.topLevelKeys) {
+      if (!next.topLevelKeys.includes(key)) return false
+    }
+  }
+  return true
+}
+
+function stripPreservedInteractiveState(
+  option: Record<string, unknown>,
+  prev: ChartStructure,
+  next: ChartStructure,
+): Record<string, unknown> {
+  const patch: Record<string, unknown> = { ...option }
+  if (patch.dataZoom !== undefined && prev.dataZoomShape === next.dataZoomShape) {
+    delete patch.dataZoom
+  }
+  if (patch.legend !== undefined && prev.legendSelectedRaw === next.legendSelectedRaw) {
+    if (Array.isArray(patch.legend)) {
+      patch.legend = patch.legend.map(item => {
+        const record = obj(item)
+        if (!record || !Object.hasOwn(record, 'selected')) return item
+        const { selected: _selected, ...rest } = record
+        return rest
+      })
+    } else {
+      const record = obj(patch.legend)
+      if (record && Object.hasOwn(record, 'selected')) {
+        const { selected: _selected, ...rest } = record
+        patch.legend = rest
+      }
+    }
+  }
+  return patch
+}
+
+function echartNodeEquivalent(a: GenuiEChart, b: GenuiEChart): boolean {
+  if (a === b) return true
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+export const EChartNode = memo(function EChartNode({ node }: { node: GenuiEChart }) {
   const t = useT()
+  const outcome = useCardResult()
   const ref = useRef<HTMLDivElement | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [zoomed, setZoomed] = useState(false)
+  const [zoomImage, setZoomImage] = useState<string | null>(null)
   const instanceRef = useRef<EChartsInstance | null>(null)
+  const prevStructureRef = useRef<ChartStructure | null>(null)
+  const nodeRef = useRef(node)
+  nodeRef.current = node
+
+  // One-way engine upgrade: core -> full only. Once upgraded to full, never
+  // downgrade back to core so streaming chunks never tear down a full chart.
+  const requiredEngine: 'core' | 'full' = echartEngineFor(node) === 'echarts-full' ? 'full' : 'core'
+  const [engine, setEngine] = useState<'core' | 'full'>(requiredEngine)
+  if (requiredEngine === 'full' && engine === 'core') {
+    setEngine('full')
+  }
+
+  const capturePng = useCallback((): string | null => {
+    const bg = resolveChartBackground(ref.current)
+    const fromInstance = instanceRef.current?.getDataURL?.({ type: 'png', pixelRatio: 2, backgroundColor: bg })
+    if (typeof fromInstance === 'string' && fromInstance.startsWith('data:')) return fromInstance
+    const canvas = ref.current?.querySelector('canvas')
+    if (canvas !== null && canvas !== undefined) {
+      try {
+        return canvas.toDataURL('image/png')
+      } catch {
+        return null
+      }
+    }
+    return null
+  }, [])
+
+  const exportPng = useCallback(() => {
+    const dataUrl = capturePng()
+    const ok = dataUrl !== null && downloadDataUrl(dataUrl, node.title ?? node.preset ?? 'echart', 'png')
+    if (ok) outcome('export')
+  }, [capturePng, node.title, node.preset, outcome])
+
+  const openZoom = useCallback(() => {
+    const dataUrl = capturePng()
+    if (dataUrl === null) return
+    setZoomImage(dataUrl)
+    setZoomed(true)
+  }, [capturePng])
 
   useEffect(() => {
     let alive = true
     const el = ref.current
     if (el === null) return
 
-    const option = themeAwareOption(node, el)
+    setStatus('loading')
+    prevStructureRef.current = null
+    const current = nodeRef.current
+    const option = themeAwareOption(current, el)
 
-    const engine = echartEngineFor(node) === 'echarts-full' ? 'full' : 'core'
-    void lazyCreateChart(el, option, { height: node.height ?? 300 }, engine).then((inst) => {
+    void lazyCreateChart(el, option, { height: current.height ?? 300 }, engine).then((inst) => {
       if (!alive) {
         inst.dispose()
         return
@@ -504,11 +727,12 @@ export function EChartNode({ node }: { node: GenuiEChart }) {
 
     return () => {
       alive = false
+      prevStructureRef.current = null
       instanceRef.current?.dispose()
       instanceRef.current = null
+      fontSizeCache.delete(el)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [engine])
 
   // Resize observer: keep the chart responsive.
   useEffect(() => {
@@ -522,51 +746,95 @@ export function EChartNode({ node }: { node: GenuiEChart }) {
     return () => { ro.disconnect() }
   }, [status])
 
-  // Update option when the node changes (model re-render). `status` is in
-  // deps so that when the engine finishes loading (status: 'loading' →
-  // 'ready'), this effect re-runs and applies the LATEST option — without
-  // it, a spec update that arrived during engine load would be lost forever
-  // (the mount effect captured the old option, and this effect would have
-  // returned early when status was 'loading' and never re-run).
+  // Observe host theme & content font size changes independently of streaming
+  // node updates, invalidating the container font-size cache only when needed.
   useEffect(() => {
     if (status !== 'ready' || instanceRef.current === null) return
-    instanceRef.current.setOption(themeAwareOption(node, ref.current), true)
     let lastDark = document.body.hasAttribute('data-ds-dark-theme')
     let contentFontSize = getComputedStyle(document.body).getPropertyValue('--dsh-content-font-size').trim()
     const observer = new MutationObserver(() => {
       const nextDark = document.body.hasAttribute('data-ds-dark-theme')
       const nextContentFontSize = getComputedStyle(document.body).getPropertyValue('--dsh-content-font-size').trim()
       const themeChanged = nextDark !== lastDark
-      if (!themeChanged && (node.option !== undefined || nextContentFontSize === contentFontSize)) return
+      const current = nodeRef.current
+      if (!themeChanged && (current.option !== undefined || nextContentFontSize === contentFontSize)) return
       lastDark = nextDark
       contentFontSize = nextContentFontSize
-      instanceRef.current?.setOption(themeAwareOption(node, ref.current, themeChanged ? 'theme' : 'font'))
+      if (ref.current !== null) fontSizeCache.delete(ref.current)
+      instanceRef.current?.setOption(themeAwareOption(current, ref.current, themeChanged ? 'theme' : 'font'))
     })
     observer.observe(document.body, { attributes: true, attributeFilter: ['style', 'data-ds-dark-theme'] })
-    return () => observer.disconnect()
+    const mql = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)')
+      : null
+    const onMotionChange = (): void => {
+      instanceRef.current?.setOption(themeAwareOption(nodeRef.current, ref.current, 'motion'))
+    }
+    if (mql !== null) {
+      if (typeof mql.addEventListener === 'function') mql.addEventListener('change', onMotionChange)
+      else if (typeof mql.addListener === 'function') mql.addListener(onMotionChange)
+    }
+    return () => {
+      observer.disconnect()
+      if (mql !== null) {
+        if (typeof mql.removeEventListener === 'function') mql.removeEventListener('change', onMotionChange)
+        else if (typeof mql.removeListener === 'function') mql.removeListener(onMotionChange)
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+
+  }, [status])
+
+  // Update option when the node changes (model re-render). `status` is in
+  // deps so that when the engine finishes loading (status: 'loading' →
+  // 'ready'), this effect re-runs and applies the LATEST option — without
+  // it, a spec update that arrived during engine load would be lost forever.
+  useEffect(() => {
+    if (status !== 'ready' || instanceRef.current === null) return
+    const nextOption = themeAwareOption(node, ref.current)
+    const nextStructure = extractStructure(node, nextOption)
+    const prevStructure = prevStructureRef.current
+    if (prevStructure !== null && canIncrementalMerge(prevStructure, nextStructure)) {
+      instanceRef.current.setOption(stripPreservedInteractiveState(nextOption, prevStructure, nextStructure), false)
+    } else {
+      instanceRef.current.setOption(nextOption, true)
+    }
+    prevStructureRef.current = nextStructure
   }, [node, status])
 
-  if (status === 'error') {
-    return (
-      <div className={css.echartFallback} data-genui-echart>
-        <div className={css.echartErr}>{t('echart.failed')}</div>
-        {node.title !== undefined && <div className={css.echartHint}>{renderInline(node.title)}</div>}
-      </div>
-    )
-  }
-
   return (
-    <div className={css.echartWrap} data-genui-echart>
-      {node.title !== undefined && <div className={css.echartTitle}>{renderInline(node.title)}</div>}
-      <div
-        ref={ref}
-        className={css.echartCanvas}
-        style={{ height: `${node.height ?? 300}px` }}
-        role="img"
-        aria-label={node.title ?? 'ECharts chart'}
+    <div className={status === 'error' ? css.echartFallback : css.echartWrap} data-genui-echart>
+      {node.title !== undefined && (
+        <div className={css.echartTitle}>
+          <span>{renderInline(node.title)}</span>
+          {status === 'ready' && <ChartZoomButton onClick={openZoom} />}
+        </div>
+      )}
+      {status !== 'error' && (
+        <div
+          ref={ref}
+          className={css.echartCanvas}
+          style={{ height: `${node.height ?? 300}px` }}
+          role="img"
+          aria-label={node.title ?? 'ECharts chart'}
+        />
+      )}
+      <StatusAnnouncer
+        message={status === 'loading' ? t('echart.loading') : ''}
+        politeness="polite"
+        visuallyHidden={status !== 'loading'}
+        className={status === 'loading' ? css.echartHint : undefined}
       />
-      {status === 'loading' && <div className={css.echartHint}>{t('echart.loading')}</div>}
+      {status === 'error' && <ErrorNotice message={t('echart.failed')} />}
+      {status === 'ready' && node.title === undefined && <ChartZoomButton onClick={openZoom} />}
+      <MermaidZoomDialog
+        title={node.title ?? t('block.chartZoomTitle')}
+        open={zoomed}
+        onClose={() => setZoomed(false)}
+        onExportPng={exportPng}
+      >
+        {zoomImage !== null ? <img src={zoomImage} alt={node.title ?? 'ECharts chart'} /> : null}
+      </MermaidZoomDialog>
     </div>
   )
-}
+}, (prev, next) => echartNodeEquivalent(prev.node, next.node))
