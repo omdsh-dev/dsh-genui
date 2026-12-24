@@ -334,8 +334,14 @@ function renderNodeBody(
       )
     }
     case 'grid': {
+      const pairedStats = node.cols === 2 && node.items.every(item => item.type === 'stat' && (item.span ?? 1) === 1)
       return (
-        <div key={key} className={css.grid} style={{ gridTemplateColumns: `repeat(${Math.max(1, node.cols)}, minmax(0, 1fr))` }}>
+        <div
+          key={key}
+          className={css.grid}
+          data-stat-pairs={pairedStats || undefined}
+          style={{ gridTemplateColumns: `repeat(${Math.max(1, node.cols)}, minmax(0, 1fr))` }}
+        >
           {/* `span` is the bento primitive: a child can occupy several columns,
               so one wide hero card can sit next to two narrow ones. */}
           {node.items.map((c, i) => {

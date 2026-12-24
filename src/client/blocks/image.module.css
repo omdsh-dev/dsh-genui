@@ -59,7 +59,7 @@
   padding: var(--dsl-g-gap-lg, 16px);
   background: var(--dsw-alias-bg-layer-2, var(--dsl-g-surface));
   color: var(--dsw-alias-label-primary, inherit);
-  box-shadow: var(--dsl-g-shadow-card);
+  box-shadow: var(--dsl-g-shadow-overlay, var(--dsl-g-shadow-card));
 }
 
 .dialog::backdrop {

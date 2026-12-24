@@ -102,7 +102,7 @@
   border-radius: var(--dsl-g-radius-surface, 12px);
   background: var(--dsw-alias-bg-layer-2, var(--dsl-g-surface));
   color: var(--dsw-alias-label-primary, inherit);
-  box-shadow: var(--dsl-g-shadow-card);
+  box-shadow: var(--dsl-g-shadow-overlay, var(--dsl-g-shadow-card));
 }
 
 /* showModal() 让页面 inert，但滚动链仍会穿过对话框；contain 封住这一侧。
@@ -303,6 +303,10 @@
 }
 
 .chartActionBtn {
+  align-self: flex-end;
+  flex: none;
+  padding: 0;
+  border-radius: 6px;
   display: inline-grid;
   place-items: center;
   width: 28px;
@@ -315,7 +319,7 @@
 }
 
 .chartActionBtn:hover {
-  border-color: var(--dsl-g-accent);
+  background: var(--dsl-g-hover);
   color: var(--dsw-alias-label-primary, inherit);
 }
 

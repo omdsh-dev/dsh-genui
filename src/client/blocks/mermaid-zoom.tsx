@@ -3,6 +3,18 @@ import { useT } from '../i18n/index.ts'
 import { ViewportControls, useViewportKeyboard } from '../a11y/index.ts'
 import css from './mermaid-zoom.module.css'
 
+export function ChartZoomButton({ onClick }: { onClick: () => void }) {
+  const t = useT()
+  const label = t('block.chartZoomOpen')
+  return (
+    <button type="button" className={css.chartActionBtn} aria-label={label} title={label} aria-haspopup="dialog" onClick={onClick}>
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M6 2.5H2.5V6M10 2.5h3.5V6M6 13.5H2.5V10m7.5 3.5h3.5V10" />
+      </svg>
+    </button>
+  )
+}
+
 /** One button click is 1.25x; the bounds keep a pathological wheel burst usable. */
 const STEP = 1.25
 const WHEEL_PIXELS_PER_STEP = 120

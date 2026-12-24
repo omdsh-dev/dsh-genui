@@ -7,8 +7,23 @@
   min-height: 26px;
   line-height: 26px;
   cursor: pointer;
-  text-align: end;
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 6px;
+  padding-right: 2px;
+  list-style: none;
 }
+.disclosure > summary::-webkit-details-marker { display: none; }
+.disclosure > summary::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-right: 1.4px solid;
+  border-bottom: 1.4px solid;
+  transform: translateY(-2px) rotate(45deg);
+}
+.disclosure[open] > summary::after { transform: translateY(1px) rotate(225deg); }
 .disclosure > summary:focus-visible { outline: 2px solid var(--dsl-g-ring); }
 .disclosure[open] { flex: 1 1 auto; min-width: 0; text-align: end; }
 /* 共享视口控制栏样式：兼容宿主 --dsw-* 与独立导出页兜底令牌。 */

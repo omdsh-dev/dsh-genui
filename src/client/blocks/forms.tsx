@@ -1,3 +1,4 @@
+import { ErrorNotice } from '../ErrorNotice.tsx'
 import { useCardResult } from '../card-result.ts'
 /**
  * Form family: radio aggregation + submit grading, switch, slider, IME-safe
@@ -269,18 +270,7 @@ export function SubmitNode({ node, onAction, answers }: {
         ) : null}
       </div>
       {errorMessage !== null && (
-        <div className={css.actionError} role="alert">
-          <span className={css.actionErrorText}>{errorMessage}</span>
-          {delivery.canRetry && (
-            <button
-              type="button"
-              className={css.actionRetryBtn}
-              onClick={delivery.retry}
-            >
-              {t('block.action.retry')}
-            </button>
-          )}
-        </div>
+        <ErrorNotice message={errorMessage} retry={delivery.canRetry ? delivery.retry : undefined} />
       )}
     </div>
   )

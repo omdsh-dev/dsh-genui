@@ -9,7 +9,7 @@
  * curve in place. The plot itself supports drag-to-pan and wheel-to-zoom.
  */
 import { renderInline } from './inline.ts'
-import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { compileMathExprProgram, sampleExpr } from './safe-math.ts'
 import './tokens.module.css'
 import css from './PlotBlock.module.css'
@@ -456,7 +456,7 @@ export const PlotBlock = memo(function PlotBlock({
   const hasParams = series.some(s => (s.params?.length ?? 0) > 0)
 
   // Zoom/pan move the x window; without a way back a reader who zoomed by
-  // accident was stuck with a domain nobody asked for. The header therefore
+  // accident was stuck with a domain nobody asked for. The footer therefore
   // shows the CURRENT domain whenever it differs from the initial one and
   // offers a one-click return.
   const viewMoved = Math.abs(xMin - initialViewRef.current.xMin) > 1e-6 || Math.abs(xMax - initialViewRef.current.xMax) > 1e-6
@@ -487,44 +487,13 @@ export const PlotBlock = memo(function PlotBlock({
     onZoomOut: () => zoomBy(1.15),
     onReset: resetView,
   })
+  const hintId = useId()
+  const clipId = `${hintId}-series`
   const domainText = `x ∈ [${formatTick(xMin)}, ${formatTick(xMax)}]`
 
   return (
     <div className={css.block} data-genui-plot>
       {title !== undefined && <div className={css.title}>{renderInline(title)}</div>}
-      {hasData && hasValidRange && (
-        <div className={css.plotTools}>
-          <div className={css.plotInfo}>
-            <span className={css.plotHint} style={{ visibility: hoverReadout ? 'hidden' : 'visible' }}>
-              {viewMoved ? domainText : t('plot.hint')}
-            </span>
-            {hoverReadout !== null && (
-              <div className={css.readout} data-genui-plot-readout>
-                <span className={css.readoutX}>x = {formatTick(hoverReadout.x)}</span>
-                {hoverReadout.values.map((item, i) => (
-                  <span key={i} className={css.readoutItem}>
-                    <span className={css.readoutDot} style={{ background: item.color }} />
-                    {sampled.length > 1 ? `${item.label}: ` : 'y = '}
-                    {item.finite ? formatTick(item.y) : '—'}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-          {viewMoved && (
-            <button type="button" className={css.plotReset} onClick={resetView}>
-              {t('plot.resetView')}
-            </button>
-          )}
-          <ViewportControls
-            onPanLeft={() => panBy(-1)}
-            onPanRight={() => panBy(1)}
-            onZoomOut={() => zoomBy(1.15)}
-            onZoomIn={() => zoomBy(1 / 1.15)}
-            statusMessage={viewMoved ? domainText : undefined}
-          />
-        </div>
-      )}
       {hasData && hasValidRange ? (
         <svg
           width="100%"
@@ -532,12 +501,14 @@ export const PlotBlock = memo(function PlotBlock({
           role="img"
           tabIndex={0}
           aria-label={title ?? 'function plot'}
+          aria-describedby={hintId}
           className={css.surface}
           ref={svgRef}
           onKeyDown={onSurfaceKeyDown}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
+          onPointerCancel={onPointerLeave}
           onPointerLeave={onPointerLeave}
         >
           {/* y grid */}
@@ -557,8 +528,13 @@ export const PlotBlock = memo(function PlotBlock({
           {/* axes */}
           <line x1={PAD_L} x2={WIDTH - PAD_R} y1={HEIGHT - PAD_B} y2={HEIGHT - PAD_B} className={css.axis} />
           <line x1={PAD_L} x2={PAD_L} y1={PAD_T} y2={HEIGHT - PAD_B} className={css.axis} />
-          {/* series */}
-          {sampled.map(({ series: s, points }, i) => renderSeries(s, i, points))}
+          {/* Explicit y limits can put sampled points beyond the axes. */}
+          <defs>
+            <clipPath id={clipId}><rect x={PAD_L} y={PAD_T} width={plotW} height={plotH} /></clipPath>
+          </defs>
+          <g clipPath={`url(#${clipId})`}>
+            {sampled.map(({ series: s, points }, i) => renderSeries(s, i, points))}
+          </g>
           {/* hover crosshair & highlight dots */}
           {hoverReadout !== null && (
             <g data-genui-plot-crosshair>
@@ -587,6 +563,54 @@ export const PlotBlock = memo(function PlotBlock({
       ) : (
         <div className={css.empty}>
           {series.map((s, i) => <div key={i} className={css.emptyRow}>{t('plot.cannotDraw', { expr: s.expr })}</div>)}
+        </div>
+      )}
+      {hasData && hasValidRange && (
+        <div className={css.footer} data-genui-plot-readout={hoverReadout ? '' : undefined}>
+          {(series.length > 1 || hasParams) && (
+            <div className={css.legend}>
+              {series.map((s, i) => {
+                const item = hoverReadout?.values[i]
+                return (
+                  <span key={i} className={css.legendItem}>
+                    <span className={css.legendSwatch} style={{ background: seriesColor(i, series.length, s.color) ?? 'var(--dsl-g-accent)' }} />
+                    <span>{s.label ?? s.expr}</span>
+                    {series.length > 1 && (
+                      <span className={css.value}>{item && `: ${item.finite ? formatTick(item.y) : '—'}`}</span>
+                    )}
+                  </span>
+                )
+              })}
+            </div>
+          )}
+          <div className={css.plotTools}>
+            <div className={css.plotInfo}>
+              <span id={hintId} className={css.plotHint} style={{ visibility: hoverReadout ? 'hidden' : 'visible' }}>
+                {viewMoved ? domainText : <>
+                  <span className={css.mouseHint}>{t('plot.hint')}</span>
+                  <span className={css.touchHint}>{t('plot.touchHint')}</span>
+                </>}
+              </span>
+              {hoverReadout && (
+                <span className={css.readout}>
+                  x = {formatTick(hoverReadout.x)}
+                  {series.length === 1 && <span>y = {hoverReadout.values[0]?.finite ? formatTick(hoverReadout.values[0].y) : '—'}</span>}
+                </span>
+              )}
+            </div>
+            {viewMoved && (
+              <button type="button" className={css.plotReset} onClick={resetView}>
+                {t('plot.resetView')}
+              </button>
+            )}
+            <ViewportControls
+              onPanLeft={() => panBy(-1)}
+              onPanRight={() => panBy(1)}
+              onZoomOut={() => zoomBy(1.15)}
+              onZoomIn={() => zoomBy(1 / 1.15)}
+              statusMessage={viewMoved ? domainText : undefined}
+            />
+          </div>
         </div>
       )}
       {hasParams && (
@@ -660,16 +684,6 @@ export const PlotBlock = memo(function PlotBlock({
               <div className={css.animFill} style={{ width: `${animProgress * 100}%` }} />
             </div>
           )}
-        </div>
-      )}
-      {(series.length > 1 || hasParams) && (
-        <div className={css.legend}>
-          {series.map((s, i) => (
-            <span key={i} className={css.legendItem}>
-              <span className={css.legendSwatch} style={{ background: seriesColor(i, series.length, s.color) ?? 'var(--dsw-alias-state-business-primary, #4f8ef7)' }} />
-              {s.label ?? s.expr}
-            </span>
-          ))}
         </div>
       )}
     </div>

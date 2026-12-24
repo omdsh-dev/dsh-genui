@@ -13,16 +13,4 @@
   background: var(--dsl-g-surface-subtle, var(--dsw-alias-bg-layer-2, rgba(128, 128, 128, 0.08)));
 }
 
-.alert {
-  margin-top: 8px;
-  padding: 8px 12px;
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--dsw-alias-label-primary, CanvasText);
-  background: var(--dsl-g-canvas, transparent);
-  border: 1px solid var(--dsl-g-border);
-  overflow-wrap: anywhere;
-}
-
 :global(body[data-ds-dark-theme]) .frame { color-scheme: dark; }

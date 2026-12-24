@@ -14,8 +14,8 @@
 import { renderInline } from './inline.ts'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import css from './GenuiBlock.module.css'
-import zoomCss from './blocks/mermaid-zoom.module.css'
-import { MermaidZoomDialog } from './blocks/mermaid-zoom.tsx'
+import { ErrorNotice } from './ErrorNotice.tsx'
+import { ChartZoomButton, MermaidZoomDialog } from './blocks/mermaid-zoom.tsx'
 import { downloadDataUrl, resolveChartBackground } from './blocks/chart-export.ts'
 import { useCardResult } from './card-result.ts'
 import { createChart as lazyCreateChart, type EChartsInstance } from './echarts-lazy.ts'
@@ -804,7 +804,12 @@ export const EChartNode = memo(function EChartNode({ node }: { node: GenuiEChart
 
   return (
     <div className={status === 'error' ? css.echartFallback : css.echartWrap} data-genui-echart>
-      {status !== 'error' && node.title !== undefined && <div className={css.echartTitle}>{renderInline(node.title)}</div>}
+      {node.title !== undefined && (
+        <div className={css.echartTitle}>
+          <span>{renderInline(node.title)}</span>
+          {status === 'ready' && <ChartZoomButton onClick={openZoom} />}
+        </div>
+      )}
       {status !== 'error' && (
         <div
           ref={ref}
@@ -820,18 +825,8 @@ export const EChartNode = memo(function EChartNode({ node }: { node: GenuiEChart
         visuallyHidden={status !== 'loading'}
         className={status === 'loading' ? css.echartHint : undefined}
       />
-      <StatusAnnouncer
-        message={status === 'error' ? t('echart.failed') : ''}
-        politeness="assertive"
-        visuallyHidden={status !== 'error'}
-        className={status === 'error' ? css.echartErr : undefined}
-      />
-      {status === 'error' && node.title !== undefined && <div className={css.echartHint}>{renderInline(node.title)}</div>}
-      {status === 'ready' && (
-        <div className={zoomCss.chartActions}>
-          <button type="button" className={zoomCss.chartActionBtn} aria-label={t('block.chartZoomOpen')} aria-haspopup="dialog" onClick={openZoom}>⤢</button>
-        </div>
-      )}
+      {status === 'error' && <ErrorNotice message={t('echart.failed')} />}
+      {status === 'ready' && node.title === undefined && <ChartZoomButton onClick={openZoom} />}
       <MermaidZoomDialog
         title={node.title ?? t('block.chartZoomTitle')}
         open={zoomed}

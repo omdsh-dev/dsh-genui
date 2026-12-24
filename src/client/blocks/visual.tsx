@@ -1,3 +1,4 @@
+import { ErrorNotice } from '../ErrorNotice.tsx'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { getLocale, t } from '../i18n/index.ts'
 import { renderInline } from '../inline.ts'
@@ -83,10 +84,7 @@ function VisualFrame({ html, title }: { html: string; title: string }) {
   return <>
     <iframe ref={frameRef} title={title} className={frameClassName} data-genui-visual-pending={height === undefined ? '' : undefined}
       sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={doc} style={{ height }} />
-    {alertMessage && <div role="alert" className={css.alert}>
-      {alertMessage}
-      {error && <details><summary>{t('err.details')}</summary>{error}</details>}
-    </div>}
+    {alertMessage && <ErrorNotice message={alertMessage} detail={error} />}
   </>
 }
 
@@ -95,6 +93,6 @@ export function VisualNode({ node }: { node: GenuiVisual }) {
     {node.title && <div className={blockCss.echartTitle}>{renderInline(node.title)}</div>}
     {typeof node.html === 'string' && node.html.length <= GENUI_LIMITS.maxCode && node.html.trim()
       ? <VisualFrame key={node.html} html={node.html} title={node.title || t('block.visualLabel')} />
-      : <div role="alert">{t('block.visualInvalid', { max: GENUI_LIMITS.maxCode })}</div>}
+      : <ErrorNotice message={t('block.visualInvalid', { max: GENUI_LIMITS.maxCode })} />}
   </div>
 }

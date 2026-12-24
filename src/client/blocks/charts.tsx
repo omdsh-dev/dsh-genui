@@ -13,7 +13,7 @@
 import { Fragment, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent, ReactNode, RefObject } from 'react'
 import { useCardResult } from '../card-result.ts'
-import { MermaidZoomDialog } from './mermaid-zoom.tsx'
+import { ChartZoomButton, MermaidZoomDialog } from './mermaid-zoom.tsx'
 import zoomCss from './mermaid-zoom.module.css'
 import { exportSvgElementAsPng, exportSvgElementAsSvg } from './chart-export.ts'
 import { writeClipboard } from '../primitive-adapter.ts'
@@ -734,13 +734,13 @@ export const ChartNode = memo(function ChartNode({ chart, filterValue }: {
   const openZoom = (): void => setZoomed(true)
 
   const exportSvg = useCallback(() => {
-    const svg = boxRef.current?.querySelector('svg')
+    const svg = boxRef.current?.querySelector<SVGSVGElement>('[data-genui-chart] svg')
     const ok = svg !== null && svg !== undefined && exportSvgElementAsSvg(svg, `chart-${kind}`)
     if (ok) outcome('export')
   }, [kind, outcome])
 
   const exportPng = useCallback(async () => {
-    const svg = boxRef.current?.querySelector('svg')
+    const svg = boxRef.current?.querySelector<SVGSVGElement>('[data-genui-chart] svg')
     const ok = svg !== null && svg !== undefined && await exportSvgElementAsPng(svg, `chart-${kind}`)
     if (ok) outcome('export')
   }, [kind, outcome])
@@ -755,7 +755,7 @@ export const ChartNode = memo(function ChartNode({ chart, filterValue }: {
     <div ref={boxRef} className={zoomCss.chartBox}>
       {content}
       <div className={zoomCss.chartActions}>
-        <button type="button" className={zoomCss.chartActionBtn} aria-label={t('block.chartZoomOpen')} aria-haspopup="dialog" onClick={openZoom}>⤢</button>
+        <ChartZoomButton onClick={openZoom} />
       </div>
       <MermaidZoomDialog
         title={t('block.chartZoomTitle')}
