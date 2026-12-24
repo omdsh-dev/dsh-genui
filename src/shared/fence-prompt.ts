@@ -107,21 +107,63 @@ export interface FencePromptConfig {
   readonly promptMode: PromptMode
 }
 
-/** Options that depend on the host's live skill availability at assembly time. */
+const VALIDATE_RULE_LINE = "- JSON MUST 严格合法：≥3 节点或含 table 时 MUST 调 validate_dsh_ui 并按诊断重验；通过后 MUST 逐字复制 native_fence_json / validated_json / repaired_json；warning=block_markdown 按 replacement 改写重验。"
+const VALIDATE_FALLBACK_RULE_LINE = '- JSON MUST 严格合法：输出前自行核对字段名、类型与括号闭合，确保可直接解析。'
+const BLOCK_MARKDOWN_WARNING_LINE = '- warning=block_markdown：按 replacement 改写并重验。\n'
+const VALIDATE_FIELD_EXAMPLE_SUFFIX = '；结构存疑调 validate_dsh_ui'
+const VALIDATE_REFERENCE_RULE = ' Validate complex specs with validate_dsh_ui and fix diagnostics.'
+
+function fieldExamplesFor(validateVisible: boolean): readonly string[] {
+  return validateVisible
+    ? FIELD_EXAMPLES
+    : FIELD_EXAMPLES.map(line => line.replace(VALIDATE_FIELD_EXAMPLE_SUFFIX, ''))
+}
+
+function quickReferenceFor(validateVisible: boolean): string {
+  return validateVisible
+    ? GENUI_QUICK_REFERENCE
+    : [
+        '## 组件词汇（只允许这些 type）',
+        Object.keys(COMPONENT_SCHEMAS).map(type => `\`${type}\``).join(' · '),
+        ...fieldExamplesFor(false),
+      ].join('\n')
+}
+
+function referenceRulesFor(validateVisible: boolean): string {
+  return validateVisible
+    ? GENUI_REFERENCE_RULES
+    : GENUI_REFERENCE_RULES.replace(VALIDATE_REFERENCE_RULE, '')
+}
+
+/** Options that depend on the host's live skill and tool visibility at assembly time. */
 export interface ComposeFenceOptions {
   readonly skillAvailable: boolean
   /** Text the bundled skill contributed to `genui:reference` ('' when nothing was missing). */
   readonly referenceUpdate: string
+  /** Whether `render_ui` is actually callable in the current scope (defaults to `cfg.renderUiTool`). */
+  readonly renderUiVisible?: boolean
+  /** Whether `validate_dsh_ui` is actually callable in the current scope (defaults to `true`). */
+  readonly validateVisible?: boolean
 }
 
-/** Return the built-in tier text with render_ui guidance removed when its tool is off. */
-export function baseFenceText(fenceSection: Exclude<FenceSection, false>, renderUiTool: boolean): string {
+/** Return the built-in tier text with unavailable tool guidance removed or adapted. */
+export function baseFenceText(
+  fenceSection: Exclude<FenceSection, false>,
+  renderUiTool: boolean,
+  validateVisible = true,
+): string {
   const base = fenceSection === 'minimal'
     ? GENUI_MINIMAL_SECTION_TEXT
     : fenceSection === 'strict'
       ? GENUI_STRICT_SECTION_TEXT
       : GENUI_SECTION_TEXT
-  return renderUiTool ? base : base.replace(`${RENDER_UI_TOOL_GUIDANCE}\n`, '')
+  let text = renderUiTool ? base : base.replace(`${RENDER_UI_TOOL_GUIDANCE}\n`, '')
+  if (!validateVisible) {
+    text = text
+      .replace(VALIDATE_RULE_LINE, VALIDATE_FALLBACK_RULE_LINE)
+      .replace(BLOCK_MARKDOWN_WARNING_LINE, '')
+  }
+  return text
 }
 
 /**
@@ -132,6 +174,8 @@ export function baseFenceText(fenceSection: Exclude<FenceSection, false>, render
  */
 export function composeFenceText(cfg: FencePromptConfig, opts: ComposeFenceOptions): string | undefined {
   if (cfg.fenceSection === false) return undefined
+  const renderUiVisible = opts.renderUiVisible ?? cfg.renderUiTool
+  const validateVisible = opts.validateVisible ?? true
   const custom = fitPromptText(cfg.customPrompt.trim(), MAX_CUSTOM_PROMPT_CHARS)
   // Without a skill loader, reserve the minimum fallback reference (vocabulary +
   // top-priority signatures) so custom prompts keep a protected floor, while
@@ -141,7 +185,7 @@ export function composeFenceText(cfg: FencePromptConfig, opts: ComposeFenceOptio
   if (custom.length > 0 && cfg.promptMode === 'override') {
     return fitPromptText(custom, room)
   }
-  let text = baseFenceText(cfg.fenceSection, cfg.renderUiTool)
+  let text = baseFenceText(cfg.fenceSection, renderUiVisible, validateVisible)
   // Mirrors the original assembly rule: only announce skill precedence when
   // the skill is unavailable (fallback reference) or the bundled reference
   // actually updated a stale user skill.
@@ -151,7 +195,7 @@ export function composeFenceText(cfg: FencePromptConfig, opts: ComposeFenceOptio
     text = opts.skillAvailable
       ? text.replace(LOAD_GENUI_SKILL, skillGuidance)
       : text.replace(LOAD_GENUI_SKILL, 'Follow the GenUI reference in this system prompt.')
-    if (cfg.fenceSection === 'minimal') text = `${text}\n\n${GENUI_REFERENCE_RULES}`
+    if (cfg.fenceSection === 'minimal') text = `${text}\n\n${referenceRulesFor(validateVisible)}`
   }
   if (custom.length === 0) return text
   const available = Math.max(0, room - text.length - 2)
@@ -162,11 +206,13 @@ export function composeFenceText(cfg: FencePromptConfig, opts: ComposeFenceOptio
 /** Keep small skill updates verbatim. For large gaps or tight fallback budgets,
  * send complete priority-ordered field examples that fit beside the fence. */
 export function composeReferenceText(opts: ComposeFenceOptions, fenceText: string | undefined): string {
+  const validateVisible = opts.validateVisible ?? true
+  const quickRef = quickReferenceFor(validateVisible)
   const room = Math.max(0, SYSTEM_PROMPT_BUDGET - (fenceText ? fenceText.length + 2 : 0))
   if (!opts.skillAvailable) {
-    if (GENUI_QUICK_REFERENCE.length <= room) return GENUI_QUICK_REFERENCE
+    if (quickRef.length <= room) return quickRef
     let text = VOCABULARY_HEADER.length <= room ? VOCABULARY_HEADER : fitPromptText(VOCABULARY_HEADER, room)
-    for (const example of FIELD_EXAMPLES) {
+    for (const example of fieldExamplesFor(validateVisible)) {
       const next = text ? `${text}\n${example}` : example
       if (next.length <= room) text = next
     }
@@ -175,9 +221,11 @@ export function composeReferenceText(opts: ComposeFenceOptions, fenceText: strin
   if (opts.referenceUpdate.length <= room) return opts.referenceUpdate
 
   const hints = [
-    '已加载的 genui 技能缺少部分当前字段说明。请用 validate_dsh_ui 校验并按诊断修正。',
+    validateVisible
+      ? '已加载的 genui 技能缺少部分当前字段说明。请用 validate_dsh_ui 校验并按诊断修正。'
+      : '已加载的 genui 技能缺少部分当前字段说明。请按以下字段规范核对 JSON。',
     '- computed: 显示输入值时先声明 {"id":"shownPeople","expr":"people"}，再引用 {{shownPeople}}。',
-    ...FIELD_EXAMPLES,
+    ...fieldExamplesFor(validateVisible),
   ]
   let text = ''
   for (const hint of hints) {

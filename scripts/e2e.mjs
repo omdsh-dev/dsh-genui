@@ -539,12 +539,15 @@ try {
     })
     const diagram = page.locator('[data-diagram-smoke] [data-genui-diagram]')
     await diagram.waitFor({ state: 'visible' })
-    const originalSvg = await diagram.locator('svg').elementHandle()
+    // Only the interactive drawing has role=group. The zoom icon and the
+    // read-only preview are also SVGs and must never satisfy this check.
+    const drawing = diagram.locator('svg[role="group"]')
+    const originalSvg = await drawing.elementHandle()
     for (const mode of ['light', 'dark', 'light']) {
       await page.emulateMedia({ colorScheme: mode })
       await page.waitForFunction(dark => document.body.hasAttribute('data-ds-dark-theme') === dark, mode === 'dark')
-      const result = await diagram.evaluate(element => {
-        const svg = element.querySelector('svg')
+      const result = await drawing.evaluate(svg => {
+        const element = svg.closest('[data-genui-diagram]')
         const text = [...svg.querySelectorAll('text')].find(t => t.textContent === '服务')
         const probe = document.createElement('span')
         // The diagram ground is the SAME surface the block's cards use (not the

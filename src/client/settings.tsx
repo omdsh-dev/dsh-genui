@@ -13,6 +13,13 @@
  */
 
 import { useCallback, useSyncExternalStore, useState, type ChangeEvent } from 'react'
+import type { Context } from '@deepseek-ai/cordis'
+import type {
+  ConfigForm,
+  ConfigFormSnapshot,
+  ConfigForms,
+  SettingsSectionOwnerProps,
+} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { t as translate, useT } from './i18n/index.ts'
 import {
   DEFAULT_FENCE_SECTION,
@@ -36,10 +43,24 @@ import {
 } from '../shared/mermaid-size.ts'
 import { bindMermaidSizeConfig } from './mermaid-config.ts'
 import { DEFAULT_SKILL_MODE, SKILL_MODES, type SkillMode } from '../shared/skill-mode.ts'
+import {
+  DEFAULT_QR_SCAN_TTL_MS,
+  isValidPublicOrigin,
+  isValidQrScanTtlMs,
+  normalizePublicOrigin,
+} from '../shared/qr-config.ts'
 import { track } from './usage.ts'
 import { UsageControl } from './usage-notice.tsx'
 import { UsageSummary } from './UsageSummary.tsx'
 import styles from './settings.module.css'
+
+export type PathOp = Parameters<ConfigForm<Record<string, unknown>>['mutate']>[0][number]
+
+/** Minimal structural view of the host's shared config form snapshot. */
+export type ConfigFormSnapshotLike = Pick<
+  ConfigFormSnapshot<Record<string, unknown>>,
+  'status' | 'value' | 'revision' | 'writable'
+>
 
 /** Minimal structural view of the host's shared config form. */
 export interface ConfigFormLike {
@@ -47,17 +68,6 @@ export interface ConfigFormLike {
   subscribe(listener: () => void): () => void
   mutate(ops: readonly PathOp[], expectedRevision?: number): Promise<boolean>
 }
-
-export interface ConfigFormSnapshotLike {
-  status: 'loading' | 'ready' | 'unavailable'
-  value: Record<string, unknown> | undefined
-  revision: number | undefined
-  writable: boolean
-}
-
-export type PathOp =
-  | { op: 'set'; path: string[]; value: unknown }
-  | { op: 'unset'; path: string[] }
 
 /** The editable fields, resolved for rendering. */
 export interface GenuiSettingsValue {
@@ -71,6 +81,8 @@ export interface GenuiSettingsValue {
   mermaidHeight: number
   mermaidOverflow: MermaidOverflowMode
   mermaidMaxWidth: number
+  publicOrigin: string
+  qrScanTtlMs: number
 }
 
 /** Normalize a raw host value into the page's draft shape. */
@@ -80,6 +92,8 @@ export function settingsValueOf(raw: Record<string, unknown> | undefined): Genui
   const mode = raw?.promptMode
   const prompt = raw?.customPrompt
   const mermaid = normalizeMermaidSize(raw)
+  const rawOrigin = raw?.publicOrigin
+  const rawTtl = raw?.qrScanTtlMs
   return {
     fenceSection: (FENCE_SECTIONS as readonly unknown[]).includes(section) ? section as FenceSection : DEFAULT_FENCE_SECTION,
     skillMode: (SKILL_MODES as readonly unknown[]).includes(skillMode) ? skillMode as SkillMode : DEFAULT_SKILL_MODE,
@@ -91,6 +105,8 @@ export function settingsValueOf(raw: Record<string, unknown> | undefined): Genui
     mermaidHeight: mermaid.height,
     mermaidOverflow: mermaid.overflow,
     mermaidMaxWidth: mermaid.maxWidth,
+    publicOrigin: typeof rawOrigin === 'string' ? rawOrigin.trim() : '',
+    qrScanTtlMs: typeof rawTtl === 'number' && isValidQrScanTtlMs(rawTtl) ? rawTtl : DEFAULT_QR_SCAN_TTL_MS,
   }
 }
 
@@ -106,6 +122,16 @@ export function settingsOps(current: GenuiSettingsValue, next: GenuiSettingsValu
   const ops: PathOp[] = []
   for (const key of ['fenceSection', 'skillMode', 'renderUiTool', 'fenceFeedback', 'customPrompt', 'promptMode', 'mermaidHeightMode', 'mermaidHeight', 'mermaidOverflow', 'mermaidMaxWidth'] as const) {
     if (current[key] !== next[key]) ops.push({ op: 'set', path: [key], value: next[key] })
+  }
+  const trimmedOrigin = next.publicOrigin.trim()
+  const normalizedOrigin = trimmedOrigin === ''
+    ? ''
+    : (isValidPublicOrigin(trimmedOrigin) ? normalizePublicOrigin(trimmedOrigin) : trimmedOrigin)
+  if (current.publicOrigin !== normalizedOrigin) {
+    ops.push({ op: 'set', path: ['publicOrigin'], value: normalizedOrigin })
+  }
+  if (current.qrScanTtlMs !== next.qrScanTtlMs) {
+    ops.push({ op: 'set', path: ['qrScanTtlMs'], value: next.qrScanTtlMs })
   }
   return ops
 }
@@ -155,6 +181,10 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
   const dirty = draft !== undefined && settingsOps(saved, value).length > 0
   const check = checkPrompt(value)
   const sizeValid = isValidMermaidSize({ height: value.mermaidHeight, maxWidth: value.mermaidMaxWidth })
+  const originValid = isValidPublicOrigin(value.publicOrigin)
+  const legacyTtl = value.qrScanTtlMs === saved.qrScanTtlMs && value.qrScanTtlMs % 60_000 !== 0
+  const ttlValid = isValidQrScanTtlMs(value.qrScanTtlMs) && (legacyTtl || value.qrScanTtlMs % 60_000 === 0)
+  const qrValid = originValid && ttlValid
   const ready = snapshot.status === 'ready'
   const writable = snapshot.writable
   const disabled = !ready || !writable || state.phase === 'saving'
@@ -172,7 +202,7 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
   }
 
   const save = (): void => {
-    if (!dirty || !check.ok || !sizeValid || disabled) return
+    if (!dirty || !check.ok || !sizeValid || !qrValid || disabled) return
     setState({ phase: 'saving' })
     const ops = settingsOps(saved, value)
     void form.mutate(ops, snapshot.revision).then((ok) => {
@@ -462,13 +492,54 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
         {!sizeValid ? <p className={styles.error} role="alert">{t('settings.mermaidSizeInvalid', { minHeight: MIN_MERMAID_HEIGHT, maxHeight: MAX_MERMAID_HEIGHT, minWidth: MIN_MERMAID_MAX_WIDTH, maxWidth: MAX_MERMAID_MAX_WIDTH })}</p> : null}
       </section>
 
+      <section className={styles.section} aria-labelledby="genui-settings-qr">
+        <h3 id="genui-settings-qr" className={styles.sectionTitle}>{t('settings.qrTitle')}</h3>
+        <p className={styles.hint}>{t('settings.qrHint')}</p>
+        <label className={styles.fieldLabel} htmlFor="genui-settings-qr-origin">{t('settings.qrPublicOriginLabel')}</label>
+        <input
+          id="genui-settings-qr-origin"
+          className={`${styles.textInput} ${originValid ? '' : styles.invalid}`}
+          type="url"
+          value={value.publicOrigin}
+          placeholder={t('settings.qrPublicOriginPlaceholder')}
+          disabled={disabled}
+          aria-invalid={!originValid}
+          onChange={(event: ChangeEvent<HTMLInputElement>) => edit('publicOrigin', event.target.value)}
+        />
+        <p className={styles.hint}>{t('settings.qrPublicOriginHint')}</p>
+        {!originValid ? (
+          <p className={styles.error} role="alert">{t('settings.qrPublicOriginInvalid')}</p>
+        ) : null}
+        <div className={styles.row}>
+          <label className={styles.rowText} htmlFor="genui-settings-qr-ttl">
+            <span className={styles.rowLabel}>{t('settings.qrTtlLabel')}</span>
+            <span className={styles.hint}>{t('settings.qrTtlHint', { minutes: DEFAULT_QR_SCAN_TTL_MS / 60_000 })}</span>
+          </label>
+          <input
+            id="genui-settings-qr-ttl"
+            className={`${styles.number} ${ttlValid ? '' : styles.invalid}`}
+            type="number"
+            inputMode="numeric"
+            min={legacyTtl ? 0 : 1}
+            step={legacyTtl ? 'any' : 1}
+            value={Number.isFinite(value.qrScanTtlMs) ? value.qrScanTtlMs / 60_000 : ''}
+            disabled={disabled}
+            aria-invalid={!ttlValid}
+            onChange={(event: ChangeEvent<HTMLInputElement>) => edit('qrScanTtlMs', event.target.value === '' ? Number.NaN : Number(event.target.value) * 60_000)}
+          />
+        </div>
+        {!ttlValid ? (
+          <p className={styles.error} role="alert">{t('settings.qrTtlInvalid')}</p>
+        ) : null}
+      </section>
+
       <section className={styles.section} aria-labelledby="genui-usage-title">
         <UsageControl disabled={!ready || !writable} />
         {ready && <UsageSummary writable={writable} />}
       </section>
 
       <footer className={styles.footer}>
-        <button type="button" className={styles.primary} disabled={disabled || !dirty || !check.ok || !sizeValid} onClick={save}>
+        <button type="button" className={styles.primary} disabled={disabled || !dirty || !check.ok || !sizeValid || !qrValid} onClick={save}>
           {state.phase === 'saving' ? t('settings.saving') : t('settings.save')}
         </button>
         <button type="button" className={styles.secondary} disabled={disabled || !dirty} onClick={discard}>
@@ -481,26 +552,6 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
   )
 }
 
-/** Structural view of the client-side `configForms` service. */
-interface ConfigFormsLike {
-  get(entryId: string): ConfigFormLike
-  whileServed(namespaces: readonly string[], register: (served: ReadonlySet<string>) => () => void): () => void
-}
-
-interface SlotsLike {
-  inject(key: never, callback: () => () => void): () => void
-  register(options: never, component: never): () => void
-}
-
-interface SettingsClientContext {
-  inject(names: readonly string[], callback: (scope: {
-    get(name: string): unknown
-    effect(effect: () => (() => void) | void, label: string): void
-    slots: SlotsLike
-  }) => void): void
-  slots: SlotsLike
-}
-
 /** Host entry id / settings namespace that owns the GenUI Loader row. */
 export const GENUI_SETTINGS_NAMESPACE = 'genui'
 /** Slot id of the GenUI page in the settings navigation. */
@@ -511,25 +562,24 @@ export const GENUI_SETTINGS_SECTION_ID = 'genui-settings'
  * namespace and the `settings.section` slot. Hosts without `configForms` (or
  * without the namespace) never mount the page and keep rendering fences.
  */
-export function installGenuiSettings(ctx: unknown): void {
-  const client = ctx as SettingsClientContext
-  client.inject(['configForms'], (scope) => {
-    const configForms = scope.get('configForms') as Partial<ConfigFormsLike> | undefined
+export function installGenuiSettings(ctx: Context): void {
+  ctx.inject(['configForms'], (scope) => {
+    const configForms = scope.get('configForms') as Partial<Pick<ConfigForms, 'get' | 'whileServed'>> | undefined
     if (configForms === undefined || typeof configForms.get !== 'function' || typeof configForms.whileServed !== 'function') return
-    const form = configForms.get(GENUI_SETTINGS_NAMESPACE)
+    const form: ConfigForm<Record<string, unknown>> = configForms.get<Record<string, unknown>>(GENUI_SETTINGS_NAMESPACE)
     // Live sizing: cards already on screen follow every committed settings change.
     scope.effect(() => bindMermaidSizeConfig(form), 'genui: mermaid sizing')
-    const slots = scope.slots ?? client.slots
+    const slots = scope.slots ?? ctx.slots
     scope.effect(() => configForms.whileServed!([GENUI_SETTINGS_NAMESPACE], () => slots.inject(
-      'settings.section' as never,
+      'settings.section',
       () => slots.register({
         name: 'settings.section',
         id: GENUI_SETTINGS_SECTION_ID,
         order: 60,
         label: () => translate('settings.nav'),
-      } as never, function GenuiSettingsSection() {
+      }, function GenuiSettingsSection(_props: SettingsSectionOwnerProps) {
         return <GenuiSettingsPanel form={form} />
-      } as never),
+      }),
     )), 'genui: settings section')
   })
 }

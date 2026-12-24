@@ -23,35 +23,35 @@ export interface DiagramPalette {
   link: string
 }
 
-/** diagram-design default skin (style-guide.md § Tokens). */
+/** diagram-design default skin (style-guide.md § Tokens), calibrated to WCAG 2.2 AA (>= 4.5:1 on paper/paper2). */
 const LIGHT: DiagramPalette = {
   paper: '#f5f5f5',
   paper2: '#ececec',
   ink: '#2d3142',
   muted: '#4f5d75',
-  soft: '#7a8399',
+  soft: '#596176',
   rule: 'rgba(45,49,66,0.12)',
-  accent: '#eb6c36',
-  accentTint: 'rgba(235,108,54,0.08)',
+  accent: '#b84214',
+  accentTint: 'rgba(184,66,20,0.08)',
   link: '#2e5aa8',
 }
 
-/** Dark inversion: jet-black paper, white-smoke ink, silver muted. */
+/** Dark inversion: jet-black paper, white-smoke ink, silver muted (>= 4.5:1 on paper/paper2). */
 const DARK: DiagramPalette = {
   paper: '#2d3142',
   paper2: '#393e53',
   ink: '#f5f5f5',
   muted: '#bfc0c0',
-  soft: '#8e98ac',
+  soft: '#aab3c4',
   rule: 'rgba(245,245,245,0.12)',
-  accent: '#f08a59',
-  accentTint: 'rgba(240,138,89,0.10)',
-  link: '#6a95d8',
+  accent: '#f49769',
+  accentTint: 'rgba(244,151,105,0.10)',
+  link: '#8ab4f8',
 }
 
 /** Native SVG paint values keep inherited host tokens live across theme changes. */
 export function hostPalette(): DiagramPalette {
-  const accent = 'var(--dsw-alias-state-business-primary, #4f8ef7)'
+  const accent = 'var(--dsl-g-ink-accent, var(--dsw-alias-state-business-primary, #2d5cc0))'
   return {
     // The card surface token, not the raw layer: the diagram ground sat one
     // step lighter than the cards above it.
@@ -59,10 +59,10 @@ export function hostPalette(): DiagramPalette {
     paper2: 'var(--dsw-alias-bg-layer-3, #f5f5f5)',
     ink: 'var(--dsw-alias-label-primary, #2d3142)',
     muted: 'var(--dsw-alias-label-secondary, #4f5d75)',
-    soft: 'var(--dsw-alias-label-tertiary, #7a8399)',
+    soft: 'var(--dsl-g-ink-muted, #596176)',
     rule: 'var(--dsw-alias-border-l2, rgba(45,49,66,0.12))',
     accent,
-    accentTint: `color-mix(in srgb, ${accent} 10%, transparent)`,
+    accentTint: 'color-mix(in srgb, var(--dsl-g-accent, #4f8ef7) 10%, transparent)',
     link: accent,
   }
 }

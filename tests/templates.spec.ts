@@ -40,6 +40,14 @@ function extractPositiveSkillSpecs(): Array<{ index: number; spec: unknown }> {
 }
 
 describe('模板中心数据契约', () => {
+  it('提供可用的计算器、组合图、方案选择、甘特排期和串推模板', () => {
+    const demos = new Map(GENUI_TEMPLATES.map(template => [template.id, template.demo]))
+    expect(demos.get('tpl-computed')?.computed?.map(entry => entry.id)).toEqual(['total', 'final'])
+    for (const kind of ['echart', 'choices', 'gantt', 'x-post']) {
+      expect(demos.get(`tpl-${kind}`)?.items.some(item => item.type === kind)).toBe(true)
+    }
+  })
+
   it('每条 demo 通过渲染器守卫校验', () => {
     const problems: string[] = []
     for (const tpl of GENUI_TEMPLATES) {

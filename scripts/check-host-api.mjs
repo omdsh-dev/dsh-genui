@@ -25,12 +25,15 @@ const core = ['@deepseek-ai/cordis', '@deepseek-ai/cordis-plugin-include', '@dee
     return `${name}@${exact.version}`
   })
 const toolExports = JSON.parse(execFileSync('pnpm', ['view', `@deepseek-ai/dsh-tools@${version}`, 'exports', '--json'], { encoding: 'utf8' }))
+const projectionPeers = JSON.parse(execFileSync('pnpm', ['view', `@deepseek-ai/dsh-session-projection@${version}`, 'peerDependencies', '--json'], { encoding: 'utf8' }) || '{}')
+const agentPeers = JSON.parse(execFileSync('pnpm', ['view', `@deepseek-ai/dsh-agent@${version}`, 'peerDependencies', '--json'], { encoding: 'utf8' }) || '{}')
 const dshPackages = [...new Set([
   ...Object.keys(pkg.peerDependencies),
   ...Object.keys(pkg.devDependencies),
+  ...('@deepseek-ai/dsh-session-data' in projectionPeers ? ['@deepseek-ai/dsh-session-data'] : []),
 ])].filter(name => name.startsWith('@deepseek-ai/dsh-'))
   // Older hosts provide plugin records directly from dsh-session.
-  .filter(name => name !== '@deepseek-ai/dsh-session-store' || name in host.dependencies)
+  .filter(name => name !== '@deepseek-ai/dsh-session-store' || name in host.dependencies || name in agentPeers)
 const executor = '@deepseek-ai/dsh-tool-executor-native'
 if (needsNativeExecutor(toolExports, version, () =>
   execFileSync('pnpm', ['view', executor, 'versions', '--json'], { encoding: 'utf8' }),
@@ -65,15 +68,24 @@ try {
     'mdast-util-gfm', 'mdast-util-math', 'micromark-extension-gfm',
     'micromark-extension-math', 'zustand', 'immer',
   ]
-  execFileSync('pnpm', ['add', '--save-dev', '--save-exact',
+  const exactPackages = [
     ...core,
     ...dshPackages.map(name => `${name}@${version}`),
     ...hostRuntimeClosure.map(name => `${name}@${pkg.devDependencies[name]}`),
-  ], { cwd: checkRoot, stdio: 'inherit' })
+  ]
   const policyFile = join(checkRoot, 'pnpm-workspace.yaml')
   const policy = parse(await readFile(policyFile, 'utf8'))
-  policy.minimumReleaseAgeExclude = mergeExactVersionExceptions(policy.minimumReleaseAgeExclude ?? [])
+  policy.minimumReleaseAgeExclude = mergeExactVersionExceptions([
+    ...(policy.minimumReleaseAgeExclude ?? []),
+    ...exactPackages,
+  ])
   await writeFile(policyFile, stringify(policy))
+  execFileSync('pnpm', ['add', '--save-dev', '--save-exact',
+    ...exactPackages,
+  ], { cwd: checkRoot, stdio: 'inherit' })
+  const updatedPolicy = parse(await readFile(policyFile, 'utf8'))
+  updatedPolicy.minimumReleaseAgeExclude = mergeExactVersionExceptions(updatedPolicy.minimumReleaseAgeExclude ?? [])
+  await writeFile(policyFile, stringify(updatedPolicy))
   for (const name of dshPackages) {
     const installed = JSON.parse(await readFile(join(checkRoot, 'node_modules', name, 'package.json'), 'utf8'))
     assert.equal(installed.version, version, `${name} 必须使用 ${version} 的公开类型`)

@@ -61,11 +61,9 @@ export function collectEfficiencyWarnings(spec: GenuiSpec): EfficiencyWarning[] 
       displayPath = path
     }
 
-    if (node.type === 'card' && node.items.length === 1) {
+    if (node.type === 'card' && !node.title && !node.tone && node.items.length === 1) {
       const onlyChild = node.items[0]
-      // 保留文档明确推荐的「card.tone + list」统一风险语义组模式
-      const isSemanticRiskList = node.tone !== undefined && onlyChild?.type === 'list'
-      if (!isSemanticRiskList && onlyChild !== undefined) {
+      if (onlyChild && !['grid', 'row', 'col'].includes(onlyChild.type)) {
         warnings.push({
           kind: 'single_child_card',
           path,
@@ -99,7 +97,10 @@ export function collectEfficiencyWarnings(spec: GenuiSpec): EfficiencyWarning[] 
         break
       case 'tabs':
         node.tabs.forEach((tab, i) => {
-          tab.items.forEach((child, j) => visit(child, `${path}.tabs[${i}].items[${j}]`))
+          // Mutually exclusive pages do not compete for the same focal point.
+          for (const warning of collectEfficiencyWarnings({ ...spec, items: tab.items })) {
+            warnings.push({ ...warning, path: `${path}.tabs[${i}].${warning.path}` })
+          }
         })
         break
       case 'accordion':

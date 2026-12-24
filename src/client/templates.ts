@@ -60,13 +60,12 @@ export function genuiTemplates(): readonly GenuiTemplate[] {
         title: t('tpl.dashboard.demo.title'),
         gap: 12,
         items: [
-          { type: 'text', size: 'h3', content: t('tpl.dashboard.demo.metrics') },
-          { type: 'grid', cols: 2, items: [
+          { type: 'card', title: t('tpl.dashboard.demo.metrics'), items: [{ type: 'grid', cols: 2, items: [
             { type: 'stat', label: t('tpl.dashboard.demo.done'), value: '12 / 18', delta: '+4' },
             { type: 'stat', label: t('tpl.dashboard.demo.blocked'), value: '2', delta: '-1' },
             { type: 'stat', label: t('tpl.dashboard.demo.duration'), value: '3.2h', delta: '-8%' },
             { type: 'stat', label: t('tpl.dashboard.demo.coverage'), value: '86%' },
-          ] },
+          ] }] },
           { type: 'progress', label: t('tpl.dashboard.demo.milestone'), value: 68, valueLabel: '68 / 100' },
           { type: 'text', size: 'h3', content: t('tpl.dashboard.demo.todo') },
           { type: 'list', items: [
@@ -294,6 +293,110 @@ export function genuiTemplates(): readonly GenuiTemplate[] {
             { name: 'tests', type: 'dir', children: [
               { name: 'templates.spec.ts' },
             ] },
+          ] },
+        ],
+      },
+    },
+    {
+      id: 'tpl-computed',
+      category: 'interactive',
+      name: t('tpl.computed.name'),
+      description: t('tpl.computed.desc'),
+      instruction: t('tpl.computed.instruction'),
+      demo: {
+        title: t('tpl.computed.demo.title'),
+        computed: [
+          { id: 'total', expr: 'seats * price' },
+          { id: 'final', expr: 'round(total * (1 - discount / 100))' },
+        ],
+        items: [
+          { type: 'slider', id: 'seats', label: t('tpl.computed.demo.seats'), min: 1, max: 50, step: 1, value: 10 },
+          { type: 'slider', id: 'price', label: t('tpl.computed.demo.price'), min: 10, max: 200, step: 10, value: 50 },
+          { type: 'slider', id: 'discount', label: t('tpl.computed.demo.discount'), min: 0, max: 40, step: 5, value: 10 },
+          { type: 'card', items: [{ type: 'grid', cols: 2, items: [
+            { type: 'stat', label: t('tpl.computed.demo.subtotal'), value: '{{total}}' },
+            { type: 'stat', label: t('tpl.computed.demo.final'), value: '{{final}}' },
+          ] }] },
+        ],
+      },
+    },
+    {
+      id: 'tpl-echart',
+      category: 'chart',
+      name: t('tpl.echart.name'),
+      description: t('tpl.echart.desc'),
+      instruction: t('tpl.echart.instruction'),
+      demo: {
+        title: t('tpl.echart.demo.title'),
+        items: [
+          { type: 'text', content: t('tpl.echart.demo.conclusion') },
+          { type: 'echart', title: t('tpl.echart.demo.caption'), height: 240, option: {
+            tooltip: { trigger: 'axis' },
+            legend: { data: [t('tpl.echart.demo.seriesA'), t('tpl.echart.demo.seriesB')] },
+            xAxis: { type: 'category', data: ['W21', 'W22', 'W23', 'W24', 'W25', 'W26'] },
+            yAxis: { type: 'value' },
+            series: [
+              { name: t('tpl.echart.demo.seriesA'), type: 'bar', data: [8, 10, 9, 12, 15, 18] },
+              { name: t('tpl.echart.demo.seriesB'), type: 'line', smooth: true, data: [9, 11, 11, 13, 16, 17] },
+            ],
+          } },
+        ],
+      },
+    },
+    {
+      id: 'tpl-choices',
+      category: 'interactive',
+      name: t('tpl.choices.name'),
+      description: t('tpl.choices.desc'),
+      instruction: t('tpl.choices.instruction'),
+      demo: {
+        title: t('tpl.choices.demo.title'),
+        items: [
+          { type: 'choices', group: 'rollout', title: t('tpl.choices.demo.prompt'), items: [
+            { label: t('tpl.choices.demo.opt1'), hint: t('tpl.choices.demo.opt1Desc'), recommended: true },
+            { label: t('tpl.choices.demo.opt2'), hint: t('tpl.choices.demo.opt2Desc') },
+            { label: t('tpl.choices.demo.opt3'), hint: t('tpl.choices.demo.opt3Desc') },
+          ] },
+          { type: 'text', when: { field: 'rollout', op: 'eq', value: t('tpl.choices.demo.opt1') }, content: t('tpl.choices.demo.canary') },
+          { type: 'text', when: { field: 'rollout', op: 'eq', value: t('tpl.choices.demo.opt2') }, content: t('tpl.choices.demo.blueGreen') },
+          { type: 'text', when: { field: 'rollout', op: 'eq', value: t('tpl.choices.demo.opt3') }, content: t('tpl.choices.demo.rolling') },
+        ],
+      },
+    },
+    {
+      id: 'tpl-gantt',
+      category: 'flow',
+      name: t('tpl.gantt.name'),
+      description: t('tpl.gantt.desc'),
+      instruction: t('tpl.gantt.instruction'),
+      demo: {
+        title: t('tpl.gantt.demo.title'),
+        items: [
+          { type: 'gantt', title: t('tpl.gantt.demo.caption'), rows: [
+            { group: t('tpl.gantt.demo.g1'), items: [
+              { label: t('tpl.gantt.demo.t1'), start: '2026-07-01', end: '2026-07-05', progress: 100 },
+              { label: t('tpl.gantt.demo.t2'), start: '2026-07-04', end: '2026-07-12', progress: 70 },
+            ] },
+            { group: t('tpl.gantt.demo.g2'), items: [
+              { label: t('tpl.gantt.demo.t3'), start: '2026-07-11', end: '2026-07-18', progress: 30 },
+              { label: t('tpl.gantt.demo.t4'), start: '2026-07-17', end: '2026-07-21', progress: 0 },
+            ] },
+          ] },
+        ],
+      },
+    },
+    {
+      id: 'tpl-x-post',
+      category: 'advanced',
+      name: t('tpl.xpost.name'),
+      description: t('tpl.xpost.desc'),
+      instruction: t('tpl.xpost.instruction'),
+      demo: {
+        title: t('tpl.xpost.demo.title'),
+        items: [
+          { type: 'x-post', author: { name: 'GenUI', handle: 'dsh_genui', verified: true }, timestamp: '2m', posts: [
+            { text: t('tpl.xpost.demo.p1') },
+            { text: t('tpl.xpost.demo.p2') },
           ] },
         ],
       },

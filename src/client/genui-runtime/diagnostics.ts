@@ -2,7 +2,7 @@
 import { getComponentSchema, GENUI_SPEC_SCHEMA } from './schema.ts'
 import { isComponentRoot } from '../spec.ts'
 import type { ComponentRecordSchema, ComponentSchema } from './schema.ts'
-import { isTableDetailReachable } from '../table-details.ts'
+import { isTableRowDetailReachable, tableRowsForDetails } from '../table-details.ts'
 import { GENUI_LIMITS } from './limits.ts'
 
 export interface GenuiDiagnostic {
@@ -52,9 +52,9 @@ function visitNativeNodes(value: unknown, path: string, visit: (node: Record<str
       if (holder?.items !== undefined && Array.isArray(holder.items)) holder.items.forEach((child, childIndex) => children(child, `${path}.items[${index}].items[${childIndex}]`))
     })
   } else if (type === 'table' && Array.isArray(value.details)) {
-    const table = { columns: value.columns, rows: value.rows, types: value.types }
+    const rows = tableRowsForDetails({ columns: value.columns, rows: value.rows, types: value.types })
     value.details.forEach((detail, rowIndex) => {
-      if (Array.isArray(detail) && isTableDetailReachable(table, rowIndex)) {
+      if (Array.isArray(detail) && isTableRowDetailReachable(rows, rowIndex, value.types)) {
         detail.forEach((child, childIndex) => children(child, `${path}.details[${rowIndex}][${childIndex}]`))
       }
     })
