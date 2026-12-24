@@ -72,3 +72,17 @@ describe('size hints', () => {
     expect(inferSkeleton('{"items":[{"type":"card","title":"x","items":[').columns).toBeUndefined()
   })
 })
+
+describe('panel detection', () => {
+  it('detects top-level panel:true at start, after items, or on a bare root', () => {
+    expect(inferSkeleton('{"panel":true,"items":[{"type":"table","columns":["a"]').panel).toBe(true)
+    expect(inferSkeleton('{"items":[{"type":"table","columns":["a"]}],"panel": true').panel).toBe(true)
+    expect(inferSkeleton('{"type":"table","panel":true,"columns":["a"]').panel).toBe(true)
+  })
+
+  it('does not falsely match nested panel fields, string literals, or panel:false', () => {
+    expect(inferSkeleton('{"items":[{"type":"card","panel":true,"title":"嵌套"}').panel).toBeUndefined()
+    expect(inferSkeleton('{"items":[{"type":"text","content":"\\"panel\\": true"').panel).toBeUndefined()
+    expect(inferSkeleton('{"panel":false,"items":[{"type":"table","columns":["a"]').panel).toBeUndefined()
+  })
+})

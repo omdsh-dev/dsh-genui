@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TemplateDrawer } from '../src/client/TemplateDrawer.tsx'
 import { genuiTemplates } from '../src/client/templates.ts'
+import { GenuiActionContext } from '../src/client/action-context.ts'
 
 const GENUI_TEMPLATES = genuiTemplates()
 
@@ -20,6 +21,22 @@ afterEach(() => {
 })
 
 describe('TemplateDrawer', () => {
+  it('方案选择预览只显示对应步骤，切换选项不会向对话发消息', () => {
+    const send = vi.fn()
+    render(<GenuiActionContext.Provider value={send}>
+      <TemplateDrawer tab="templates" onUse={vi.fn()} />
+    </GenuiActionContext.Provider>)
+    fireEvent.click(screen.getByText('方案选择卡'))
+    expect(screen.queryByText(/未配置回传/)).toBeNull()
+    expect(screen.queryByText(/回滚阈值/)).toBeNull()
+    fireEvent.click(screen.getByText('灰度发布'))
+    expect(screen.getByText(/回滚阈值/)).toBeTruthy()
+    fireEvent.click(screen.getByText('蓝绿发布'))
+    expect(screen.getByText(/备用环境/)).toBeTruthy()
+    expect(screen.queryByText(/回滚阈值/)).toBeNull()
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it('渲染全部分类 chip 与模板卡片', () => {
     renderDrawer()
     for (const c of ['全部', '仪表盘', '数据', '流程', '图表', '交互', '测验', '高级']) {

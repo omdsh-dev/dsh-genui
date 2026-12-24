@@ -125,6 +125,66 @@ function lineEstimate(raw: string): number | undefined {
   return Math.min(6, Math.max(1, Math.ceil(chars / 42)))
 }
 
+/** Shallow top-level detection of `"panel": true` without matching nested
+ *  fields or string contents. Lets the DOM fence channel skip mounting an
+ *  inline ghost skeleton for sidebar panel fences. */
+function isTopLevelPanel(raw: string): boolean {
+  let depth = 0
+  let inString = false
+  let escaped = false
+  let stringStart = -1
+  let expectingKey = false
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!
+    if (inString) {
+      if (escaped) {
+        escaped = false
+      } else if (ch === '\\') {
+        escaped = true
+      } else if (ch === '"') {
+        inString = false
+        if (depth === 1 && expectingKey && raw.slice(stringStart + 1, i) === 'panel') {
+          let j = i + 1
+          while (j < raw.length && /\s/.test(raw[j]!)) j++
+          if (raw[j] === ':') {
+            j++
+            while (j < raw.length && /\s/.test(raw[j]!)) j++
+            if (raw.startsWith('true', j)) {
+              const after = raw[j + 4]
+              if (after === undefined || !/[a-zA-Z0-9_]/.test(after)) return true
+            }
+          }
+        }
+        expectingKey = false
+      }
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+      stringStart = i
+      continue
+    }
+    if (ch === '{') {
+      depth++
+      if (depth === 1) expectingKey = true
+      continue
+    }
+    if (ch === '[') {
+      depth++
+      continue
+    }
+    if (ch === '}' || ch === ']') {
+      depth--
+      if (depth <= 0) break
+      continue
+    }
+    if (depth === 1 && ch === ',') {
+      expectingKey = true
+    }
+  }
+  return false
+}
+
 /** Infer the placeholder shape, its known title, and its size hints. */
 export function inferSkeleton(raw: string): {
   shape: SkeletonShape
@@ -132,6 +192,7 @@ export function inferSkeleton(raw: string): {
   columns?: number
   chartKind?: string
   lines?: number
+  panel?: boolean
 } {
   const type = firstType(raw)
   const shape = type === undefined ? 'generic' : (SHAPE_BY_TYPE[type] ?? 'generic')
@@ -153,5 +214,6 @@ export function inferSkeleton(raw: string): {
   const result: ReturnType<typeof inferSkeleton> = { shape, ...detail }
   const title = firstTitle(raw)
   if (title !== undefined) result.title = title
+  if (isTopLevelPanel(raw)) result.panel = true
   return result
 }

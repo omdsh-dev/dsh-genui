@@ -90,35 +90,35 @@ try {
   /** 记录一条失败的断言，保留完整测量结果方便对照。 */
   const check = (condition, message) => { if (!condition) failures.push(message) }
 
-  const dataDefault = byName['issue326 data table, default']
+  const dataNowrap = byName['issue326 data table, nowrap']
   const dataWrap = byName['issue326 data table, wrap']
-  const proseDefault = byName['prose table, default']
+  const proseNowrap = byName['prose table, nowrap']
   const proseWrap = byName['prose table, wrap']
-  for (const [label, result] of Object.entries({ dataDefault, dataWrap, proseDefault, proseWrap })) {
+  for (const [label, result] of Object.entries({ dataNowrap, dataWrap, proseNowrap, proseWrap })) {
     if (result === undefined) failures.push(`missing case: ${label}`)
   }
 
-  if (dataDefault && dataWrap && proseDefault && proseWrap) {
-    // 1. Default data table keeps #326's contract exactly.
-    check(dataDefault.cellWhiteSpace === 'nowrap', `default data table cells must stay nowrap (got ${dataDefault.cellWhiteSpace})`)
-    check(dataDefault.tableWidth > dataDefault.wrapWidth, `default data table must size to max-content and exceed the column (table ${dataDefault.tableWidth}px, column ${dataDefault.wrapWidth}px)`)
-    check(dataDefault.overflows, 'default data table must scroll horizontally, not clip (#326)')
+  if (dataNowrap && dataWrap && proseNowrap && proseWrap) {
+    // 1. Explicit `wrap: false` preserves #326's nowrap + horizontal scroll contract.
+    check(dataNowrap.cellWhiteSpace === 'nowrap', `wrap:false data table cells must stay nowrap (got ${dataNowrap.cellWhiteSpace})`)
+    check(dataNowrap.tableWidth > dataNowrap.wrapWidth, `wrap:false data table must size to max-content and exceed the column (table ${dataNowrap.tableWidth}px, column ${dataNowrap.wrapWidth}px)`)
+    check(dataNowrap.overflows, 'wrap:false data table must scroll horizontally, not clip (#326)')
 
-    // 2. wrap data table tracks the container and stays readable.
-    check(dataWrap.cellWhiteSpace === 'normal', `wrap data table cells must wrap (got ${dataWrap.cellWhiteSpace})`)
-    check(dataWrap.tableLayout === 'auto', `wrap data table must keep table-layout:auto (got ${dataWrap.tableLayout})`)
-    check(!dataWrap.overflows, `wrap data table must fit its column (table ${dataWrap.tableWidth}px, column ${dataWrap.wrapWidth}px)`)
-    check(dataWrap.minColWidth >= 80, `wrap data table column floor missing: min column ${dataWrap.minColWidth}px — #326 collapse risk`)
+    // 2. Default (omitted `wrap`) tracks the container and wraps prose text while keeping readable column floors.
+    check(dataWrap.cellWhiteSpace === 'normal', `default table text cells must wrap (got ${dataWrap.cellWhiteSpace})`)
+    check(dataWrap.tableLayout === 'auto', `default table must keep table-layout:auto (got ${dataWrap.tableLayout})`)
+    check(!dataWrap.overflows, `default table must fit its column (table ${dataWrap.tableWidth}px, column ${dataWrap.wrapWidth}px)`)
+    check(dataWrap.minColWidth >= 80, `default table column floor missing: min column ${dataWrap.minColWidth}px — #326 collapse risk`)
 
-    // 3. Default prose table still overflows (so the wrap case below proves the switch works).
-    check(proseDefault.cellWhiteSpace === 'nowrap', `default prose table cells must stay nowrap (got ${proseDefault.cellWhiteSpace})`)
-    check(proseDefault.overflows, `default prose table must overflow at this column width (table ${proseDefault.tableWidth}px, column ${proseDefault.wrapWidth}px)`)
+    // 3. Explicit `wrap: false` prose table overflows (proving the opt-out switch works).
+    check(proseNowrap.cellWhiteSpace === 'nowrap', `wrap:false prose table cells must stay nowrap (got ${proseNowrap.cellWhiteSpace})`)
+    check(proseNowrap.overflows, `wrap:false prose table must overflow at this column width (table ${proseNowrap.tableWidth}px, column ${proseNowrap.wrapWidth}px)`)
 
-    // 4. wrap prose table fits, wraps, and keeps the column floor.
-    check(proseWrap.cellWhiteSpace === 'normal', `wrap prose table cells must wrap (got ${proseWrap.cellWhiteSpace})`)
-    check(!proseWrap.overflows, `wrap prose table must fit its column (table ${proseWrap.tableWidth}px, column ${proseWrap.wrapWidth}px)`)
-    check(proseWrap.minColWidth >= 80, `wrap prose table column floor missing: min column ${proseWrap.minColWidth}px — #326 collapse risk`)
-    check(proseWrap.rowHeight > proseDefault.rowHeight, `wrap prose table must actually wrap (row ${proseWrap.rowHeight}px vs ${proseDefault.rowHeight}px unwrapped)`)
+    // 4. Default prose table fits, wraps, and keeps the column floor.
+    check(proseWrap.cellWhiteSpace === 'normal', `default prose table cells must wrap (got ${proseWrap.cellWhiteSpace})`)
+    check(!proseWrap.overflows, `default prose table must fit its column (table ${proseWrap.tableWidth}px, column ${proseWrap.wrapWidth}px)`)
+    check(proseWrap.minColWidth >= 80, `default prose table column floor missing: min column ${proseWrap.minColWidth}px — #326 collapse risk`)
+    check(proseWrap.rowHeight > proseNowrap.rowHeight, `default prose table must actually wrap (row ${proseWrap.rowHeight}px vs ${proseNowrap.rowHeight}px unwrapped)`)
   }
 
   for (const name of ['long token, wrap', 'inline code, wrap']) {

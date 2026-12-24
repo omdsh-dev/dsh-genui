@@ -24,7 +24,7 @@ import type { GenuiSpec } from './spec.ts'
 import { countGenuiNodes, partialRepairGenuiSpec, processGenuiSpec, type GenuiProcessResult } from './guard.ts'
 import { obj } from './genui-runtime/value-utils.ts'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
-import { fingerprint } from './interaction-store.ts'
+import { fingerprint, panelStateKey, savedToolStateKey, isQuotaExceededError } from './interaction-store.ts'
 import { mergePanelSpecs, patchPanelSpecs } from '../shared/panel-merge.ts'
 export { mergePanelSpecs, patchPanelSpecs } from '../shared/panel-merge.ts'
 
@@ -99,6 +99,8 @@ interface SessionPanelState {
   /** Memory-only hydrated baseline restored from localStorage snapshot; never
    * written back to persisted `local` and cleared once a new replace succeeds. */
   hydratedBase: GenuiSpec | null
+  /** Active saved tool id when opened from "My tools"; null for normal session panels. */
+  activeToolId: string | null
   /** Replays at/below this seq are dead (blocked by the local override). */
   localBarrier: number
   /** Replays at/below this seq are dead (persisted-session hydration barrier;
@@ -123,6 +125,7 @@ function emptyState(): SessionPanelState {
     seen: new Map(),
     overflow: null,
     local: null,
+    activeToolId: null,
     hydratedBase: null,
     localBarrier: -1,
     replayBarrier: -1,
@@ -146,6 +149,7 @@ const MAX_PERSISTED_SESSIONS = 50
  * override, and the barriers that keep old replays from resurrecting either. */
 interface PersistedPanel {
   stateIdentity?: string | null
+  activeToolId?: string | null
   snapshot: GenuiSpec | null
   local: GenuiSpec | null
   localBarrier: number
@@ -176,20 +180,49 @@ function readPanelStorage(): PanelStorageShape {
   }
 }
 
+let panelPersistWarned = false
+
+function warnPanelPersistFailure(reason: string): void {
+  if (panelPersistWarned) return
+  panelPersistWarned = true
+  console.warn(`[dsh-genui] ${reason}`)
+}
+
 function writePanelStorage(sessionId: string, entry: PersistedPanel): void {
-  try {
-    const store = readPanelStorage()
-    const order = store.order.filter(k => k !== sessionId)
-    order.unshift(sessionId)
-    const sessions = { ...store.sessions, [sessionId]: entry }
-    while (order.length > MAX_PERSISTED_SESSIONS) {
-      const evicted = order.pop()
-      if (evicted !== undefined) delete sessions[evicted]
+  const store = readPanelStorage()
+  const order = store.order.filter(k => k !== sessionId)
+  order.unshift(sessionId)
+  const sessions: Record<string, PersistedPanel> = { ...store.sessions, [sessionId]: entry }
+  while (order.length > MAX_PERSISTED_SESSIONS) {
+    const evicted = order.pop()
+    if (evicted !== undefined) delete sessions[evicted]
+  }
+  while (true) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ order, sessions }))
+      return
+    } catch (error) {
+      if (!isQuotaExceededError(error)) {
+        // Privacy-mode or disabled storage failures are non-fatal: the panel
+        // stays live in memory, only cross-restart persistence is skipped.
+        warnPanelPersistFailure('panel persistence unavailable; keeping panel in memory.')
+        return
+      }
+      let evictedKey: string | undefined
+      for (let i = order.length - 1; i >= 0; i--) {
+        const candidate = order[i]!
+        if (candidate !== sessionId) {
+          order.splice(i, 1)
+          evictedKey = candidate
+          break
+        }
+      }
+      if (evictedKey === undefined) {
+        warnPanelPersistFailure('localStorage quota exceeded; unable to persist panel state.')
+        return
+      }
+      delete sessions[evictedKey]
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ order, sessions }))
-  } catch {
-    // Quota / privacy-mode failures are non-fatal: the panel stays live in
-    // memory, only cross-restart persistence is lost.
   }
 }
 
@@ -240,6 +273,7 @@ function stateOf(sessionId: string): SessionPanelState {
         local,
         hydratedBase: snapshot,
         localBarrier: storedLocalBarrier,
+        activeToolId: snapshot !== null && typeof stored.activeToolId === 'string' && stored.activeToolId.trim() !== '' ? stored.activeToolId : null,
         replayBarrier: maxSeenSeq,
         maxSeenSeq,
         snapshot,
@@ -588,6 +622,9 @@ function fold(state: SessionPanelState, extra: PanelOperation | null): FoldResul
 function commit(state: SessionPanelState, result: FoldResult, sessionId: string): void {
   state.snapshot = result.snapshot
   state.stateIdentity = result.stateIdentity
+  if (result.kept.some(op => op.mode === 'replace') || result.snapshot === null) {
+    state.activeToolId = null
+  }
   state.invalid = result.invalid
   state.overflow = result.overflow
   state.maxSeenSeq = result.maxSeenSeq
@@ -603,6 +640,7 @@ function commit(state: SessionPanelState, result: FoldResult, sessionId: string)
   if (result.overflow !== null) state.seen.set(result.overflow.sourceId, result.overflow.order)
   writePanelStorage(sessionId, {
     stateIdentity: state.stateIdentity,
+    ...(state.activeToolId === null ? {} : { activeToolId: state.activeToolId }),
     snapshot: state.snapshot,
     local: state.local,
     localBarrier: state.localBarrier,
@@ -676,19 +714,23 @@ function diagnosePanelBlocked(sessionId: string, op: PanelOperation, state: Sess
  * the panel. A later real operation (order[0] > barrier) replaces or merges
  * into the override as usual.
  */
-export function setLocalPanel(sessionId: string, spec: GenuiSpec | null): void {
+export function setLocalPanel(sessionId: string, spec: GenuiSpec | null, options?: { toolId?: string | null }): void {
   if (spec !== null) {
     const checked = checkedPanelSpec(spec)
     if (checked === null) return
     spec = checked
   }
+  const nextToolId = spec !== null && typeof options?.toolId === 'string' && options.toolId.trim() !== ''
+    ? options.toolId.trim()
+    : null
   const state = stateOf(sessionId)
   const barrier = state.maxSeenSeq
   // A clear when local is already null is still a change when the barrier
   // moves or a hydrated baseline is cleared: the barrier kills old replays.
-  if (state.local === spec && state.hydratedBase === null && state.localBarrier === barrier) return
+  if (state.local === spec && state.hydratedBase === null && state.localBarrier === barrier && state.activeToolId === nextToolId) return
   state.local = spec
   state.hydratedBase = null
+  state.activeToolId = nextToolId
   state.baseIdentity = spec === null ? null : fingerprint(JSON.stringify(spec))
   state.localBarrier = barrier
   // extra is null here, so fold never rejects the candidate (its null
@@ -721,6 +763,7 @@ export function diagnosePanelBudget(sessionId: string, sourceId: string): void {
 export function clearSessionPanel(sessionId: string): void {
   const had = sessions.delete(sessionId)
   const hadToken = expandTokens.delete(sessionId)
+  const hadNotice = panelNotices.delete(sessionId)
   const prefix = `${sessionId}\u0000`
   for (const key of diagnosedOverflow) {
     if (key.startsWith(prefix)) diagnosedOverflow.delete(key)
@@ -728,9 +771,10 @@ export function clearSessionPanel(sessionId: string): void {
   for (const key of diagnosedBlocked) {
     if (key.startsWith(prefix)) diagnosedBlocked.delete(key)
   }
-  if (!had && !hadToken) return
+  if (!had && !hadToken && !hadNotice) return
   for (const fn of listeners) fn()
   for (const fn of expandListeners) fn()
+  for (const fn of noticeListeners) fn()
 }
 
 /* ---------------- reads / subscription ---------------- */
@@ -741,10 +785,21 @@ export function getPanelSpec(sessionId: string): GenuiSpec | null {
   return stateOf(sessionId).snapshot
 }
 
-/** 返回面板状态标识；追加沿用基项标识，替换操作使用自身内容标识。 */
+/** 返回面板状态标识；收藏工具使用跨会话独立的 `tool:<toolId>`，其余沿用会话内容标识。 */
 export function getPanelStateKey(sessionId: string): string | undefined {
-  const identity = stateOf(sessionId).stateIdentity
+  const state = stateOf(sessionId)
+  if (state.activeToolId !== null) return savedToolStateKey(state.activeToolId)
+  const stateId = state.snapshot?.stateId
+  if (typeof stateId === 'string' && stateId.trim() !== '') {
+    return panelStateKey(sessionId, '', stateId)
+  }
+  const identity = state.stateIdentity
   return identity === null ? undefined : `p:${sessionId}:${identity}`
+}
+
+/** 返回当前面板绑定的收藏工具 ID，普通会话面板返回 null。 */
+export function getPanelToolId(sessionId: string): string | null {
+  return stateOf(sessionId).activeToolId
 }
 
 /** 返回追加操作的当前错误；较早操作解决依赖后会清除错误。 */
@@ -796,5 +851,40 @@ export function subscribePanelExpand(listener: () => void): () => void {
   expandListeners.add(listener)
   return () => {
     expandListeners.delete(listener)
+  }
+}
+
+/* ---------------- panel action notices (/panel failures) ---------------- */
+
+/** Visible panel-level notice (e.g. `/panel <instruction>` send failure + retry). */
+export interface PanelNotice {
+  readonly kind: 'error'
+  readonly message: string
+  readonly retry?: () => void | Promise<void>
+}
+
+const panelNotices = new Map<string, PanelNotice>()
+const noticeListeners = new Set<() => void>()
+
+/** Set or clear a session's panel notice. */
+export function setPanelNotice(sessionId: string, notice: PanelNotice | null): void {
+  if (notice === null) {
+    if (!panelNotices.delete(sessionId)) return
+  } else {
+    panelNotices.set(sessionId, notice)
+  }
+  for (const fn of noticeListeners) fn()
+}
+
+/** Current panel notice for a session (useSyncExternalStore getSnapshot). */
+export function getPanelNotice(sessionId: string): PanelNotice | null {
+  return panelNotices.get(sessionId) ?? null
+}
+
+/** Subscribe to panel notice changes. Returns the disposer. */
+export function subscribePanelNotice(listener: () => void): () => void {
+  noticeListeners.add(listener)
+  return () => {
+    noticeListeners.delete(listener)
   }
 }

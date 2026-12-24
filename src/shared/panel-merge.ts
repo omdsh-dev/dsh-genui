@@ -19,8 +19,14 @@ function asTabs(spec: GenuiSpec): GenuiTab[] | null {
 export function mergePanelSpecs(prev: GenuiSpec | null, next: GenuiSpec): GenuiSpec {
   if (prev === null || prev.items.length === 0 && (prev.computed?.length ?? 0) === 0) return next
   const title = prev.title ?? next.title
+  const stateId = prev.stateId ?? next.stateId
   const computed = [...(prev.computed ?? []), ...(next.computed ?? [])]
-  const base = { ...prev, ...(title === undefined ? {} : { title }), ...(computed.length === 0 ? {} : { computed }) }
+  const base = {
+    ...prev,
+    ...(title === undefined ? {} : { title }),
+    ...(stateId === undefined ? {} : { stateId }),
+    ...(computed.length === 0 ? {} : { computed }),
+  }
   const prevTabs = asTabs(prev)
   const nextTabs = asTabs(next)
   if (prevTabs !== null && nextTabs !== null) {
