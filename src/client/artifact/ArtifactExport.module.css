@@ -2,18 +2,20 @@
   position: relative;
 }
 
+/* 导出/微调操作区保留在正文流下方，避免绝对定位覆盖首行正文、长标题、
+   可排序表头或图表自带工具栏/图例（docs/visual-review.md 第 3 条）。
+   常态低对比静默，悬停、键盘聚焦、菜单展开或状态提示时升至完全可见。 */
 .chrome {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  z-index: 10;
+  position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
-  margin: 0;
+  gap: 4px 6px;
+  margin: 4px 0 2px;
+  min-height: 26px;
   font: 12px/1.4 system-ui, sans-serif;
-  opacity: 0;
+  opacity: 0.55;
   transition: opacity 0.15s ease-out;
 }
 
@@ -26,22 +28,23 @@
 
 @media (hover: none), (pointer: coarse) {
   .chrome {
-    opacity: 0.72;
+    opacity: 0.85;
   }
 }
 
-/* 导出入口：无边框图标按钮。悬浮/聚焦时显现于区块右上角，不额外占据底部高度。 */
+/* 导出入口：无边框图标按钮。形状沿用项目里的 chrome 图标按钮 .panelClose
+   （26px 命中区 / 6px 圆角 / 透明底 / 无边框）。 */
 .trigger {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
   width: 26px;
   height: 26px;
   padding: 0;
   border: 0;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, #ffffff) 82%, transparent);
-  backdrop-filter: blur(4px);
+  background: transparent;
   color: var(--dsw-alias-label-tertiary);
   cursor: pointer;
 }
@@ -51,7 +54,7 @@
    --dsw-alias-fill-hover —— 浅色主题下两者都看不见。 */
 .trigger:hover,
 .trigger:focus-visible {
-  background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, var(--dsw-alias-bg-layer-1, transparent));
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent);
   color: var(--dsw-alias-label-primary);
 }
 
@@ -100,6 +103,7 @@
   right: 0;
   display: grid;
   min-width: 140px;
+  max-width: min(260px, calc(100vw - 32px));
   gap: 3px;
   padding: 5px;
   border: 1px solid var(--dsw-alias-border-l1);
@@ -123,6 +127,15 @@
   padding: 2px 9px 6px;
   color: var(--dsl-g-ink-muted, var(--dsw-alias-label-secondary));
   line-height: 1.5;
+}
+
+.statusOk,
+.statusError {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: right;
 }
 
 .statusOk {

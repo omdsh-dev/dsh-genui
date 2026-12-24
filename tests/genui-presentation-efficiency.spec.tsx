@@ -169,14 +169,23 @@ describe('Solution 3: nested container de-boxing, on-demand export chrome, and p
     expect(choicesCss).toContain(':global([data-genui-card]) .list')
   })
 
-  it('positions ExportableGenuiBlock chrome as an overlay wrapper and updates data-open when menu toggles', () => {
+  it('keeps ExportableGenuiBlock chrome in normal flow below content to prevent occlusion and updates data-open when menu toggles', () => {
     const { container } = render(<ExportableGenuiBlock spec={{ items: [{ type: 'text', content: '轻量内容' }] }} />)
     const exportChrome = container.querySelector('[data-genui-export]')!
     expect(exportChrome.getAttribute('data-open')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '导出' }))
     expect(exportChrome.getAttribute('data-open')).toBe('true')
+    // Export chrome must stay in normal flow (`position: relative`) so it never occludes
+    // first-line text, long titles, sortable table headers, or chart toolbars/legends.
     const exportCss = readFileSync(join(process.cwd(), 'src/client/artifact/ArtifactExport.module.css'), 'utf8')
-    expect(exportCss).toMatch(/\.chrome\s*\{[^}]*position:\s*absolute/)
+    expect(exportCss).toMatch(/\.chrome\s*\{[^}]*position:\s*relative/)
+    expect(exportCss).not.toMatch(/\.chrome\s*\{[^}]*position:\s*absolute/)
+
+    // Global visual redline: no deprecated --dsl-callout-accent and no duplicate .panelMoreWrap/.panelMenu definitions.
+    const mainCss = readFileSync(join(process.cwd(), 'src/client/GenuiBlock.module.css'), 'utf8')
+    expect(mainCss).not.toContain('--dsl-callout-accent')
+    expect(mainCss.match(/\.panelMoreWrap\s*\{/g)).toHaveLength(1)
+    expect(mainCss.match(/\.panelMenu\s*\{/g)).toHaveLength(1)
   })
 
   it('tucks templates and trophies into the panel overflow menu and uses auto max-height on .panelBody', () => {

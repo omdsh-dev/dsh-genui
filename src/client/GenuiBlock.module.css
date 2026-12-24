@@ -1217,22 +1217,18 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
    pattern through its own text (issue #398). `.callout` keeps the opaque
    surface; the hue is painted over it as an image. */
 .calloutInfo {
-  --dsl-callout-accent: var(--dsw-alias-state-business-primary, #4f8ef7);
   --dsl-callout-wash: color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint), transparent);
   background-image: linear-gradient(var(--dsl-callout-wash), var(--dsl-callout-wash));
 }
 .calloutSuccess {
-  --dsl-callout-accent: var(--dsw-alias-state-success-primary, #2f9e6b);
   --dsl-callout-wash: color-mix(in srgb, var(--dsw-alias-state-success-primary, #3ecf8e) var(--dsl-g-tint), transparent);
   background-image: linear-gradient(var(--dsl-callout-wash), var(--dsl-callout-wash));
 }
 .calloutWarning {
-  --dsl-callout-accent: var(--dsw-alias-state-warn-primary, #b8860b);
   --dsl-callout-wash: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #f5b83d) var(--dsl-g-tint), transparent);
   background-image: linear-gradient(var(--dsl-callout-wash), var(--dsl-callout-wash));
 }
 .calloutError {
-  --dsl-callout-accent: var(--dsw-alias-state-error-primary, #d94848);
   --dsl-callout-wash: color-mix(in srgb, var(--dsw-alias-state-error-primary, #ff6b6b) var(--dsl-g-tint), transparent);
   background-image: linear-gradient(var(--dsl-callout-wash), var(--dsl-callout-wash));
 }
@@ -2841,85 +2837,6 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
   border-radius: 9px;
   background: var(--dsw-alias-bg-layer-1, #1e1e22);
   box-shadow: var(--dsl-g-shadow-overlay, var(--dsl-g-shadow-card));
-}
-
-.panelMenuItem {
-  border: 0;
-  border-radius: 6px;
-  padding: 6px 10px;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  font: inherit;
-  font-size: var(--dsl-g-font-data);
-  text-align: left;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.panelMenuItem:hover,
-.panelMenuItem:focus-visible {
-  background: var(--dsl-g-hover-strong);
-  color: var(--dsw-alias-label-primary);
-  outline: none;
-}
-
-.panelMenuItemActive {
-  color: var(--dsw-alias-state-business-primary, #4f8ef7);
-  font-weight: 600;
-}
-
-.panelMoreWrap {
-  position: relative;
-  flex: 0 0 auto;
-  margin-right: 4px;
-}
-
-.panelMore {
-  width: 26px;
-  height: 26px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font-size: var(--dsl-g-font-h3);
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0.7;
-}
-
-.panelMore:hover,
-.panelMore:focus-visible {
-  background: var(--dsl-g-hover-strong);
-  opacity: 1;
-}
-
-.panelMore:focus-visible {
-  outline: 2px solid var(--dsl-g-accent);
-  outline-offset: 1px;
-}
-
-.panelMoreActive {
-  color: var(--dsw-alias-state-business-primary, #4f8ef7);
-  opacity: 1;
-}
-
-.panelMenu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: 30;
-  display: grid;
-  min-width: 140px;
-  gap: 2px;
-  padding: 4px;
-  border: 1px solid var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.25));
-  border-radius: 9px;
-  background: var(--dsw-alias-bg-layer-1, #1e1e22);
-  box-shadow: var(--dsl-g-shadow-card);
 }
 
 .panelMenuItem {
