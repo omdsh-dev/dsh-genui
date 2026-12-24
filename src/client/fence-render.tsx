@@ -10,12 +10,13 @@ import { codeBlockLabels } from './primitive-labels.ts'
 import { t, useT } from './i18n/index.ts'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { ExportableGenuiBlock } from './artifact/ExportableGenuiBlock.tsx'
-import { fenceStateKey } from './interaction-store.ts'
+import { fenceStateKey, fingerprint } from './interaction-store.ts'
 import { applyPanelOperation, diagnosePanelBudget, getPanelOperationError, subscribePanel, type PanelOperationStatus } from './panel-store.ts'
 import type { GenuiSpec } from './spec.ts'
 import type { StreamingPartialScanner } from './parse-partial.ts'
 import { describeJsonFailure, isCompleteJson, isComponentTail } from '../shared/fence-repair.ts'
 import { resolveFence, resolveFenceSpec, type FenceResolution } from '../shared/fence-resolve.ts'
+import { prefetchEnginesForSpec } from './asset-prefetch.ts'
 
 /** Settled fence source identity (data shape, host-independent). */
 export interface GenuiFenceSource {
@@ -30,6 +31,8 @@ export interface GenuiFenceContext {
   readonly streamed?: boolean
   /** Owning session route; absent outside a session-scoped render. */
   readonly sessionId?: string
+  /** Stable mount-instance React key; decouples tree lifetime from source.id changes. */
+  readonly mountKey?: Key
   /** Present only for settled/interrupted renders with a stable identity. */
   readonly source?: GenuiFenceSource
   /** Optional per-fence incremental streaming scanner for O(N) DOM sweeps. */
@@ -42,7 +45,6 @@ const FENCE_ERROR_STYLE: CSSProperties = {
   borderRadius: 6,
   background: 'rgba(239, 68, 68, 0.14)',
   border: '1px solid rgba(239, 68, 68, 0.4)',
-  borderInlineStart: '3px solid var(--dsw-alias-state-error-primary, #d94848)',
   color: 'var(--dsw-alias-label-primary, inherit)',
   fontSize: 12,
   lineHeight: 1.55,
@@ -159,13 +161,14 @@ function FencePanelPublisher({ sessionId, sourceId, order, spec, raw }: {
   const error = useSyncExternalStore(subscribePanel, () => getPanelOperationError(sessionId, sourceId))
   useT()
   useEffect(() => {
+    const mode = spec.patch === true ? 'patch' : spec.append === true ? 'append' : 'replace'
     const status: PanelOperationStatus = applyPanelOperation(sessionId, {
       sourceId,
       order,
-      mode: spec.append === true ? 'append' : 'replace',
+      mode,
       spec,
     })
-    if (status === 'accepted') track(spec.append ? 'panel.append' : 'panel.replace')
+    if (status === 'accepted') track(mode === 'patch' ? 'panel.patch' : mode === 'append' ? 'panel.append' : 'panel.replace')
     if (status === 'invalid' || status === 'overflow') track('panel.rejected')
     if (status === 'overflow') diagnosePanelBudget(sessionId, sourceId)
   }, [sessionId, sourceId, order, spec])
@@ -200,17 +203,20 @@ export function resolveGenuiSpec(raw: string, context?: GenuiFenceContext): Genu
 /** The inline GenuiBlock tree for a resolved non-panel spec. */
 function renderInlineFence(key: Key, context: GenuiFenceContext | undefined, spec: GenuiSpec, truncated = false): ReactNode {
   const sessionId = context?.sessionId
+  const serializedSpec = JSON.stringify(spec)
   const streaming = context?.source === undefined
   const stateKey = sessionId === undefined || context?.source === undefined
     ? undefined
-    : fenceStateKey(sessionId, context.source.id, JSON.stringify(spec))
+    : fenceStateKey(sessionId, context.source.id, serializedSpec, spec.stateId)
+  const resetKey = `${stateKey ?? ''}:${fingerprint(serializedSpec)}`
+  const boundaryKey = context?.mountKey ?? key
   return (
     // Keep the document slot mounted across streaming→settled; GenuiBlock
     // owns durable-state changes, while a session change resets the tree.
     // Repaired specs render SILENTLY: once the UI renders, no amber note
     // tells the user something was wrong — only an unrecoverable body keeps
     // the red diagnostic.
-    <ErrorBoundary key={JSON.stringify([sessionId, key])} label={t('err.boundary.fence')}>
+    <ErrorBoundary key={JSON.stringify([sessionId, boundaryKey])} resetKey={resetKey} label={t('err.boundary.fence')}>
       <ExportableGenuiBlock usageSurface="inline" streamed={context?.streamed === true} streaming={streaming} truncated={!streaming && truncated} spec={spec} sessionId={context?.source ? sessionId : undefined} animateEntrance={streaming} stateKey={stateKey} exportEnabled={!streaming} />
     </ErrorBoundary>
   )
@@ -244,13 +250,14 @@ export function renderResolvedFence(
     }
   }
   if (spec === null) return { node: null, resolution }
+  prefetchEnginesForSpec(spec)
   if (spec.panel === true) {
     // Publish only with a settled stable source — streaming/identity-less
     // renders keep the panel untouched. Appends additionally gate on a
     // complete body (a settled-but-malformed append never merges partial
     // content).
     if (context !== undefined && context.sessionId !== undefined && context.source !== undefined) {
-      if (spec.append === true && !isCompleteJson(raw)) return { node: <Fragment key={key} />, resolution }
+      if ((spec.append === true || spec.patch === true) && !isCompleteJson(raw)) return { node: <Fragment key={key} />, resolution }
       return {
         node: (
           <FencePanelPublisher
@@ -288,9 +295,10 @@ export function renderGenuiFence(raw: string, key: Key, context?: GenuiFenceCont
   const resolution = resolveFence(raw, { settled: context?.source !== undefined })
   const spec = resolution.spec
   if (spec === null) return <FenceFallback key={key} fenceKey={key} raw={raw} />
+  prefetchEnginesForSpec(spec)
   if (spec.panel === true) {
     if (context !== undefined && context.sessionId !== undefined && context.source !== undefined) {
-      if (spec.append === true && !isCompleteJson(raw)) return null
+      if ((spec.append === true || spec.patch === true) && !isCompleteJson(raw)) return null
       return (
         <FencePanelPublisher
           key={key}

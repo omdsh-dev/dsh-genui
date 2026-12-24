@@ -1,3 +1,4 @@
+import { ErrorNotice } from '../ErrorNotice.tsx'
 import { genuiMediaSrc } from '../media-overrides.ts'
 /**
  * Basic display family: avatar palette, and the local click-feedback button
@@ -5,10 +6,12 @@ import { genuiMediaSrc } from '../media-overrides.ts'
  * @module @changfenhuang/dsh-genui/client/blocks/basic
  */
 import { renderInline } from '../inline.ts'
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useState, type ReactNode } from 'react'
+import type { GenuiActionResult } from '../action-context.ts'
 import css from '../GenuiBlock.module.css'
 import { useT } from '../i18n/index.ts'
 import type { GenuiAudio, GenuiVideo } from '../spec.ts'
+import { useActionDelivery } from './use-action-delivery.ts'
 
 /** Deterministic avatar color by name hash. Host static tokens ONLY —
  * design system v2: no off-brand hexes, the palette always matches the
@@ -31,44 +34,65 @@ export function avatarColor(name: string): string {
   return AVATAR_COLORS[h % AVATAR_COLORS.length]!
 }
 
-/** Button with LOCAL click feedback: clicking an actionable button shows a
- * brief "✓ 已触发" chip so the user sees the click registered even while the
- * model round trip is in flight — no more "点了没反应" perception. The chip
- * is purely cosmetic; the action fires through `onClick` as before. */
+/** Button with real action delivery feedback:
+ *  - Legacy synchronous `void` handlers show the brief "✓ 已触发" chip (1.4s).
+ *  - Host receipt handlers (`Promise<GenuiActionResult>` / `GenuiActionResult`)
+ *    lock the button while sending, confirm queued delivery ("✓ 已发送"), or
+ *    unlock with a nearby error alert and one-click Retry on failure/unavailable. */
 export function ClickFeedbackButton({ className, disabled, onClick, children }: {
   className: string
   disabled?: boolean
-  onClick?: (() => void) | undefined
+  onClick?: (() => void | GenuiActionResult | Promise<GenuiActionResult>) | undefined
   children: ReactNode
 }) {
   const t = useT()
-  const [sent, setSent] = useState(false)
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => {
-    return () => {
-      if (timer.current !== null) clearTimeout(timer.current)
-    }
-  }, [])
+  const delivery = useActionDelivery({ clearSentAfterMs: 1400 })
+  const errorMessage = delivery.phase === 'unavailable'
+    ? t('block.action.unavailable')
+    : delivery.phase === 'failed'
+      ? (delivery.error !== undefined
+        ? t('block.action.failedWithReason', { reason: delivery.error })
+        : t('block.action.failed'))
+      : null
+  const statusText = delivery.sending
+    ? t('block.action.sending')
+    : delivery.phase === 'sent'
+      ? (delivery.legacy ? t('block.triggeredPlain') : t('block.action.sentPlain'))
+      : ''
+  const button = (
+    <button
+      type="button"
+      className={className}
+      disabled={disabled || delivery.sending}
+      aria-busy={delivery.sending || undefined}
+      onClick={onClick === undefined ? undefined : () => delivery.dispatch(onClick)}
+    >
+      {children}
+      {delivery.sending && <span className={css.btnSending} aria-hidden>{t('block.action.sending')}</span>}
+      {delivery.phase === 'sent' && (
+        <span className={css.btnSent} aria-hidden>
+          {delivery.legacy ? t('block.triggered') : t('block.action.sent')}
+        </span>
+      )}
+    </button>
+  )
+  if (errorMessage === null) {
+    return (
+      <>
+        {button}
+        {/* Live-region sibling: button content is atomic to screen readers, so
+         * the confirmation announces from a hidden status region. */}
+        <span className={css.visuallyHidden} role="status" aria-live="polite">{statusText}</span>
+      </>
+    )
+  }
+  const fullWidth = css.full !== undefined && className.split(/\s+/).includes(css.full)
   return (
-    <>
-      <button
-        type="button"
-        className={className}
-        disabled={disabled}
-        onClick={onClick === undefined ? undefined : () => {
-          onClick()
-          if (timer.current !== null) clearTimeout(timer.current)
-          setSent(true)
-          timer.current = setTimeout(() => setSent(false), 1400)
-        }}
-      >
-        {children}
-        {sent && <span className={css.btnSent} aria-hidden>{t('block.triggered')}</span>}
-      </button>
-      {/* Live-region sibling: button content is atomic to screen readers, so
-       * the confirmation announces from a hidden status region. */}
-      <span className={css.visuallyHidden} role="status">{sent ? t('block.triggeredPlain') : ''}</span>
-    </>
+    <div className={`${css.btnActionWrap}${fullWidth ? ` ${css.btnActionWrapFull}` : ''}`}>
+      {button}
+      <span className={css.visuallyHidden} role="status" aria-live="polite">{statusText}</span>
+      <ErrorNotice message={errorMessage} retry={delivery.canRetry ? delivery.retry : undefined} />
+    </div>
   )
 }
 

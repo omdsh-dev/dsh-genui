@@ -189,11 +189,11 @@
             data-i18n-attr="aria-label:wall.tabsAria"
           >
             <span class="t-tabs-pill" aria-hidden="true"></span>
-            <a class="t-tab" href="#group-chart" aria-selected="true" data-spy-link="group-chart" data-i18n="nodes.groupChart">图表</a>
-            <a class="t-tab" href="#group-advanced" aria-selected="false" data-spy-link="group-advanced" data-i18n="nodes.groupAdvanced">高级</a>
-            <a class="t-tab" href="#group-display" aria-selected="false" data-spy-link="group-display" data-i18n="nodes.groupDisplay">展示</a>
-            <a class="t-tab" href="#group-interactive" aria-selected="false" data-spy-link="group-interactive" data-i18n="nodes.groupInteractive">交互</a>
-            <a class="t-tab" href="#group-layout" aria-selected="false" data-spy-link="group-layout" data-i18n="nodes.groupLayout">布局</a>
+            <a class="t-tab" href="#group-chart" aria-current="location" data-spy-link="group-chart" data-i18n="nodes.groupChart">图表</a>
+            <a class="t-tab" href="#group-advanced" data-spy-link="group-advanced" data-i18n="nodes.groupAdvanced">高级</a>
+            <a class="t-tab" href="#group-display" data-spy-link="group-display" data-i18n="nodes.groupDisplay">展示</a>
+            <a class="t-tab" href="#group-interactive" data-spy-link="group-interactive" data-i18n="nodes.groupInteractive">交互</a>
+            <a class="t-tab" href="#group-layout" data-spy-link="group-layout" data-i18n="nodes.groupLayout">布局</a>
           </nav>
 
           <div class="dock__right">
@@ -242,9 +242,12 @@
                   <span class="t-tabs-pill" aria-hidden="true"></span>
                   <button
                     type="button"
+                    id="tab-inline-idea"
                     class="t-tab"
                     role="tab"
                     aria-selected="true"
+                    aria-controls="panel-inline-compose"
+                    tabindex="0"
                     data-inline-mode="idea"
                     data-i18n="community.modeIdea"
                   >
@@ -252,9 +255,12 @@
                   </button>
                   <button
                     type="button"
+                    id="tab-inline-issue"
                     class="t-tab"
                     role="tab"
                     aria-selected="false"
+                    aria-controls="panel-inline-compose"
+                    tabindex="-1"
                     data-inline-mode="issue"
                     data-i18n="community.modeIssue"
                   >
@@ -262,9 +268,12 @@
                   </button>
                   <button
                     type="button"
+                    id="tab-inline-discussion"
                     class="t-tab"
                     role="tab"
                     aria-selected="false"
+                    aria-controls="panel-inline-compose"
+                    tabindex="-1"
                     data-inline-mode="discussion"
                     data-i18n="community.modeDiscussion"
                   >
@@ -273,58 +282,60 @@
                 </div>
               </div>
 
-              <div class="comm-compose__copy">
-                <h3 class="comm-compose__title" data-i18n="community.title">一起把 GenUI 做得更好</h3>
-                <p class="comm-compose__lead" data-i18n="community.lead">
-                  挑一个灵感起草，或直接写下你期待的新节点、问题与真实用例。
-                </p>
-              </div>
+              <div id="panel-inline-compose" class="comm-compose__panel" role="tabpanel" aria-labelledby="tab-inline-idea">
+                <div class="comm-compose__copy">
+                  <h3 class="comm-compose__title" data-i18n="community.title">一起把 GenUI 做得更好</h3>
+                  <p class="comm-compose__lead" data-i18n="community.lead">
+                    挑一个灵感起草，或直接写下你期待的新节点、问题与真实用例。
+                  </p>
+                </div>
 
-              <div class="seed-row" data-inline-seeds>
-                <button type="button" class="seed-pill" data-seed-idea="kanban" data-i18n="community.seedKanban">
-                  + 看板 Kanban
-                </button>
-                <button type="button" class="seed-pill" data-seed-idea="mindmap" data-i18n="community.seedMindmap">
-                  + 脑图 Mindmap
-                </button>
-                <button type="button" class="seed-pill" data-seed-idea="waveform" data-i18n="community.seedWaveform">
-                  + 音频波形 Waveform
-                </button>
-              </div>
+                <div class="seed-row" data-inline-seeds>
+                  <button type="button" class="seed-pill" aria-pressed="false" data-seed-idea="kanban" data-i18n="community.seedKanban">
+                    + 看板 Kanban
+                  </button>
+                  <button type="button" class="seed-pill" aria-pressed="false" data-seed-idea="mindmap" data-i18n="community.seedMindmap">
+                    + 脑图 Mindmap
+                  </button>
+                  <button type="button" class="seed-pill" aria-pressed="false" data-seed-idea="waveform" data-i18n="community.seedWaveform">
+                    + 音频波形 Waveform
+                  </button>
+                </div>
 
-              <form class="comm-input-bar" data-inline-form>
-                <input
-                  type="text"
-                  class="comm-input"
-                  data-inline-title
-                  placeholder="输入想要的新组件构想，回车继续编辑..."
-                  aria-label="输入反馈或新组件构想"
-                  data-i18n-attr="placeholder:community.inputPlaceholder,aria-label:community.inputAria"
-                />
-                <button type="submit" class="btn-solid comm-submit" data-inline-launch data-i18n="community.continueBtn">
-                  继续编辑 ↗
-                </button>
-              </form>
+                <form class="comm-input-bar" data-inline-form>
+                  <input
+                    type="text"
+                    class="comm-input"
+                    data-inline-title
+                    placeholder="输入想要的新组件构想，回车继续编辑..."
+                    aria-label="输入反馈或新组件构想"
+                    data-i18n-attr="placeholder:community.inputPlaceholder,aria-label:community.inputAria"
+                  />
+                  <button type="submit" class="btn-solid comm-submit" data-inline-launch data-i18n="community.continueBtn">
+                    继续编辑 ↗
+                  </button>
+                </form>
 
-              <div class="comm-meta-row">
-                <span class="comm-meta-hint" data-i18n="community.attachHint">
-                  支持在下一步附带 dsh-ui 源码、版本号与当前主题
-                </span>
-                <div class="comm-ext-links">
-                  <a
-                    href="https://github.com/omdsh-dev/dsh-genui/discussions"
-                    target="_blank"
-                    rel="noopener"
-                    data-i18n="community.discussionsLink"
-                    >Discussions ↗</a
-                  >
-                  <a
-                    href="https://github.com/omdsh-dev/dsh-genui/issues"
-                    target="_blank"
-                    rel="noopener"
-                    data-i18n="community.issuesLink"
-                    >全部 Issues ↗</a
-                  >
+                <div class="comm-meta-row">
+                  <span class="comm-meta-hint" data-i18n="community.attachHint">
+                    支持在下一步附带 dsh-ui 源码、版本号与当前主题
+                  </span>
+                  <div class="comm-ext-links">
+                    <a
+                      href="https://github.com/omdsh-dev/dsh-genui/discussions"
+                      target="_blank"
+                      rel="noopener"
+                      data-i18n="community.discussionsLink"
+                      >Discussions ↗</a
+                    >
+                    <a
+                      href="https://github.com/omdsh-dev/dsh-genui/issues"
+                      target="_blank"
+                      rel="noopener"
+                      data-i18n="community.issuesLink"
+                      >全部 Issues ↗</a
+                    >
+                  </div>
                 </div>
               </div>
             </div>
@@ -339,11 +350,29 @@
                   data-sliding-tabs
                 >
                   <span class="t-tabs-pill" aria-hidden="true"></span>
-                  <button type="button" class="t-tab" role="tab" aria-selected="true" data-pulse-tab="issues">
+                  <button
+                    type="button"
+                    id="tab-pulse-issues"
+                    class="t-tab"
+                    role="tab"
+                    aria-selected="true"
+                    aria-controls="panel-pulse-issues"
+                    tabindex="0"
+                    data-pulse-tab="issues"
+                  >
                     <span data-i18n="community.tabIssues">Open Issues</span>
                     <span class="comm-tab-count mono" data-issues-count>7</span>
                   </button>
-                  <button type="button" class="t-tab" role="tab" aria-selected="false" data-pulse-tab="releases">
+                  <button
+                    type="button"
+                    id="tab-pulse-releases"
+                    class="t-tab"
+                    role="tab"
+                    aria-selected="false"
+                    aria-controls="panel-pulse-releases"
+                    tabindex="-1"
+                    data-pulse-tab="releases"
+                  >
                     <span data-i18n="community.tabReleases">版本记录</span>
                     <span class="comm-tab-count mono" data-releases-count>3</span>
                   </button>
@@ -351,8 +380,8 @@
               </div>
 
               <div class="comm-pulse__body">
-                <div class="comm-pulse__list" data-inline-issues role="tabpanel"></div>
-                <div class="comm-pulse__list" data-inline-releases role="tabpanel" hidden></div>
+                <div id="panel-pulse-issues" class="comm-pulse__list" data-inline-issues role="tabpanel" aria-labelledby="tab-pulse-issues"></div>
+                <div id="panel-pulse-releases" class="comm-pulse__list" data-inline-releases role="tabpanel" aria-labelledby="tab-pulse-releases" hidden></div>
               </div>
 
               <div class="comm-pane__foot">
@@ -399,8 +428,11 @@
     <aside
       class="drawer"
       data-community-drawer
+      role="dialog"
+      aria-modal="true"
       aria-hidden="true"
       aria-labelledby="drawer-title"
+      inert
     >
       <header class="drawer__head">
         <div class="drawer__head-title">
@@ -467,21 +499,21 @@
         <header class="modal__head">
           <h2 id="modal-heading" class="sr-only" data-i18n="modal.srTitle">提交反馈或想法</h2>
           <div class="modal__modes" role="tablist" aria-label="反馈类型" data-i18n-attr="aria-label:modal.modesAria">
-            <button type="button" class="modal__mode is-active" role="tab" aria-selected="true" data-modal-mode="issue" data-i18n="modal.modeIssue">提交 Issue</button>
-            <button type="button" class="modal__mode" role="tab" aria-selected="false" data-modal-mode="discussion" data-i18n="modal.modeDiscussion">发起 Discussion</button>
-            <button type="button" class="modal__mode" role="tab" aria-selected="false" data-modal-mode="idea" data-i18n="modal.modeIdea">提出新想法</button>
+            <button type="button" id="tab-modal-issue" class="modal__mode is-active" role="tab" aria-selected="true" aria-controls="panel-modal-compose" tabindex="0" data-modal-mode="issue" data-i18n="modal.modeIssue">提交 Issue</button>
+            <button type="button" id="tab-modal-discussion" class="modal__mode" role="tab" aria-selected="false" aria-controls="panel-modal-compose" tabindex="-1" data-modal-mode="discussion" data-i18n="modal.modeDiscussion">发起 Discussion</button>
+            <button type="button" id="tab-modal-idea" class="modal__mode" role="tab" aria-selected="false" aria-controls="panel-modal-compose" tabindex="-1" data-modal-mode="idea" data-i18n="modal.modeIdea">提出新想法</button>
           </div>
           <button type="button" class="modal__close" data-modal-close aria-label="关闭弹窗" data-i18n-attr="aria-label:modal.closeAria">×</button>
         </header>
 
-        <div class="modal__body">
+        <div id="panel-modal-compose" class="modal__body" role="tabpanel" aria-labelledby="tab-modal-issue">
           <div class="modal__field" data-modal-category-field hidden>
             <span class="modal__label" data-i18n="modal.categoryLabel">Discussion 分类</span>
             <div class="modal__cats">
-              <button type="button" class="modal__cat" data-modal-cat="ideas" data-i18n="modal.catIdeas">Ideas</button>
-              <button type="button" class="modal__cat" data-modal-cat="general" data-i18n="modal.catGeneral">General</button>
-              <button type="button" class="modal__cat" data-modal-cat="show-and-tell" data-i18n="modal.catShow">Show and tell</button>
-              <button type="button" class="modal__cat" data-modal-cat="q-a" data-i18n="modal.catQa">Q&amp;A</button>
+              <button type="button" class="modal__cat" aria-pressed="false" data-modal-cat="ideas" data-i18n="modal.catIdeas">Ideas</button>
+              <button type="button" class="modal__cat" aria-pressed="false" data-modal-cat="general" data-i18n="modal.catGeneral">General</button>
+              <button type="button" class="modal__cat" aria-pressed="false" data-modal-cat="show-and-tell" data-i18n="modal.catShow">Show and tell</button>
+              <button type="button" class="modal__cat" aria-pressed="false" data-modal-cat="q-a" data-i18n="modal.catQa">Q&amp;A</button>
             </div>
           </div>
 
@@ -546,6 +578,8 @@
         </footer>
       </div>
     </dialog>
+
+    <div class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-live-status></div>
 
     <script src="assets/js/site.js" defer></script>
     <script src="assets/js/genui-bridge.js" defer></script>
