@@ -211,7 +211,6 @@ function GanttEventItem({ event, group, axis, onAction }: {
       {event.milestone ? (
         <button
           {...getReferenceProps({
-            'aria-label': ariaLabel,
             'aria-expanded': canSend ? undefined : open,
             onClick: canSend ? () => {
               setOpen(false)
@@ -236,6 +235,7 @@ function GanttEventItem({ event, group, axis, onAction }: {
           <span className={css.milestoneLabel} data-side={nearEnd ? 'start' : 'end'}>
             {event.hint || timeText}
           </span>
+          <span className={css.srOnly}>{`, ${ariaLabel}`}</span>
         </button>
       ) : (
         <button
@@ -542,7 +542,6 @@ export function GanttNode({ node, onAction }: { node: GenuiGantt; onAction: Acti
                           type="button"
                           className={css.groupToggle}
                           aria-expanded={!isCollapsed}
-                          aria-label={t('block.gantt.toggleGroup', { group: row.group })}
                           onClick={() => toggleGroup(index)}
                         >
                           <svg
@@ -563,7 +562,9 @@ export function GanttNode({ node, onAction }: { node: GenuiGantt; onAction: Acti
                             />
                           </svg>
                           <span className={css.groupName}>{row.group}</span>
+                          {' '}
                           <span className={css.groupCount}>{row.items.length}</span>
+                          <span className={css.srOnly}>{`, ${t('block.gantt.toggleGroup', { group: row.group })}`}</span>
                         </button>
                       </div>
                       {hasCustomAxis ? (

@@ -41,15 +41,25 @@
   transition: background var(--dsl-g-dur-fast), color var(--dsl-g-dur-fast);
 }
 
+.option:hover:not([data-selected]) {
+  background: var(--dsl-g-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.option:active {
+  transform: var(--dsl-g-active-press, translateY(1px));
+}
+
 .option[data-selected] {
   background: color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint), var(--dsl-g-surface));
   color: var(--dsw-alias-label-primary);
   font-weight: 600;
 }
 
-.option:focus-within {
-  outline: 2px solid var(--dsl-g-accent);
+.option:has(:focus-visible) {
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
   outline-offset: 1px;
+  box-shadow: 0 0 0 1px var(--a11y-focus-inner, #fff);
 }
 
 .radio {
@@ -59,7 +69,13 @@
   opacity: 0;
 }
 
-@media (max-width: 480px) {
+@container (max-width: 480px) {
   .options { align-self: stretch; }
   .option { flex: 1 1 auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .option {
+    transition: none;
+  }
 }

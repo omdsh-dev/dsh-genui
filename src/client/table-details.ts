@@ -76,12 +76,16 @@ export function isTableGroupHeaderRow(row: unknown, types: unknown): boolean {
     && row.slice(1).every(cell => String(cell ?? '').trim() === '')
 }
 
-/** 判断详情索引对应的行是否可展开并显示。 */
-export function isTableDetailReachable(table: TableDetailSource, rowIndex: number): boolean {
-  const rows = tableRowsForDetails(table)
+/** 基于已修复的行数组判断详情索引对应的行是否可展开并显示。 */
+export function isTableRowDetailReachable(rows: readonly unknown[], rowIndex: number, types?: unknown): boolean {
   return rowIndex >= 0
     && rowIndex < rows.length
-    && !isTableGroupHeaderRow(rows[rowIndex], table.types)
+    && !isTableGroupHeaderRow(rows[rowIndex], types)
+}
+
+/** 判断详情索引对应的行是否可展开并显示。 */
+export function isTableDetailReachable(table: TableDetailSource, rowIndex: number): boolean {
+  return isTableRowDetailReachable(tableRowsForDetails(table), rowIndex, table.types)
 }
 
 /** 按照 guard 接受的 object alias 规则修复 table 列。 */

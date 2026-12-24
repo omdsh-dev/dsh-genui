@@ -11,7 +11,7 @@ export const CLIENT_METRICS = new Set([
   'fence.inline', 'fence.panel', 'fence.invalid_json', 'fence.invalid_spec', 'fence.trailing',
   'fence.syntax_recovered', 'fence.partial', 'fence.warning',
   'card.inline', 'card.tool', 'card.sidechat', 'card.viewed', 'card.interacted', 'render.error',
-  'panel.replace', 'panel.append', 'panel.rejected', 'panel.shown', 'panel.expand', 'panel.collapse',
+  'panel.replace', 'panel.append', 'panel.patch', 'panel.rejected', 'panel.shown', 'panel.expand', 'panel.collapse',
   'panel.clear', 'panel.command', 'panel.instruction', 'template.open', 'template.insert',
   'achievements.open', 'settings.saved', 'settings.failed',
   'action.inline', 'action.sidechat', 'action.panel', 'action.sent', 'action.failed', 'action.unavailable',

@@ -292,7 +292,7 @@ function renderNodeBody(
   if (depth > GENUI_LIMITS.maxDepth) return null
 
   switch (node.type) {
-    case 'map': return <MapNode key={JSON.stringify([path, node.id, answers?.round ?? 0])} node={node} answers={answers} />
+    case 'map': return <MapNode key={JSON.stringify([path, answers?.round ?? 0])} node={node} answers={answers} />
     case 'text': {
       const size = node.size ?? 'body'
       // `align` is canonical; legacy `center: true` maps to the center class.
@@ -334,8 +334,14 @@ function renderNodeBody(
       )
     }
     case 'grid': {
+      const pairedStats = node.cols === 2 && node.items.every(item => item.type === 'stat' && (item.span ?? 1) === 1)
       return (
-        <div key={key} className={css.grid} style={{ gridTemplateColumns: `repeat(${Math.max(1, node.cols)}, minmax(0, 1fr))` }}>
+        <div
+          key={key}
+          className={css.grid}
+          data-stat-pairs={pairedStats || undefined}
+          style={{ gridTemplateColumns: `repeat(${Math.max(1, node.cols)}, minmax(0, 1fr))` }}
+        >
           {/* `span` is the bento primitive: a child can occupy several columns,
               so one wide hero card can sit next to two narrow ones. */}
           {node.items.map((c, i) => {
@@ -640,7 +646,7 @@ function renderNodeBody(
     case 'code': return <CodeNode key={key} node={node} />
     case 'radio': return <RadioNode key={JSON.stringify([path, node.group, answers?.round ?? 0])} node={node} onAction={onAction} answers={answers} />
     case 'submit': return <SubmitNode key={key} node={node} onAction={onAction} answers={answers} />
-    case 'switch': return <SwitchNode key={key} node={node} onAction={onAction} />
+    case 'switch': return <SwitchNode key={node.id !== undefined ? JSON.stringify([path, node.id]) : key} node={node} onAction={onAction} answers={answers} />
     case 'slider': return <SliderNode key={JSON.stringify([path, node.id])} node={node} onAction={onAction} answers={answers} />
     case 'textarea': return <TextareaNode key={JSON.stringify([path, node.id])} node={node} onAction={onAction} answers={answers} />
     case 'accordion': return <AccordionNode key={key} node={node} onAction={onAction} depth={depth + 1} answers={answers} path={path} />
