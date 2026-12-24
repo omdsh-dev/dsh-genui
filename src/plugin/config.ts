@@ -40,7 +40,7 @@ import {
   type MermaidHeightMode,
   type MermaidOverflowMode,
 } from '../shared/mermaid-size.ts'
-import { DEFAULT_QR_SCAN_TTL_MS } from './qr-scan.ts'
+import { DEFAULT_QR_SCAN_TTL_MS } from '../shared/qr-config.ts'
 import { DEFAULT_SKILL_MODE, SKILL_MODES, type SkillMode } from '../shared/skill-mode.ts'
 
 /**

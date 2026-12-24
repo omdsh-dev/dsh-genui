@@ -8,14 +8,16 @@
  * "已提交" and keeps the rows editable instead of pretending completion.
  * @module @changfenhuang/dsh-genui/client/blocks/choices
  */
-import { useCallback, useId, useMemo, useState, type ReactNode } from 'react'
+import { ErrorNotice } from '../ErrorNotice.tsx'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { useGenuiAction } from '../action-context.ts'
+import { useGenuiAction, type GenuiActionHandler } from '../action-context.ts'
 import { renderInline } from '../inline.ts'
 import { useT } from '../i18n/index.ts'
 import type { GenuiChoices } from '../spec.ts'
 import { isGroupedMultiChoice } from '../submission-registry.ts'
 import type { AnswersState } from './state.ts'
+import { useActionDelivery } from './use-action-delivery.ts'
 import css from './choices.module.css'
 
 /** Cap matches the guard: more than eight options is a table, not a choice. */
@@ -23,7 +25,7 @@ const MAX_OPTIONS = 8
 
 export function ChoicesNode({ node, onAction, answers }: {
   node: GenuiChoices
-  onAction?: ((action: string, payload: Record<string, unknown>) => void) | undefined
+  onAction?: GenuiActionHandler | undefined
   answers?: AnswersState | undefined
 }): ReactNode {
   const t = useT()
@@ -33,17 +35,25 @@ export function ChoicesNode({ node, onAction, answers }: {
   const group = node.group
   const grouped = group !== undefined && answers !== undefined
   const localOnly = !grouped && (node.action === undefined || node.action.trim() === '')
-  const locked = grouped && answers.locked
+  const delivery = useActionDelivery()
+  const locked = (grouped && answers.locked) || delivery.sending
   const single = node.mode !== 'multi' || (group !== undefined && !isGroupedMultiChoice(node))
   const max = single ? 1 : Math.max(1, Math.min(node.max ?? node.items.length, node.items.length))
   const items = useMemo(() => node.items.slice(0, MAX_OPTIONS), [node.items])
   const [localSelected, setLocalSelected] = useState<readonly string[]>([])
-  const [submitted, setSubmitted] = useState(false)
   const recorded = grouped && Object.hasOwn(answers.answers, group) ? answers.answers[group] : undefined
   const groupedMulti = grouped && Object.hasOwn(answers.multiAnswers, group) ? answers.multiAnswers[group] : undefined
   const selected: readonly string[] = !grouped
-    ? localSelected
+    ? localSelected.filter(label => items.some(item => item.label === label && !item.disabled)).slice(0, max)
     : single ? (recorded === undefined ? [] : [recorded]) : groupedMulti ?? []
+
+  const signature = JSON.stringify([node.action, node.prompt, node.title, selected])
+  const previous = useRef(signature)
+  useEffect(() => {
+    if (signature !== previous.current) delivery.reset()
+    previous.current = signature
+    if (!grouped && selected.length !== localSelected.length) setLocalSelected(selected)
+  }, [signature, delivery.reset, grouped, localSelected, selected])
 
   const toggle = useCallback((label: string): void => {
     if (locked) return
@@ -52,25 +62,26 @@ export function ChoicesNode({ node, onAction, answers }: {
       else answers.setMultiAnswer(group, label, !selected.includes(label))
       return
     }
-    // Editing after submit is allowed and clears the "已提交" line: the model
-    // worked on the previous answer, so leaving it up would be a lie.
-    setSubmitted(false)
+    // Editing after submit or failure clears the previous status line: the
+    // model acted on the previous answer, so leaving it up would be a lie.
+    delivery.reset()
     setLocalSelected(previous => {
       if (previous.includes(label)) return previous.filter(item => item !== label)
       if (single) return [label]
       if (previous.length >= max) return previous
       return [...previous, label]
     })
-  }, [answers, group, grouped, locked, max, selected, single])
+  }, [answers, delivery, group, grouped, locked, max, selected, single])
 
   const submit = (): void => {
-    if (selected.length === 0 || node.action === undefined || node.action.trim() === '') return
-    setSubmitted(true)
-    send?.(node.action, {
+    if (delivery.sending || selected.length === 0 || node.action === undefined || node.action.trim() === '') return
+    const action = node.action
+    const payload = {
       question: node.prompt ?? node.title ?? '',
       selected: [...selected],
       mode: single ? 'single' : 'multi',
-    })
+    }
+    delivery.dispatch(() => send?.(action, payload))
   }
 
   const hint = single
@@ -78,6 +89,14 @@ export function ChoicesNode({ node, onAction, answers }: {
     : node.max !== undefined
       ? t('block.choices.maxHint', { max: String(max) })
       : t('block.choices.multiHint')
+
+  const errorMessage = delivery.phase === 'unavailable'
+    ? t('block.action.unavailable')
+    : delivery.phase === 'failed'
+      ? (delivery.error !== undefined
+        ? t('block.action.failedWithReason', { reason: delivery.error })
+        : t('block.action.failed'))
+      : null
 
   return (
     <section className={css.choices} data-genui-choices data-choice-mode={single ? 'single' : 'multi'} aria-labelledby={`${name}-title`}>
@@ -87,7 +106,8 @@ export function ChoicesNode({ node, onAction, answers }: {
       <div className={css.list} role={single ? 'radiogroup' : 'group'} aria-labelledby={`${name}-title`}>
         {items.map((item, index) => {
           const active = selected.includes(item.label)
-          const unavailable = item.disabled === true || locked
+          const itemDisabled = item.disabled === true
+          const unavailable = itemDisabled || locked
           return (
             <label
               key={`${index}-${item.label}`}
@@ -107,10 +127,10 @@ export function ChoicesNode({ node, onAction, answers }: {
                 <span className={css.labelLine}>
                   <span className={css.label}>{renderInline(item.label)}</span>
                   {item.recommended === true && <span className={css.recommended}>{t('block.choices.recommended')}</span>}
-                  {unavailable && <span className={css.unavailable}>{t('block.choices.unavailable')}</span>}
+                  {itemDisabled && <span className={css.unavailable}>{t('block.choices.unavailable')}</span>}
                 </span>
-                {(unavailable ? item.reason : item.hint) !== undefined && (
-                  <span className={css.hint}>{renderInline(unavailable ? item.reason! : item.hint!)}</span>
+                {(itemDisabled ? item.reason : item.hint) !== undefined && (
+                  <span className={css.hint}>{renderInline(itemDisabled ? item.reason! : item.hint!)}</span>
                 )}
               </span>
               {item.meta !== undefined && <span className={css.meta}>{renderInline(item.meta)}</span>}
@@ -124,23 +144,29 @@ export function ChoicesNode({ node, onAction, answers }: {
           <button
             type="button"
             className={css.submit}
-            disabled={selected.length === 0 || localOnly}
+            disabled={delivery.sending || selected.length === 0 || localOnly}
+            aria-busy={delivery.sending || undefined}
             onClick={submit}
           >
             {node.submit}
           </button>
         )}
         <span className={css.status} role="status" aria-live="polite">
-          {submitted
-            ? (node.action === undefined || node.action === ''
-              // Older fences can still carry a submit with no action: say what
-              // actually happened instead of claiming a delivery that never was.
-              ? t('block.choices.localOnly')
-              : t('block.choices.sent'))
-            : selected.length === 0
-              ? hint
-              : `${t('block.choices.count', { count: String(selected.length) })} · ${hint}`}
+          {delivery.sending
+            ? t('block.action.sending')
+            : delivery.phase === 'sent'
+              ? (node.action === undefined || node.action === ''
+                // Older fences can still carry a submit with no action: say what
+                // actually happened instead of claiming a delivery that never was.
+                ? t('block.choices.localOnly')
+                : t('block.choices.sent'))
+              : selected.length === 0
+                ? hint
+                : `${t('block.choices.count', { count: String(selected.length) })} · ${hint}`}
         </span>
+        {errorMessage !== null && (
+          <ErrorNotice message={errorMessage} retry={delivery.canRetry ? delivery.retry : undefined} />
+        )}
         {localOnly && (
           <span className={css.localWarning} role="note">{t('block.choices.noAction')}</span>
         )}

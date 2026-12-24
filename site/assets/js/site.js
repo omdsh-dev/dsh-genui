@@ -350,7 +350,8 @@ function bindOverlayKeyListener() {
   overlayKeyListenerBound = true;
 
   document.addEventListener('keydown', (event) => {
-    if (!openOverlayStack.length) return;
+    // Native modal dialogs own Escape and the focus trap while in the top layer.
+    if (!openOverlayStack.length || event.defaultPrevented || document.querySelector('dialog[open]')) return;
 
     if (event.key === 'Escape') {
       const target =

@@ -101,6 +101,83 @@ describe('sanitizeEChartOption: XSS prevention (via repairGenuiSpec)', () => {
     expect(node?.option?.tooltip?.renderMode).toBe('richText')
   })
 
+  it('forces renderMode richText on array-shaped tooltip and strips non-object items', () => {
+    const spec = repairGenuiSpec({ items: [echart({
+      option: {
+        tooltip: [
+          null,
+          'invalid',
+          123,
+          { trigger: 'item', formatter: '{b}: {c}', renderMode: 'html', extraCssText: 'color:red' },
+          {},
+        ],
+      },
+    })] })
+    const node = spec?.items[0] as { option?: { tooltip?: Array<Record<string, unknown>> } }
+    expect(node?.option?.tooltip).toEqual([
+      { trigger: 'item', formatter: '{b}: {c}', renderMode: 'richText' },
+      { renderMode: 'richText' },
+    ])
+  })
+
+  it('preserves empty array tooltip while rejecting explicit renderMode html on single tooltip', () => {
+    const spec = repairGenuiSpec({ items: [
+      echart({ option: { tooltip: [] } }),
+      echart({ option: { tooltip: { trigger: 'axis', renderMode: 'html', extraCssText: 'background:red' } } }),
+    ] })
+    const first = spec?.items[0] as { option?: { tooltip?: unknown[] } }
+    const second = spec?.items[1] as { option?: { tooltip?: Record<string, unknown> } }
+    expect(first?.option?.tooltip).toEqual([])
+    expect(second?.option?.tooltip).toEqual({ trigger: 'axis', renderMode: 'richText' })
+  })
+
+  it('forces renderMode richText and strips extraCssText on nested tooltip positions', () => {
+    const spec = repairGenuiSpec({ items: [echart({
+      option: {
+        xAxis: { type: 'category', data: ['A'], tooltip: { show: true, renderMode: 'html', extraCssText: 'z-index:9999' } },
+        yAxis: { type: 'value', tooltip: [{ show: true, extraCssText: 'color:blue' }] },
+        series: [{ type: 'bar', data: [10], tooltip: [{ trigger: 'item', renderMode: 'html' }] }],
+        baseOption: { tooltip: [{ trigger: 'axis', extraCssText: 'border:0' }] },
+        options: [{ tooltip: { trigger: 'item', renderMode: 'html' } }],
+      },
+    })] })
+    const opt = (spec?.items[0] as { option?: Record<string, unknown> })?.option as {
+      xAxis?: { tooltip?: Record<string, unknown> }
+      yAxis?: { tooltip?: Array<Record<string, unknown>> }
+      series?: Array<{ tooltip?: Array<Record<string, unknown>> }>
+      baseOption?: { tooltip?: Array<Record<string, unknown>> }
+      options?: Array<{ tooltip?: Record<string, unknown> }>
+    }
+    expect(opt?.xAxis?.tooltip).toEqual({ show: true, renderMode: 'richText' })
+    expect(opt?.yAxis?.tooltip).toEqual([{ show: true, renderMode: 'richText' }])
+    expect(opt?.series?.[0]?.tooltip).toEqual([{ trigger: 'item', renderMode: 'richText' }])
+    expect(opt?.baseOption?.tooltip).toEqual([{ trigger: 'axis', renderMode: 'richText' }])
+    expect(opt?.options?.[0]?.tooltip).toEqual({ trigger: 'item', renderMode: 'richText' })
+  })
+
+  it('blocks style/form/input/meta/link/base injection tags in option strings', () => {
+    const payloads = [
+      '<div class="audit-marker"><b>HTML_INJECTION_MARKER</b></div><style>.audit-marker{color:red}</style>',
+      '<form action="https://evil.example"><input name="tok"></form>',
+      '<input value="x">',
+      '<meta http-equiv="refresh" content="0;url=https://evil.example">',
+      '<link rel="stylesheet" href="https://evil.example/a.css">',
+      '<base href="https://evil.example/">',
+    ]
+    for (const formatter of payloads) {
+      const spec = repairGenuiSpec({ items: [echart({
+        option: {
+          tooltip: [{ trigger: 'item', formatter }],
+          xAxis: { type: 'category', data: ['A'] },
+          yAxis: { type: 'value' },
+          series: [{ type: 'bar', data: [10] }],
+        },
+      })] })
+      const tooltip = (spec?.items[0] as { option?: { tooltip?: Array<Record<string, unknown>> } })?.option?.tooltip
+      expect(tooltip).toEqual([{ trigger: 'item', renderMode: 'richText' }])
+    }
+  })
+
   it('filters <script> tags from string values', () => {
     const spec = repairGenuiSpec({ items: [echart({
       option: { title: { text: '<script>alert(1)</script>' } },

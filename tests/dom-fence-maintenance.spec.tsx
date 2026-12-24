@@ -362,3 +362,20 @@ it('invalidates an existing source-backed diagnostic on a session notification',
     expect(failed.block.hasAttribute('data-genui-rendered')).toBe(false)
   } finally { dispose() }
 })
+
+it('does not poll document.querySelectorAll while idle with a mounted [data-chat-flow] root (600ms)', async () => {
+  const transcript = document.createElement('div')
+  transcript.setAttribute('data-chat-flow', '')
+  const f = fixture(1)
+  transcript.append(f.row)
+  document.body.append(transcript)
+  const dispose = installDomFenceRenderer(context(), () => {})
+  try {
+    await until(() => replacement(f)?.textContent?.includes('synthetic-1') === true)
+    await tick(60)
+    const queries = vi.spyOn(document, 'querySelectorAll')
+    // 持续空载 600ms（原 200ms 轮询周期的 3 倍），必须零全文档查询。
+    await tick(600)
+    expect(queries).not.toHaveBeenCalled()
+  } finally { dispose() }
+})
