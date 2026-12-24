@@ -144,7 +144,8 @@ describe('gantt', () => {
     const mondayGroup = screen.getByRole('group', { name: '周一' })
     // 1-item expanded group omits redundant summary bracket; collapses show it
     expect(mondayGroup.querySelector('[class*="summaryBracket"]')).toBeNull()
-    const mondayToggle = within(mondayGroup).getByRole('button', { name: t('block.gantt.toggleGroup', { group: '周一' }) })
+    // WCAG 2.5.3: group toggle derives its accessible name from visible text + .srOnly context.
+    const mondayToggle = within(mondayGroup).getByRole('button', { name: new RegExp(t('block.gantt.toggleGroup', { group: '周一' })) })
     fireEvent.click(mondayToggle)
     expect(mondayGroup.querySelector('[class*="summaryBracket"]')).not.toBeNull()
     fireEvent.click(mondayToggle)
@@ -205,7 +206,8 @@ describe('gantt', () => {
     expect(coreGroup.querySelector('[class*="summaryBracket"]')).not.toBeNull()
     const apiBar = eventButton(/^API Freeze/)
     const qaBar = eventButton(/^QA Pass/)
-    const launch = eventButton(/^GA Launch/)
+    // WCAG 2.5.3: milestone button derives its accessible name from visible date/hint + .srOnly full context.
+    const launch = eventButton(/GA Launch/)
     expect(apiBar.style.getPropertyValue('--start')).toBe('0%')
     expect(apiBar.style.getPropertyValue('--length')).toBe('40%')
     expect(apiBar.textContent).toContain('✓')
@@ -213,9 +215,9 @@ describe('gantt', () => {
     expect(qaBar.style.getPropertyValue('--length')).toBe('20%')
     expect(qaBar.getAttribute('data-partial-progress')).toBe('')
     expect(launch.style.getPropertyValue('--start')).toBe('80%')
-    expect(launch.getAttribute('aria-label')).toContain(t('block.gantt.milestone'))
+    expect(launch.textContent).toContain(t('block.gantt.milestone'))
 
-    const toggle = screen.getByRole('button', { name: t('block.gantt.toggleGroup', { group: 'Core' }) })
+    const toggle = screen.getByRole('button', { name: new RegExp(t('block.gantt.toggleGroup', { group: 'Core' })) })
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     fireEvent.click(toggle)
     expect(toggle.getAttribute('aria-expanded')).toBe('false')

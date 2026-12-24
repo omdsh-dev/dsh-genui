@@ -210,6 +210,10 @@ try {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
   await send('Page.enable', {}, sessionId)
+  await send('Page.bringToFront', {}, sessionId)
+  // Headless Chromium can keep a second target unfocused even after
+  // bringToFront. Keep native fullscreen requests tied to the active test page.
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId)
   await send('Runtime.enable', {}, sessionId)
   await send('LayerTree.enable', {}, sessionId)
   let layers = []
@@ -305,7 +309,7 @@ try {
   const opened = await evaluate(sessionId, `(() => {
     const d = document.querySelector('dialog');
     const s = document.querySelector('[data-genui-mermaid-surface]');
-    return { modal: d.matches(':modal'), open: d.open, focus: document.activeElement?.getAttribute('aria-label'), svgCount: d.querySelectorAll('svg').length, transform: s?.style.transform, willChange: s && getComputedStyle(s).willChange, renderCount: window.renderCount, closedby: d.getAttribute('closedby') };
+    return { modal: d.matches(':modal'), open: d.open, focus: document.activeElement?.getAttribute('aria-label'), svgCount: s?.querySelectorAll('svg').length, transform: s?.style.transform, willChange: s && getComputedStyle(s).willChange, renderCount: window.renderCount, closedby: d.getAttribute('closedby') };
   })()`)
   report.opened = opened
   const geom = await evaluate(sessionId, `(() => {
@@ -331,6 +335,17 @@ try {
   const staleSurfaceLayers = () => layers.filter(l => l.drawsContent && l.width > 0 && l.width < 1000).map(l => ({ id: l.layerId, width: l.width, height: l.height, paintCount: l.paintCount }))
   const layersAtOpen = staleSurfaceLayers()
   check('打开时 surface 未被单独栅格化为小纹理层', layersAtOpen.length === 0, layersAtOpen)
+  // Pan and zoom are disclosed on demand. Only the preview SVG should count
+  // towards the render assertions, never icons in the surrounding toolbar.
+  const toolbarLabels = fullscreen => [
+    '向左平移', '向上平移', '向下平移', '向右平移', '缩小', '放大', '重置',
+    '导出 SVG', '导出 PNG', fullscreen ? '退出全屏' : '全屏查看', '关闭图表预览',
+  ].join(',')
+  const toggleControls = async () => {
+    const summary = await rectOf(sessionId, 'dialog[open] details > summary')
+    await mouse(sessionId, 'mousePressed', summary.x, summary.y)
+    await mouse(sessionId, 'mouseReleased', summary.x, summary.y)
+  }
   const windowLayout = await evaluate(sessionId, `(() => {
     const dialog = document.querySelector('dialog');
     const stage = dialog.querySelector('[data-genui-mermaid-stage]');
@@ -344,7 +359,7 @@ try {
     && windowLayout.height <= windowLayout.viewportHeight - 32
     && Math.abs(windowLayout.stageHeight - (windowLayout.viewportHeight * .72 + 2)) < 1
     && windowLayout.heading === '图表预览'
-    && windowLayout.toolbar.join(',') === '缩小,放大,重置,全屏查看,关闭图表预览'
+    && windowLayout.toolbar.join(',') === toolbarLabels(false)
     && windowLayout.hint === '滚轮缩放 · 拖拽平移 · Esc 关闭', windowLayout)
   await shot(sessionId, 'after.png')
 
@@ -384,7 +399,7 @@ try {
     && fsLayout.stageHeight > fsLayout.viewportHeight * .85
     && fsLayout.hintText === '滚轮缩放 · 拖拽平移 · Esc 退出全屏', fsLayout)
   check('全屏按钮切为「退出全屏」，工具栏顺序不变并保留焦点',
-    fsLayout.toolbar.join(',') === '缩小,放大,重置,退出全屏,关闭图表预览'
+    fsLayout.toolbar.join(',') === toolbarLabels(true)
     && fsLayout.exitText === '退出全屏' && fsLayout.focus === '退出全屏', fsLayout)
   await shot(sessionId, 'after-fullscreen.png')
 
@@ -405,6 +420,7 @@ try {
   const fsPanned = await evaluate(sessionId, `document.querySelector('[data-genui-mermaid-surface]').style.transform`)
   check('全屏下拖拽平移仍生效', /translate\(70px, 40px\)/.test(fsPanned), fsPanned)
   await shot(sessionId, 'after-fullscreen-zoom.png')
+  await toggleControls()
   const fsReset = await rectOf(sessionId, 'button[aria-label="重置"]')
   await mouse(sessionId, 'mousePressed', fsReset.x, fsReset.y)
   await mouse(sessionId, 'mouseReleased', fsReset.x, fsReset.y)
@@ -412,6 +428,7 @@ try {
   const fsResetTransform = await evaluate(sessionId, `document.querySelector('[data-genui-mermaid-surface]').style.transform`)
   check('全屏下重置回到 1 倍零位移', /scale\(1\)/.test(fsResetTransform) && /translate\(0px, 0px\)/.test(fsResetTransform), fsResetTransform)
 
+  await toggleControls()
   // Esc 在原生全屏下先退出全屏：预览保持打开、恢复普通布局、焦点留在全屏按钮。
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }, sessionId)
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }, sessionId)
@@ -431,7 +448,7 @@ try {
     afterFsEsc.open === true && afterFsEsc.fullscreen === false
     && afterFsEsc.width === Math.min(1200, afterFsEsc.viewportWidth - 32)
     && Math.abs(afterFsEsc.stageHeight - (afterFsEsc.viewportHeight * .72 + 2)) < 1
-    && afterFsEsc.toolbar.join(',') === '缩小,放大,重置,全屏查看,关闭图表预览'
+    && afterFsEsc.toolbar.join(',') === toolbarLabels(false)
     && afterFsEsc.hintText === '滚轮缩放 · 拖拽平移 · Esc 关闭'
     && afterFsEsc.focus === '全屏查看', afterFsEsc)
   await shot(sessionId, 'after-fullscreen-esc.png')
@@ -458,7 +475,7 @@ try {
   check('「退出全屏」按钮退出全屏并恢复原窗口布局',
     afterFsButton.open === true && afterFsButton.width === Math.min(1200, afterFsButton.viewportWidth - 32)
     && afterFsButton.height <= 900 - 32
-    && afterFsButton.toolbar.join(',') === '缩小,放大,重置,全屏查看,关闭图表预览'
+    && afterFsButton.toolbar.join(',') === toolbarLabels(false)
     && afterFsButton.focus === '全屏查看', afterFsButton)
 
   await evaluate(sessionId, 'window.scrollTo(0, 1200)')
@@ -503,6 +520,7 @@ try {
   await shot(sessionId, 'after-zoom.png')
 
   // 连续点 + 到 8 倍：仍是同一份 inline SVG，且放大后没有停在旧尺寸的合成层。
+  await toggleControls()
   const plus = await rectOf(sessionId, 'button[aria-label="放大"]')
   for (let i = 0; i < 10; i++) {
     await mouse(sessionId, 'mousePressed', plus.x, plus.y)
@@ -540,6 +558,7 @@ try {
   await mouse(sessionId, 'mouseReleased', reset.x, reset.y)
   await new Promise(r => setTimeout(r, 150))
   const resetTransform = await evaluate(sessionId, `document.querySelector('[data-genui-mermaid-surface]').style.transform`)
+  await toggleControls()
   report.reset = resetTransform
   check('重置回到 1 倍零位移', /scale\(1\)/.test(resetTransform) && /translate\(0px, 0px\)/.test(resetTransform), resetTransform)
 
@@ -560,7 +579,7 @@ try {
   await poll(sessionId, 'document.querySelectorAll("dialog[open]").length >= 1', 'wide dialog open')
   const wide = await evaluate(sessionId, `(() => {
     const d = [...document.querySelectorAll('dialog')].find(x => x.open);
-    const svg = d.querySelector('svg');
+    const svg = d.querySelector('[data-genui-mermaid-surface] svg');
     const r = svg.getBoundingClientRect();
     const st = d.querySelector('[data-genui-mermaid-stage]').getBoundingClientRect();
     return { svgWidth: Math.round(r.width), svgHeight: Math.round(r.height), stageWidth: Math.round(st.width), stageHeight: Math.round(st.height), renderCount: window.renderCount, scrollWidth: d.scrollWidth, clientWidth: d.clientWidth };
@@ -569,6 +588,27 @@ try {
   check('宽图初始按舞台收住，不横向溢出', wide.svgWidth <= wide.stageWidth + 2 && wide.svgHeight > 0 && wide.scrollWidth <= wide.clientWidth + 2, wide)
   check('两张图共渲染两次，弹层仍不重跑', wide.renderCount === 2, wide)
   await shot(sessionId, 'after-wide.png')
+  // At mobile widths, expanded controls must not crowd the title or push
+  // export/close outside the modal, and must leave the chart unobstructed.
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 680, deviceScaleFactor: 1, mobile: false }, sessionId)
+  await toggleControls()
+  const narrow = await evaluate(sessionId, `(() => {
+    const d = document.querySelector('dialog[open]');
+    const stage = d.querySelector('[data-genui-mermaid-stage]').getBoundingClientRect();
+    const buttons = [...d.querySelectorAll('button')].map(b => b.getBoundingClientRect());
+    const title = d.querySelector('h3');
+    return {
+      title: title.clientWidth, overflow: d.scrollWidth - d.clientWidth,
+      visible: buttons.filter(b => b.width > 0 && b.left >= stage.left && b.right <= stage.right && b.bottom <= stage.top).length
+    };
+  })()`)
+  check('320px 展开视图控件后标题仍可见，所有按钮在绘图区外可用', narrow.title > 0 && narrow.overflow === 0 && narrow.visible === toolbarLabels(false).split(',').length, narrow)
+  await shot(sessionId, 'narrow-controls.png')
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }, sessionId)
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }, sessionId)
+  check('第一次 Esc 仅收起视图菜单，焦点回到菜单入口',
+    await evaluate(sessionId, `document.activeElement?.matches('dialog[open] details:not([open]) > summary')`), narrow)
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId)
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }, sessionId)
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }, sessionId)
 
@@ -578,24 +618,24 @@ try {
     const tab = await rectOf(sessionId, `button[role="tab"][id$="-tab-${label === 'Router' ? 0 : 1}"]`)
     await mouse(sessionId, 'mousePressed', tab.x, tab.y)
     await mouse(sessionId, 'mouseReleased', tab.x, tab.y)
-    await poll(sessionId, `!!document.querySelector('[role="tabpanel"][id$="-panel-${label === 'Router' ? 0 : 1}"] [data-genui-mermaid] svg')`, label + ' inline chart')
+    await poll(sessionId, `!!document.querySelector('[role="tabpanel"][aria-labelledby$="-tab-${label === 'Router' ? 0 : 1}"] [data-genui-mermaid] svg')`, label + ' inline chart')
     // 完整展示后长图会让展开按钮落到视口外，先滚进视口再按真实坐标点击。
     const opener = await evaluate(sessionId, `(() => { const b = document.querySelector('[role="tabpanel"] button[aria-haspopup="dialog"]'); if (!b) return null; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height }; })()`)
     if (opener === null) throw new Error('element not found: [role="tabpanel"] button[aria-haspopup="dialog"]')
     await mouse(sessionId, 'mousePressed', opener.x, opener.y)
     await mouse(sessionId, 'mouseReleased', opener.x, opener.y)
-    await poll(sessionId, '!!document.querySelector(\'[role="tabpanel"] dialog[open] svg\')', label + ' preview SVG')
+    await poll(sessionId, '!!document.querySelector(\'[role="tabpanel"] dialog[open] [data-genui-mermaid-surface] svg\')', label + ' preview SVG')
     // wheel 监听在打开后的 passive effect 里注册；等一帧再发真实滚轮事件，
     // 避免极快时事件早于监听器到达而丢失（与产品逻辑无关的测试竞态）。
     await new Promise(r => setTimeout(r, 150))
     const chart = await rectOf(sessionId, '[role="tabpanel"] [data-genui-mermaid-stage]')
-    await evaluate(sessionId, 'window.previewSvg = document.querySelector(\'dialog[open] svg\')')
+    await evaluate(sessionId, 'window.previewSvg = document.querySelector(\'dialog[open] [data-genui-mermaid-surface] svg\')')
     await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: chart.x, y: chart.y, deltaX: 0, deltaY: -120, button: 'none' }, sessionId)
     await poll(sessionId, `document.querySelector('dialog[open] [data-genui-mermaid-surface]').style.transform.includes('scale(1.25)')`, label + ' wheel zoom')
-    check(`${label} 页签的滚轮缩放复用原 SVG DOM`, await evaluate(sessionId, `window.previewSvg === document.querySelector('dialog[open] svg')`), label)
+    check(`${label} 页签的滚轮缩放复用原 SVG DOM`, await evaluate(sessionId, `window.previewSvg === document.querySelector('dialog[open] [data-genui-mermaid-surface] svg')`), label)
     const result = await evaluate(sessionId, `(() => {
       const stage = document.querySelector('dialog[open] [data-genui-mermaid-stage]').getBoundingClientRect();
-      const svg = document.querySelector('dialog[open] svg').getBoundingClientRect();
+      const svg = document.querySelector('dialog[open] [data-genui-mermaid-surface] svg').getBoundingClientRect();
       const card = document.querySelector('[role="tabpanel"] [data-genui-mermaid] svg').parentElement;
       const cs = getComputedStyle(card);
       return { stageWidth: stage.width, stageHeight: stage.height, svgHeight: svg.height, inlineHeight: card.clientHeight, inlineScrollHeight: card.scrollHeight,

@@ -199,12 +199,25 @@
   text-align: right;
 }
 
+.textInput {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2));
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-2));
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+}
+
+.textInput:focus-visible,
 .number:focus-visible {
   outline: 2px solid var(--dsl-g-ring);
   outline-offset: var(--dsl-g-ring-offset);
   box-shadow: 0 0 0 var(--dsl-g-ring-offset) var(--a11y-focus-inner);
 }
 
+.textInput:disabled,
 .number:disabled {
   opacity: 0.55;
   cursor: not-allowed;

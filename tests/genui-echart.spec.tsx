@@ -323,4 +323,3 @@ describe('EChartNode: prefers-reduced-motion', () => {
     })
   })
 })
-

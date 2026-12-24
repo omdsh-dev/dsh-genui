@@ -99,11 +99,12 @@
 .menuNotice {
   max-width: 260px;
   padding: 2px 9px 6px;
-  color: var(--dsw-alias-state-error-primary, #d94848);
+  color: var(--dsl-g-ink-muted, var(--dsw-alias-label-secondary));
+  line-height: 1.5;
 }
 
-.notice {
-  color: var(--dsw-alias-label-tertiary);
+.statusOk {
+  color: var(--dsw-alias-state-success-primary, #38a169);
 }
 
 .statusError {

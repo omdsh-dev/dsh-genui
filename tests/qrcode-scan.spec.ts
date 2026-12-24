@@ -244,3 +244,41 @@ describe('qr origin helpers', () => {
     expect(requestOrigin(bad)).toBeUndefined()
   })
 })
+
+describe('qr volatile config hot-reload', () => {
+  it('picks up updated publicOrigin and qrScanTtlMs per request without mutating existing tokens', async () => {
+    let now = 10_000
+    let ttlMs = 30_000
+    let origin: string | undefined = 'https://first.example.com'
+    const store = new QrScanTokenStore(() => ttlMs, () => now)
+    const mint = createQrMintHandler({
+      store,
+      publicOrigin: () => origin,
+      deliver: async () => {},
+    })
+
+    const first = await mintToken(mint, { sessionId: 's1', message: 'm1' })
+    expect(first.url).toBe(`https://first.example.com/api/genui/qr/scan/${first.token}`)
+    expect(store.inspect(first.token)).toMatchObject({ status: 'ok', record: { expiresAt: 40_000 } })
+
+    // Live-update both publicOrigin and qrScanTtlMs.
+    origin = 'https://second.example.com/'
+    ttlMs = 120_000
+    const second = await mintToken(mint, { sessionId: 's1', message: 'm2' })
+    expect(second.url).toBe(`https://second.example.com/api/genui/qr/scan/${second.token}`)
+    expect(store.inspect(second.token)).toMatchObject({ status: 'ok', record: { expiresAt: 130_000 } })
+    // Existing token keeps its original expiresAt.
+    expect(store.inspect(first.token)).toMatchObject({ status: 'ok', record: { expiresAt: 40_000 } })
+
+    // Clearing publicOrigin falls back to request origin.
+    origin = ''
+    const fallback = await mintToken(mint, { sessionId: 's1', message: 'm3' }, { host: 'fallback.example.com:8080' })
+    expect(fallback.url).toBe(`http://fallback.example.com:8080/api/genui/qr/scan/${fallback.token}`)
+
+    // Invalid publicOrigin returns HTTP 400 JSON instead of crashing.
+    origin = 'https://bad.example.com/with-path'
+    const invalid = await call(mint, { method: 'POST', url: '/api/genui/qr/mint', body: { sessionId: 's1', message: 'm4' } })
+    expect(invalid.status).toBe(400)
+    expect(JSON.parse(invalid.body)).toMatchObject({ error: 'invalid-public-origin' })
+  })
+})

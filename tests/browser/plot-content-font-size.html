@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <link rel="stylesheet" href="../../src/client/tokens.module.css">
   <link rel="stylesheet" href="../../src/client/PlotBlock.module.css">
 </head>
 <body>
@@ -14,6 +15,8 @@
   </div>
   <pre id="results">pending</pre>
   <script>
+    // PlotBlock inherits the unified global --dsl-g-font-* scale from tokens.module.css
+    // (title 13.5px, meta 12.5px, data 12px floor) instead of its old drifted 13/12/11 copy.
     const tokenSizes = { title: 13.5, data: 12, meta: 12.5, hint: 12.5, reset: 12.5 }
     const samples = []
     for (const contentSize of [null, 10, 14, 17, 21, 22]) {

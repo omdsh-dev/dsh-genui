@@ -80,7 +80,7 @@
   height: 100%;
   min-height: 72px;
   font-size: var(--dsl-g-font-title);
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsl-g-ink-muted);
 }
 
 /* Label chip: names the side. Never hover-revealed — the pair only means
@@ -127,7 +127,7 @@
 .caption {
   font-size: var(--dsl-g-font-meta);
   line-height: 1.5;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsl-g-ink-muted);
 }
 
 .srOnly {
@@ -179,8 +179,8 @@
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: var(--dsl-g-accent);
-  color: #fff;
+  background: var(--dsl-g-accent-fill);
+  color: var(--dsl-g-ink-on-accent);
   font-size: var(--dsl-g-font-data);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
