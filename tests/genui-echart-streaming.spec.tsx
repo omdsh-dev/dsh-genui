@@ -137,6 +137,21 @@ describe('EChartNode: memo isolation & font-size probe caching', () => {
 })
 
 describe('EChartNode: safe differential setOption', () => {
+  it('honors an explicit change of range even if the zoom type stays the same', async () => {
+    const setOption = vi.fn()
+    vi.mocked(createChart).mockResolvedValue({ setOption, resize: vi.fn(), dispose: vi.fn() })
+    const node = (start: number): GenuiEChart => ({
+      type: 'echart',
+      option: { xAxis: {}, yAxis: {}, series: [{ type: 'line', data: [1, 2, 3] }], dataZoom: [{ type: 'inside', start, end: 90 }] },
+    })
+    const { rerender } = render(<EChartNode node={node(10)} />)
+    await waitFor(() => expect(setOption).toHaveBeenCalled())
+    rerender(<EChartNode node={node(45)} />)
+    expect(setOption).toHaveBeenLastCalledWith(expect.objectContaining({
+      dataZoom: [expect.objectContaining({ type: 'inside', start: 45, end: 90 })],
+    }), true)
+  })
+
   it('preserves user dataZoom and legend.selected on same-structure data append, and resets on destructive changes', async () => {
     const chart = init(null, null, { renderer: 'svg', ssr: true, width: 600, height: 300 })
     const setOption = vi.fn((option: unknown, notMerge?: boolean) => chart.setOption(option as EChartsOption, notMerge))

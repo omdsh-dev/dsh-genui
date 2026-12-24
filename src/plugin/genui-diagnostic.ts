@@ -3,9 +3,56 @@
  * @module @changfenhuang/dsh-genui/plugin/genui-diagnostic
  */
 
-import type { GenuiProcessResult } from '../client/guard.ts'
+import { errorNodePath, nodeSlotAt, type GenuiProcessResult } from '../client/guard.ts'
 import { COMPONENT_SCHEMAS } from '../client/genui-runtime/schema.ts'
+import { isComponentRoot, wrapSingleComponentRoot } from '../client/spec.ts'
 import { isComponentTail } from '../shared/fence-repair.ts'
+
+/** 常见 JSON 语法错因列表，供校验工具与同回合围栏自修共享。 */
+export const COMMON_CAUSES = 'likely_causes=unbalanced_delimiters,unescaped_quote,trailing_comma,unterminated_string,unescaped_backslash'
+
+/** 统计字符串字面量之外的结构括号数量。 */
+function bracketCounts(raw: string): { '{': number; '}': number; '[': number; ']': number } {
+  const counts = { '{': 0, '}': 0, '[': 0, ']': 0 }
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (inString) {
+      if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+      continue
+    }
+    if (ch === '{') counts['{'] += 1
+    else if (ch === '}') counts['}'] += 1
+    else if (ch === '[') counts['['] += 1
+    else if (ch === ']') counts[']'] += 1
+  }
+  return counts
+}
+
+/** 为非法 JSON 正文生成稳定的括号计数与增删建议字段。 */
+export function bracketDiagnostic(raw: string): string[] {
+  const c = bracketCounts(raw)
+  const fields = [`braces_open=${c['{']}`, `braces_close=${c['}']}`, `brackets_open=${c['[']}`, `brackets_close=${c[']']}`]
+  if (c['{'] !== c['}']) {
+    const d = c['{'] - c['}']
+    fields.push(`brace_delta=${d}`, `brace_action=${d > 0 ? `add:${d}` : `remove:${-d}`}`)
+  }
+  if (c['['] !== c[']']) {
+    const d = c['['] - c[']']
+    fields.push(`bracket_delta=${d}`, `bracket_action=${d > 0 ? `add:${d}` : `remove:${-d}`}`)
+  }
+  return fields
+}
 
 /** Keep tool validation and same-turn correction instructions consistent (#488). */
 export function trailingContentGuidance(tail: string): string[] {
@@ -26,24 +73,14 @@ function knownFieldsOf(type: string): string[] {
   return [...schema.required, ...Object.keys(schema.optional)]
 }
 
-/** 获取校验错误对应的节点路径。 */
-function nodePathOf(error: string): string | null {
-  const match = /^(items\[\d+\](?:\.items\[\d+\])*)(?=:|\.items\[|$)/.exec(error)
-  return match === null ? null : match[1]!
-}
-
-/** 根据节点路径读取模型声明的节点对象。 */
+/** 根据节点路径读取模型声明的节点对象（支持嵌套容器与裸单组件根）。 */
 function declaredNodeAt(value: unknown, path: string): Record<string, unknown> | undefined {
   if (typeof value !== 'object' || value === null) return undefined
-  const root = value as Record<string, unknown>
-  const normalized = path.replace(/^items/, '')
-  let current: unknown = normalized === '' ? root : root.items
-  for (const step of normalized.replace(/^\./, '').split('.').filter(part => part !== '')) {
-    const matched = /(?:items)?\[(\d+)\]/.exec(step)
-    const index = matched === null ? Number.NaN : Number(matched[1])
-    if (!Number.isInteger(index) || !Array.isArray(current)) return undefined
-    current = current[index]
-  }
+  const root = (isComponentRoot(value) ? wrapSingleComponentRoot(value) : value) as Record<string, unknown> | null
+  if (root === null) return undefined
+  const slot = nodeSlotAt(root, path)
+  if (slot === undefined) return undefined
+  const current = slot.array[slot.index]
   return typeof current === 'object' && current !== null && !Array.isArray(current)
     ? current as Record<string, unknown>
     : undefined
@@ -59,7 +96,8 @@ function fieldSymptom(error: string, path: string, type: string): string {
   }
   const missing = /requires ([A-Za-z0-9_-]+)/.exec(rest)
   if (missing !== null) return `error=missing_required_field\nfield=${missing[1]}`
-  return `error=validation_error\ndetail=${JSON.stringify(rest.replace(/^:\s*/, '').slice(0, 120))}`
+  const detail = rest.replace(/^[:.]\s*/, '').slice(0, 120)
+  return `error=validation_error\ndetail=${JSON.stringify(detail)}`
 }
 
 /** 获取校验错误中声明的组件类型。 */
@@ -67,11 +105,11 @@ function errorTypeOf(error: string): string | undefined {
   return /type '([^']+)'/.exec(error)?.[1]
 }
 
-/** 生成被丢弃节点的路径、类型和字段诊断。 */
+/** 生成报错声明节点的路径、类型和字段诊断。 */
 function droppedNodeDiagnosis(processed: GenuiProcessResult, raw: unknown): string[] {
   const byPath = new Map<string, string[]>()
   for (const error of processed.errors) {
-    const path = nodePathOf(error)
+    const path = errorNodePath(error)
     if (path === null) continue
     const bucket = byPath.get(path)
     if (bucket === undefined) byPath.set(path, [error])
@@ -82,7 +120,6 @@ function droppedNodeDiagnosis(processed: GenuiProcessResult, raw: unknown): stri
     const node = declaredNodeAt(raw, path)
     const type = (typeof node?.type === 'string' ? node.type : undefined)
       ?? errors.map(errorTypeOf).find(candidate => candidate !== undefined)
-    if (type !== undefined && repairedContainsType(processed.repaired, type)) continue
     const emitted = node === undefined ? [] : Object.keys(node).filter(key => key !== 'type')
     const symptoms = [...new Set(errors.map(error => fieldSymptom(error, path, type ?? 'unknown')))]
     lines.push([
@@ -95,13 +132,17 @@ function droppedNodeDiagnosis(processed: GenuiProcessResult, raw: unknown): stri
   return lines
 }
 
-/** 检查修复后的组件树中是否仍然存在指定类型的原生节点。 */
-function repairedContainsType(node: unknown, type: string): boolean {
-  if (Array.isArray(node)) return node.some(child => repairedContainsType(child, type))
-  if (typeof node !== 'object' || node === null) return false
-  const record = node as Record<string, unknown>
-  if (record.type === type) return true
-  return Object.values(record).some(child => repairedContainsType(child, type))
+/** 组装被丢弃/裁除节点的统一诊断协议字段。 */
+function formatDroppedFailure(processed: GenuiProcessResult, raw: unknown, renderedNativeCount: number): string[] {
+  const dropped = processed.declaredNativeCount - renderedNativeCount
+  const diagnosis = droppedNodeDiagnosis(processed, raw)
+  return [
+    `declared=${processed.declaredNativeCount}`,
+    `rendered=${renderedNativeCount}`,
+    `dropped=${dropped}`,
+    ...diagnosis.flatMap(line => [line, '']),
+    ...processed.errors.map(error => `diagnostic=${JSON.stringify(error)}`),
+  ]
 }
 
 /**
@@ -113,13 +154,27 @@ function repairedContainsType(node: unknown, type: string): boolean {
  */
 export function droppedNodeFailure(processed: GenuiProcessResult, raw: unknown): string[] | undefined {
   if (!processed.errors.some(error => error.startsWith('repair dropped '))) return undefined
-  const dropped = processed.declaredNativeCount - processed.renderedNativeCount
-  const diagnosis = droppedNodeDiagnosis(processed, raw)
-  return [
-    `declared=${processed.declaredNativeCount}`,
-    `rendered=${processed.renderedNativeCount}`,
-    `dropped=${dropped}`,
-    ...diagnosis.flatMap(line => [line, '']),
-    ...processed.errors.map(error => `diagnostic=${JSON.stringify(error)}`),
-  ]
+  return formatDroppedFailure(processed, raw, processed.renderedNativeCount)
+}
+
+/**
+ * 报告在部分修复（partialRepairGenuiSpec）中被裁除的原生组件。
+ *
+ * 适用于 repair 阶段保留了节点（未产生 `repair dropped` 错误），但校验失败后
+ * 被 `partialRepairGenuiSpec` 裁除的场景（如空数据 `chart`）。
+ *
+ * @param processed - 原始规格处理结果。
+ * @param raw - 节点处理使用的原始值。
+ * @param renderedNativeCount - 局部修复后实际保留的原生节点数。
+ * @returns 可嵌入调用方协议的诊断字段；未发生原生节点裁除时返回 undefined。
+ */
+export function prunedNodeFailure(
+  processed: GenuiProcessResult,
+  raw: unknown,
+  renderedNativeCount: number,
+): string[] | undefined {
+  const dropped = droppedNodeFailure(processed, raw)
+  if (dropped !== undefined) return dropped
+  if (renderedNativeCount >= processed.declaredNativeCount) return undefined
+  return formatDroppedFailure(processed, raw, renderedNativeCount)
 }

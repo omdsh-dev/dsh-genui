@@ -83,10 +83,10 @@ describe('dom-fence stable action handler reference', () => {
       await waitFor(() => expect(block.nextElementSibling?.querySelector('button')).not.toBeNull())
       const firstHandler = capturedHandlers[0]!
 
-      // Equivalent streaming chunks (raw changes with trailing whitespace/incomplete key)
-      code.textContent = `${specA} `
+      // Whitespace can skip React entirely. Change the label to exercise actual updates.
+      code.textContent = specA.replace('刷新', '更新')
       await waitFor(() => expect(capturedHandlers.length).toBeGreaterThanOrEqual(2))
-      code.textContent = `${specA}  `
+      code.textContent = specA
       await waitFor(() => expect(capturedHandlers.length).toBeGreaterThanOrEqual(3))
 
       for (const h of capturedHandlers) {

@@ -55,9 +55,21 @@ function geometryFor(
 
 /** Optional lifecycle callbacks for WebGL context state transitions. */
 export interface Scene3DMountOptions {
+  ariaLabel?: string
   onContextLost?: (() => void) | undefined
   onContextRestored?: (() => void) | undefined
 }
+
+/** Imperative camera controls attached to the scene disposer function. */
+export interface Scene3DControls {
+  rotateBy: (dTheta: number, dPhi: number) => void
+  zoomBy: (dRadius: number) => void
+  resetView: () => void
+  dispose: () => void
+}
+
+/** Callable disposer with attached imperative camera controls (backwards-compatible). */
+export type Scene3DHandle = (() => void) & Scene3DControls
 
 /**
  * Mount a GenUI 3D scene into `container`.
@@ -70,7 +82,7 @@ export async function mountScene(
   container: HTMLElement,
   scene: GenuiScene3D,
   options?: Scene3DMountOptions,
-): Promise<() => void> {
+): Promise<Scene3DHandle> {
   const THREE = await loadThree()
   const width = container.clientWidth || 420
   const height = 240
@@ -127,13 +139,16 @@ export async function mountScene(
   // a static scene never runs a requestAnimationFrame loop, so an idle
   // scene costs zero GPU/battery. Pointer capture keeps all drag events on
   // the canvas (no window listeners, nothing to leak on unmount).
+  const INITIAL_THETA = 0.8
+  const INITIAL_PHI = 0.6
+  const INITIAL_RADIUS = 5.5
   let isDragging = false
   let contextLost = false
   let prevX = 0
   let prevY = 0
-  let theta = 0.8
-  let phi = 0.6
-  let radius = 5.5
+  let theta = INITIAL_THETA
+  let phi = INITIAL_PHI
+  let radius = INITIAL_RADIUS
   const orbit = (): void => {
     if (contextLost) return
     camera.position.set(
@@ -143,6 +158,24 @@ export async function mountScene(
     )
     camera.lookAt(0, 0, 0)
     renderer.render(threeScene, camera)
+  }
+
+  const rotateBy = (dTheta: number, dPhi: number): void => {
+    theta += dTheta
+    phi = Math.max(0.1, Math.min(Math.PI - 0.1, phi + dPhi))
+    orbit()
+  }
+
+  const zoomBy = (dRadius: number): void => {
+    radius = Math.max(2.5, Math.min(14, radius + dRadius))
+    orbit()
+  }
+
+  const resetView = (): void => {
+    theta = INITIAL_THETA
+    phi = INITIAL_PHI
+    radius = INITIAL_RADIUS
+    orbit()
   }
 
   const onPointerDown = (e: PointerEvent): void => {
@@ -183,6 +216,11 @@ export async function mountScene(
     orbit()
   }
   const canvas = renderer.domElement
+  canvas.setAttribute('role', 'img')
+  canvas.setAttribute(
+    'aria-label',
+    options?.ariaLabel ?? (scene.title ? `3D scene: ${scene.title}` : `3D scene (${scene.meshes.length} objects)`),
+  )
   canvas.addEventListener('pointerdown', onPointerDown)
   canvas.addEventListener('pointermove', onPointerMove)
   canvas.addEventListener('pointerup', onPointerEnd)
@@ -212,7 +250,7 @@ export async function mountScene(
   orbit() // initial render; afterwards only interactions re-render.
 
   let disposed = false
-  return () => {
+  const dispose = (): void => {
     if (disposed) return
     disposed = true
     observer?.disconnect()
@@ -237,4 +275,6 @@ export async function mountScene(
       container.removeChild(renderer.domElement)
     }
   }
+
+  return Object.assign(dispose, { rotateBy, zoomBy, resetView, dispose })
 }
