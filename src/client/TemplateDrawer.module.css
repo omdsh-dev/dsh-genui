@@ -1,25 +1,6 @@
 /* TemplateDrawer: the GenUI template center inside the session panel body.
    Tokens mirror GenuiBlock.module.css (--dsw-alias-* sheets, fallbacks last). */
 
-.wrap,
-.achievements {
-  --dsl-g-font-title: max(13.5px, calc(var(--dsh-content-font-size, 14px) * 0.794117647));
-  --dsl-g-font-meta: max(12.5px, calc(var(--dsh-content-font-size, 14px) * 0.735294118));
-  --dsl-g-font-data: max(12px, calc(var(--dsh-content-font-size, 14px) * 0.705882353));
-  --dsl-g-hover: color-mix(in srgb, var(--dsw-alias-label-primary, currentColor) 4%, transparent);
-  --dsl-g-border-strong: var(--dsw-alias-border-l2, color-mix(in srgb, var(--dsw-alias-label-primary, currentColor) 20%, transparent));
-  --dsl-g-ring: var(--a11y-focus-outer, var(--dsw-alias-state-business-primary, #2563eb));
-  --dsl-g-ring-offset: var(--a11y-focus-offset, 2px);
-  --dsl-g-active-press: translateY(1px);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wrap,
-  .achievements {
-    --dsl-g-active-press: none;
-  }
-}
-
 .wrap {
   display: flex;
   flex-direction: column;

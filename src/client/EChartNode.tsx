@@ -86,6 +86,7 @@ function readCachedFontSizes(el?: HTMLElement | null): CachedFontSizes {
   fontSizeCache.set(el, measured)
   return measured
 }
+
 /** Detect dark theme from host attribute, computed color-scheme, or OS preference. */
 function isDarkTheme(): boolean {
   if (typeof document !== 'undefined' && document.body !== null) {
