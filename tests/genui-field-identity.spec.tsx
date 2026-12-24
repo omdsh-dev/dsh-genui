@@ -7,6 +7,7 @@ import { setLocale } from '../src/client/i18n/index.ts'
 import { loadBlockState, type BlockInteractionState } from '../src/client/interaction-store.ts'
 import type { GenuiSpec } from '../src/client/spec.ts'
 import { createGenuiArtifact } from '../src/client/artifact/create.ts'
+import { extractSanitizedStateSummary } from '../src/client/state-summary.ts'
 
 beforeEach(() => setLocale('en'))
 afterEach(() => { cleanup(); localStorage.clear() })
@@ -101,7 +102,13 @@ describe('field ownership across containers', () => {
     const restored = mount(raw)
     expect(restored.getByRole('textbox', { name: /^Amount/ })).toHaveProperty('value', '-')
     expect(restored.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
+    // JSON and standalone HTML resume a draft. Composer text never treats
+    // an incomplete edit as a submitted amount or falls back to the default.
+    const draft = createGenuiArtifact(restored.spec, restored.states.at(-1))
+    expect(draft.state?.fields).toEqual({ amount: '-' })
+    expect(extractSanitizedStateSummary(restored.spec, draft.state).entries).toEqual([])
     fireEvent.change(restored.getByRole('textbox', { name: /^Amount/ }), { target: { value: '3' } })
+    expect(extractSanitizedStateSummary(restored.spec, restored.states.at(-1)).text).toBe('amount=3')
     fireEvent.click(restored.getByRole('button', { name: 'Send' }))
     expect(restored.actions).toEqual([['send', expect.objectContaining({ fields: { amount: '3' } })]])
   })

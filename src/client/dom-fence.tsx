@@ -58,7 +58,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ChatNode, ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { trackSend } from './usage.ts'
-import { GenuiActionContext, type GenuiActionHandler } from './action-context.ts'
+import { GenuiActionContext, GenuiDraftContext, type GenuiActionHandler, type GenuiDraftHandler } from './action-context.ts'
 import { withFileLinkContext, type FileLinkAvailability, type FileLinkCordisContext } from './file-link-context.tsx'
 import { renderSvgFence } from './svg-fence.tsx'
 import { inferSkeleton } from './streaming-shape.ts'
@@ -66,12 +66,15 @@ import { flushSync } from 'react-dom'
 import { GenuiSkeleton } from './blocks/skeleton.tsx'
 import { repairFenceJson, trimToBalancedRoot } from '../shared/fence-repair.ts'
 import { describeFenceFailure, FenceDiagnostic, renderResolvedFenceNode, type GenuiFenceContext } from './fence-render.tsx'
+import { StreamingPartialScanner } from './parse-partial.ts'
+import type { FenceResolution } from '../shared/fence-resolve.ts'
 import { resolveViewedSessionId } from './session-resolver.ts'
 import { validateCanonicalGenuiSpec } from './guard.ts'
 import { diagnoseUnknownGenuiFields } from './genui-runtime/diagnostics.ts'
 import { normalizeGenuiSpec } from './genui-runtime/normalize.ts'
 import { sourceFencesOfAssistant, sourceLanguageAt } from './source-fence.ts'
 import { normalizeFenceLanguage } from '../shared/fence-language.ts'
+import { prefetchEnginesForRaw } from './asset-prefetch.ts'
 
 /** 优先用宿主代码块内容的语义标记定位包装节点；隐藏语言或改变类名不能阻断
  * 原始消息的围栏识别。类名也用于仍以这些表面呈现的代码块。 */
@@ -122,6 +125,19 @@ return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: 
  *  read as one motion, long enough to be seen. */
 const SWAP_MS = 220
 
+/** Active swap-transition cleanup handles keyed by fence container so a new
+ *  streaming chunk or an unmount can immediately release height/overflow locks
+ *  and clear the fallback timer without waiting for SWAP_MS to expire. */
+const activeSwapCleanups = new WeakMap<HTMLElement, () => void>()
+
+/** Immediately cancel any in-flight skeleton→content transition on `container`,
+ *  removing the ghost overlay, clearing inline height/overflow locks, and
+ *  cancelling the fallback timer. Safe to call when no transition is active. */
+export function cancelSwapTransition(container: HTMLElement): void {
+  const cleanup = activeSwapCleanups.get(container)
+  if (cleanup !== undefined) cleanup()
+}
+
 /**
  * Swap the skeleton for real content as ONE local motion.
  *
@@ -134,57 +150,80 @@ const SWAP_MS = 220
  * new content underneath it, animate the container's height from the old to the
  * new one, and cross-fade the layers. The reader sees one object resolving, and
  * the layout below slides instead of jumping.
+ *
+ * The height/overflow lock is interruptible: if a subsequent streaming chunk
+ * arrives or the container unmounts within the 220ms window, calling
+ * {@link cancelSwapTransition} (or re-entering `swapWithTransition`) immediately
+ * cleans up the ghost layer, clears the fallback timer, and releases the lock
+ * so newly arriving content is never clipped.
  */
 export function swapWithTransition(container: HTMLElement, render: () => void): void {
-const outgoing = container.firstElementChild
-if (prefersReducedMotion() || outgoing === null || typeof outgoing.animate !== 'function') {
-  render()
-  return
-}
-const before = container.getBoundingClientRect().height
-const ghost = outgoing.cloneNode(true) as HTMLElement
-ghost.setAttribute('aria-hidden', 'true')
-ghost.style.position = 'absolute'
-ghost.style.inset = '0 0 auto 0'
-ghost.style.pointerEvents = 'none'
-ghost.style.zIndex = '1'
-container.style.position = 'relative'
-container.append(ghost)
+  cancelSwapTransition(container)
+  const outgoing = container.firstElementChild
+  if (prefersReducedMotion() || outgoing === null || typeof outgoing.animate !== 'function') {
+    render()
+    return
+  }
+  const before = container.getBoundingClientRect().height
+  const ghost = outgoing.cloneNode(true) as HTMLElement
+  ghost.setAttribute('aria-hidden', 'true')
+  ghost.style.position = 'absolute'
+  ghost.style.inset = '0 0 auto 0'
+  ghost.style.pointerEvents = 'none'
+  ghost.style.zIndex = '1'
+  container.style.position = 'relative'
+  container.append(ghost)
 
-flushSync(render)
+  flushSync(render)
 
-const after = container.getBoundingClientRect().height
-const incoming = container.firstElementChild as HTMLElement | null
-const easing = 'cubic-bezier(0.22, 0.8, 0.24, 1)'
+  const after = container.getBoundingClientRect().height
+  const incoming = container.firstElementChild as HTMLElement | null
+  const easing = 'cubic-bezier(0.22, 0.8, 0.24, 1)'
 
-if (Number.isFinite(before) && Number.isFinite(after) && Math.abs(after - before) > 1) {
-  // The height change is what the layout below notices; animate it explicitly
-  // instead of letting it snap a frame after the fade started.
-  container.style.height = `${before}px`
-  container.style.overflow = 'hidden'
-  void container.offsetHeight
-  container.style.transition = `height ${SWAP_MS}ms ${easing}`
-  container.style.height = `${after}px`
-}
+  if (Number.isFinite(before) && Number.isFinite(after) && Math.abs(after - before) > 1) {
+    // The height change is what the layout below notices; animate it explicitly
+    // instead of letting it snap a frame after the fade started.
+    container.style.height = `${before}px`
+    container.style.overflow = 'hidden'
+    void container.offsetHeight
+    container.style.transition = `height ${SWAP_MS}ms ${easing}`
+    container.style.height = `${after}px`
+  }
 
-ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SWAP_MS, easing: 'ease-out', fill: 'forwards' })
-incoming?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SWAP_MS, easing: 'ease-out', fill: 'both' })
+  ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SWAP_MS, easing: 'ease-out', fill: 'forwards' })
+  incoming?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SWAP_MS, easing: 'ease-out', fill: 'both' })
 
-const done = (): void => {
-  ghost.remove()
-  container.style.removeProperty('height')
-  container.style.removeProperty('overflow')
-  container.style.removeProperty('transition')
-  container.style.removeProperty('position')
-}
-if (typeof ghost.animate === 'function') {
-  Promise.all([
-    ghost.getAnimations().map(a => a.finished).reduce<Promise<unknown>>((all, p) => all.then(() => p), Promise.resolve()),
-  ]).then(done).catch(done)
-  setTimeout(done, SWAP_MS + 120)
-} else {
-  done()
-}
+  let finished = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const done = (): void => {
+    if (finished) return
+    finished = true
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+    if (activeSwapCleanups.get(container) === done) {
+      activeSwapCleanups.delete(container)
+    }
+    if (typeof ghost.getAnimations === 'function') {
+      for (const anim of ghost.getAnimations()) anim.cancel()
+    }
+    ghost.remove()
+    container.style.removeProperty('height')
+    container.style.removeProperty('overflow')
+    container.style.removeProperty('transition')
+    container.style.removeProperty('position')
+  }
+  activeSwapCleanups.set(container, done)
+  if (typeof ghost.animate === 'function') {
+    const animations = typeof ghost.getAnimations === 'function' ? ghost.getAnimations() : []
+    Promise.all([
+      animations.map(a => a.finished).reduce<Promise<unknown>>((all, p) => all.then(() => p), Promise.resolve()),
+    ]).then(done).catch(done)
+    timer = setTimeout(done, SWAP_MS + 120)
+  } else {
+    done()
+  }
 }
 
 
@@ -214,8 +253,6 @@ const FENCE_ATTRIBUTES = ['data-streaming', 'class', 'style', 'data-code-block-c
   'data-chat-anchor-key', 'data-chat-flow', 'data-chat-flow-key', 'data-chat-flow-kind', 'data-chat-node-key',
   'data-chat-group-part', 'data-tool', 'data-sidebar-chat', 'data-sidebar-right-session',
   'data-sidebar-right-panel', 'data-panel-conversation', 'data-plugin-panel', 'data-genui-svg-fence', 'data-genui-surface', 'data-genui-native-fence']
-/** Re-check transcript roots so session-view replacement cannot detach the observer. */
-const ROOT_WATCH_MS = 200
 /** Retry a temporarily unavailable ChatSnapshot binding without sweeping mounted fences. */
 const SOURCE_RETRY_MS = 1000
 /** Full mount maintenance is a safety net; DOM and source notifications drive normal work. */
@@ -300,6 +337,19 @@ function looksLikeGenuiInProgress(raw: string): boolean {
   return /"(items|type|title|panel)"\s*:/.test(text)
 }
 
+/** Stable dedup signature for streaming skeleton metadata so React only
+ *  re-renders when shape/title/columns/chartKind/lines/panel actually change. */
+function skeletonSignatureOf(meta: ReturnType<typeof inferSkeleton>): string {
+  return JSON.stringify([
+    meta.shape,
+    meta.title ?? null,
+    meta.columns ?? null,
+    meta.chartKind ?? null,
+    meta.lines ?? null,
+    meta.panel === true,
+  ])
+}
+
 /** Skeleton mounted while a fence body is still streaming and no component has
  *  finished yet. It is a REAL mounted tree, so the channel's rule "never hide
  *  the stock block without a mounted replacement" (issue #19) still holds: if
@@ -309,12 +359,20 @@ interface Mount {
   root: Root
   container: HTMLElement
   block: HTMLElement
+  mountKey: Key
+  handler: GenuiActionHandler
   lastRaw: string
   lastSettled: boolean
   language: 'dsh-ui' | 'svg'
   lastNode: ReactNode
   /** True while this mount is the streaming skeleton (no component yet). */
   skeleton: boolean
+  /** Metadata signature of the last rendered skeleton for deduping updates. */
+  skeletonSignature?: string | undefined
+  /** Per-fence incremental partial parser scanner (streaming dsh-ui only). */
+  scanner?: StreamingPartialScanner | undefined
+  /** Last FenceResolution reference for zero-change render skipping. */
+  lastResolution?: FenceResolution | undefined
 }
 
 function isTextNode(node: Node): node is Text {
@@ -695,15 +753,14 @@ function rowOf(block: Element): Element {
   return block.closest('[data-chat-anchor-key]') ?? block.closest(FLOW_ROW) ?? block
 }
 
-/** Return a stable one-based ordinal among settled GenUI fences in this row. */
+/** Return a stable one-based ordinal among GenUI fences in this row (including streaming fences). */
 function fenceIndexOf(row: Element, block: Element, sourceLanguage: (block: Element) => string | null | undefined, documentIndex: (block: Element) => number): number {
   if (row.getAttribute('data-chat-anchor-key') === null) return documentIndex(block)
   if (!row.matches(ASSISTANT_FLOW_ROW)) {
     let fallbackIndex = 0
     for (const candidate of findFenceCandidates(row)) {
-      if (candidate.closest(STREAMING) !== null) continue
       const language = resolveFenceLanguage(candidate, sourceLanguage)
-      if (language !== 'dsh-ui' && !(language === undefined && isGenericGenuiFence(candidate, rawOf(candidate)))) continue
+      if (language !== 'dsh-ui' && !(language === undefined && isSettled(candidate) && isGenericGenuiFence(candidate, rawOf(candidate)))) continue
       fallbackIndex += 1
       if (candidate === block) return fallbackIndex
     }
@@ -711,11 +768,10 @@ function fenceIndexOf(row: Element, block: Element, sourceLanguage: (block: Elem
   }
   let index = 0
   for (const candidate of findFenceCandidates(row)) {
-    if (candidate.closest(STREAMING) !== null) continue
     if (candidate.closest(ASSISTANT_FLOW_ROW) !== row) continue
     if (candidate.closest('[data-chat-group-part="reasoning"]') !== null) continue
     const language = resolveFenceLanguage(candidate, sourceLanguage)
-    if (language !== 'dsh-ui' && !(language === undefined && isGenericGenuiFence(candidate, rawOf(candidate)))) continue
+    if (language !== 'dsh-ui' && !(language === undefined && isSettled(candidate) && isGenericGenuiFence(candidate, rawOf(candidate)))) continue
     index += 1
     if (candidate === block) return index
   }
@@ -887,31 +943,67 @@ function chatSourceOf(ctx: Context, sessionId: SessionId): { getSnapshot: () => 
 }
 
 /**
- * messageSeq estimate from the row's anchor key.
- *
- * The host's context key is `<kindLen>:<kind><id>` (e.g.
- * `14:assistant-step3:0`); the id of an assistant step is `<turn>:<step>` —
- * the ONLY per-message monotonic counter the host exposes in the DOM. Turn
- * and step strictly increase with message order, so a turn-based seq keeps
- * growing across page reloads: the panel store's persisted replay barrier
- * (hydration: replays at/below the persisted max seq are dead) depends on
- * this monotonicity. Without it every assistant step yields the SAME
- * constant (the kind-length prefix), so after a refresh the barrier equals
- * that constant and silently rejects every new panel fence (issue #4).
- *
- * Fallback (non-assistant rows, anchor-less Safari rows): the row's
- * document-order index among chat rows — monotonic within the current
- * render window, degraded across reloads.
+ * Resolve the host's real message `seq` for a chat row from `ChatSnapshot` so
+ * the DOM fence channel shares the exact monotonic `SessionSeq` scale as the
+ * `render_ui` toolview (`block.seq`).
  */
-function anchorSeqOf(row: Element, documentRowIndex: (row: Element) => number): number {
-  const key = row.getAttribute('data-chat-anchor-key') ?? ''
-  const turnStep = /assistant-step(\d+):(\d+)$/.exec(key)
-  if (turnStep !== null) {
-    const turn = Number(turnStep[1])
-    const step = Number(turnStep[2])
-    if (Number.isFinite(turn) && Number.isFinite(step)) return turn * 1000 + step
+function resolveChatRowSeq(row: Element, chat: ChatSnapshot | undefined): number | undefined {
+  if (chat === undefined || chat.nodes === undefined) return undefined
+  const extractSeq = (node: { readonly kind?: string; readonly anchorSeq?: number; readonly data?: unknown } | undefined): number | undefined => {
+    if (node === undefined) return undefined
+    if (node.kind === 'assistant-step') {
+      const finalSeq = (node as ChatNode<'assistant-step'>).data?.finalNode?.seq
+      if (typeof finalSeq === 'number' && Number.isSafeInteger(finalSeq)) return finalSeq
+    }
+    if (typeof node.anchorSeq === 'number' && Number.isSafeInteger(node.anchorSeq)) return node.anchorSeq
+    return undefined
   }
-  return documentRowIndex(row)
+  const nodeKey = row.getAttribute('data-chat-node-key')
+  if (nodeKey) {
+    const seq = extractSeq(chat.nodes.get(nodeKey))
+    if (seq !== undefined) return seq
+  }
+  if (typeof chat.nodes.values === 'function') {
+    const anchorKey = row.getAttribute('data-chat-anchor-key') ?? ''
+    const turnStep = /assistant-step(\d+):(\d+)$/.exec(anchorKey)
+    if (turnStep !== null) {
+      const turn = Number(turnStep[1])
+      const step = Number(turnStep[2])
+      for (const node of chat.nodes.values()) {
+        if (node.kind === 'assistant-step') {
+          const data = (node as ChatNode<'assistant-step'>).data
+          if (data?.turn === turn && data?.step === step) {
+            const seq = extractSeq(node)
+            if (seq !== undefined) return seq
+          }
+        }
+      }
+    }
+  }
+  return undefined
+}
+
+export function hostMessageSeq(ctx: Context, sessionId: SessionId, row: Element): number | undefined {
+  return resolveChatRowSeq(row, chatSourceOf(ctx, sessionId)?.getSnapshot())
+}
+
+/**
+ * Resolve the sortable message sequence for a DOM row.
+ *
+ * Prefers the host's real `SessionSeq` from `ChatSnapshot` so DOM fences and
+ * `render_ui` tool results share one comparable numeric scale. When the host
+ * snapshot is unavailable, falls back to the row's document-order index
+ * instead of an inflated `turn * 1000 + step` multiplier so the persisted
+ * replay barrier can never lock out subsequent `render_ui` updates.
+ */
+function anchorSeqOf(
+  row: Element,
+  documentRowIndex: (row: Element) => number,
+  chat?: ChatSnapshot,
+): { seq: number; degraded: boolean } {
+  const chatSeq = resolveChatRowSeq(row, chat)
+  if (chatSeq !== undefined) return { seq: chatSeq, degraded: false }
+  return { seq: documentRowIndex(row), degraded: true }
 }
 
 /**
@@ -924,9 +1016,10 @@ function anchorSeqOf(row: Element, documentRowIndex: (row: Element) => number): 
  */
 export function installDomFenceRenderer(
   ctx: Context,
-  sendAction: (sessionId: SessionId, action: string, payload: Record<string, unknown>) => void,
+  sendAction: (sessionId: SessionId, action: string, payload: Record<string, unknown>) => ReturnType<GenuiActionHandler>,
   fileLinkAvailability: FileLinkAvailability = NO_FILE_LINK_AVAILABILITY,
   nativeGate: DomFenceNativeGate = NO_NATIVE_GATE,
+  onDraft?: (sessionId: SessionId, text: string) => boolean,
 ): () => void {
   if (typeof document === 'undefined') return () => {}
   driftWarned = false
@@ -955,8 +1048,9 @@ export function installDomFenceRenderer(
   // and streaming body text must not rediscover every span in the transcript.
   let documentFences: Map<Element, number> | undefined
   let documentOrdinalsDirty = true
-  let settledFenceCount = 0
+  let documentFenceCount = 0
   let documentRows: Map<Element, number> | undefined
+  let nextMountId = 0
 
   function invalidateDocumentTopology(): void {
     documentFences = undefined
@@ -975,16 +1069,16 @@ export function installDomFenceRenderer(
   function documentFenceIndex(block: Element): number {
     documentFences ??= new Map(discoverFenceCandidates().map(candidate => [candidate, 0]))
     if (documentOrdinalsDirty) {
-      settledFenceCount = 0
+      documentFenceCount = 0
       for (const candidate of documentFences.keys()) {
-        const language = isSettled(candidate) ? resolveFenceLanguage(candidate, sourceLanguages.get) : null
+        const language = resolveFenceLanguage(candidate, sourceLanguages.get)
         const eligible = language === 'dsh-ui'
-          || (language === undefined && isGenericGenuiFence(candidate, rawOf(candidate)))
-        documentFences.set(candidate, eligible ? ++settledFenceCount : 0)
+          || (language === undefined && isSettled(candidate) && isGenericGenuiFence(candidate, rawOf(candidate)))
+        documentFences.set(candidate, eligible ? ++documentFenceCount : 0)
       }
       documentOrdinalsDirty = false
     }
-    return documentFences.get(block) || settledFenceCount + 1
+    return documentFences.get(block) || documentFenceCount + 1
   }
 
   function documentRowIndex(row: Element): number {
@@ -1085,9 +1179,15 @@ export function installDomFenceRenderer(
   /** Rows already consumed from the transcript tail by the rotation pass. */
   let rotationNext = 0
 
-  /** Apply both plugin contexts to every actual GenUI root render. */
+  /** Apply plugin contexts to every actual GenUI root render. */
   function wrapFenceNode(node: ReactNode, context: GenuiFenceContext, handler: GenuiActionHandler, streaming: boolean): ReactNode {
-    const actionTree = <GenuiActionContext.Provider value={handler}>{node}</GenuiActionContext.Provider>
+    const draftHandler: GenuiDraftHandler | undefined = onDraft !== undefined && context.sessionId !== undefined
+      ? text => onDraft(context.sessionId as SessionId, text)
+      : undefined
+    const inner = draftHandler !== undefined
+      ? <GenuiDraftContext.Provider value={draftHandler}>{node}</GenuiDraftContext.Provider>
+      : node
+    const actionTree = <GenuiActionContext.Provider value={handler}>{inner}</GenuiActionContext.Provider>
     return withFileLinkContext(
       ctx as unknown as FileLinkCordisContext,
       fileLinkAvailability,
@@ -1164,7 +1264,13 @@ export function installDomFenceRenderer(
    * only once settled — streaming renders are identity-less (no panel
    * publish, no durable state), matching inline fence behavior. */
   const streamedBlocks = new WeakSet<Element>()
-  function contextOf(row: Element, block: Element, settled: boolean, preserveSessionIdentity = false): { key: Key; context: GenuiFenceContext } {
+  function contextOf(
+    row: Element,
+    block: Element,
+    settled: boolean,
+    preserveSessionIdentity = false,
+    mountKey?: Key,
+  ): { key: Key; context: GenuiFenceContext } {
     if (settled && row.getAttribute('data-chat-anchor-key') === null) {
       // Safari / fallback render path: the host omitted the row anchor (the
       // attribute is a React key that React drops when undefined). Fences
@@ -1177,10 +1283,20 @@ export function installDomFenceRenderer(
     const key = `dom:${anchorKey}:${fenceIndex}` as Key
     const sessionId = sessionIdForRender(preserveSessionIdentity)
     if (!settled) streamedBlocks.add(block)
+    let source: GenuiFenceContext['source']
+    if (settled) {
+      const chat = sessionId === undefined ? undefined : chatSourceOf(ctx, sessionId)?.getSnapshot()
+      const resolved = anchorSeqOf(row, documentRowIndex, chat)
+      if (resolved.degraded && sessionId !== undefined && uiConversationOf(ctx) !== undefined && row.getAttribute('data-chat-anchor-key') !== null) {
+        warnOnce(block, 'ChatSnapshot unavailable for dsh-ui row seq; falling back to document row index order')
+      }
+      source = { id: key as string, order: [resolved.seq, 0, fenceIndex] as const }
+    }
     const context: GenuiFenceContext = {
       ...(streamedBlocks.has(block) ? { streamed: true } : {}),
       ...(sessionId === undefined ? {} : { sessionId }),
-      ...(settled ? { source: { id: key as string, order: [anchorSeqOf(row, documentRowIndex), 0, fenceIndex] as const } } : {}),
+      ...(mountKey === undefined ? {} : { mountKey }),
+      ...(source === undefined ? {} : { source }),
     }
     return { key, context }
   }
@@ -1188,6 +1304,9 @@ export function installDomFenceRenderer(
   function unmountBlock(block: HTMLElement): void {
     const mount = mounts.get(block)
     if (mount === undefined) return
+    cancelSwapTransition(mount.container)
+    mount.scanner = undefined
+    mount.lastResolution = undefined
     mounts.delete(block)
     dirtyMounts.delete(block)
     containerBlocks.delete(mount.container)
@@ -1288,14 +1407,13 @@ export function installDomFenceRenderer(
    * @param action - 组件声明的 action 名称
    * @param payload - 组件产生的交互数据
    */
-  function sendActionForBlock(block: Element, action: string, payload: Record<string, unknown>): void {
+  function sendActionForBlock(block: Element, action: string, payload: Record<string, unknown>): ReturnType<GenuiActionHandler> {
     const sessionId = sessionIdOf()
     if (sessionId === undefined) {
-      trackSend('inline', undefined, payload.type === 'submit')
       warnOnce(block, `cannot resolve the viewed session; action "${action}" was not sent`)
-      return
+      return trackSend('inline', undefined, payload.type === 'submit')
     }
-    sendAction(sessionId, action, payload)
+    return sendAction(sessionId, action, payload)
   }
 
   function renderBlock(block: HTMLElement): void {
@@ -1314,14 +1432,22 @@ export function installDomFenceRenderer(
       if (settled) warnOnce(block, `settled ${language ?? 'dsh-ui'} fence has an empty body; keeping the code block`)
       return
     }
-    const { key, context } = contextOf(row, block, settled)
+    const mountKey = `mount:${++nextMountId}` as Key
+    const { key, context } = contextOf(row, block, settled, false, mountKey)
     const acceptedLanguage = language === 'svg' ? 'svg' : 'dsh-ui'
-    const node: ReactNode | null = acceptedLanguage === 'svg' ? renderSvgFence(raw, key) : renderResolvedFenceNode(raw, key, context)
+    if (acceptedLanguage === 'dsh-ui') prefetchEnginesForRaw(raw)
+    const scanner = acceptedLanguage === 'dsh-ui' && !settled ? new StreamingPartialScanner() : undefined
+    const renderContext: GenuiFenceContext = scanner === undefined ? context : { ...context, scanner }
+    const node: ReactNode | null = acceptedLanguage === 'svg'
+      ? renderSvgFence(raw, key)
+      : renderResolvedFenceNode(raw, key, renderContext)
+    const resolution = scanner?.cachedResolution as FenceResolution | undefined
     // Null = no finished component yet (streaming half) or unrepairable: the
     // stock code block stays visible. A settled unrepairable body also gets a
     // VISIBLE diagnostic — console-only reporting left the defect invisible
     // to the author (issues #158/#172).
     let payload = node
+    let skeletonSignature: string | undefined
     if (payload === null) {
       if (settled || !looksLikeGenuiInProgress(raw)) {
         if (settled) {
@@ -1330,14 +1456,11 @@ export function installDomFenceRenderer(
         }
         return
       }
-      // Streaming, spec-shaped, nothing renderable yet. If the first component
-      // type is already readable, show a placeholder shaped like it; otherwise
-      // show NOTHING and keep the stock code block: a shape we cannot infer is a
-      // guess, and a guess that gets replaced one frame later is worse than the
-      // raw body it covers.
+      // Reserve no inline space for a pending panel. The host code must
+      // still be hidden before the panel's first full item is parsed.
       const next = inferSkeleton(raw)
-      if (next.shape === 'generic') return
-      payload = <GenuiSkeleton {...next} />
+      skeletonSignature = skeletonSignatureOf(next)
+      payload = next.panel ? <Fragment key={key} /> : <GenuiSkeleton {...next} />
     }
     clearDiagnostic(block)
     // Mount FIRST, hide AFTER (issue #19): the stock block is only ever
@@ -1355,10 +1478,9 @@ export function installDomFenceRenderer(
       warnOnce(block, `failed to create a React root for a dsh-ui fence (${error instanceof Error ? error.message : String(error)}); keeping the stock code block visible`)
       return
     }
+    const handler: GenuiActionHandler = (action, payload) => sendActionForBlock(block, action, payload)
     try {
-      const handler: GenuiActionHandler = (action, payload) => sendActionForBlock(block, action, payload)
       root.render(wrapFenceNode(payload, context, handler, !settled))
-      if (acceptedLanguage === 'dsh-ui') document.dispatchEvent(new Event('genui:fence-mounted'))
     } catch (error) {
       try {
         root.unmount()
@@ -1371,7 +1493,21 @@ export function installDomFenceRenderer(
     }
     block.style.display = 'none'
     block.setAttribute(PROCESSED, '')
-    mounts.set(block, { root, container, block, lastRaw: raw, lastSettled: settled, language: acceptedLanguage, lastNode: payload, skeleton: node === null })
+    mounts.set(block, {
+      root,
+      container,
+      block,
+      mountKey,
+      handler,
+      lastRaw: raw,
+      lastSettled: settled,
+      language: acceptedLanguage,
+      lastNode: payload,
+      skeleton: node === null,
+      ...(skeletonSignature === undefined ? {} : { skeletonSignature }),
+      ...(scanner === undefined ? {} : { scanner }),
+      ...(resolution === undefined ? {} : { lastResolution: resolution }),
+    })
     containerBlocks.set(container, block)
     observeExternalFence(block, container)
   }
@@ -1699,22 +1835,82 @@ export function installDomFenceRenderer(
       // re-rendered, otherwise the block stays hidden behind an empty box.
       const contentWiped = !isPanelRoot(mount.lastNode) && mount.container.childElementCount === 0
       if (mount.lastRaw !== raw || mount.lastSettled !== settled || contentWiped) {
+        if (mount.language === 'dsh-ui') prefetchEnginesForRaw(raw)
         const anchor = rowOf(block)
-        const { key, context } = contextOf(anchor, block, settled, true)
-        const node = mount.language === 'svg' ? renderSvgFence(raw, key) : renderResolvedFenceNode(raw, key, context)
+        const { key, context } = contextOf(anchor, block, settled, true, mount.mountKey)
+        if (mount.language === 'dsh-ui' && !settled && mount.scanner === undefined) {
+          mount.scanner = new StreamingPartialScanner()
+        }
+        const activeScanner = mount.language === 'dsh-ui' && !settled ? mount.scanner : undefined
+        const renderContext: GenuiFenceContext = activeScanner === undefined ? context : { ...context, scanner: activeScanner }
+        const node = mount.language === 'svg'
+          ? renderSvgFence(raw, key)
+          : renderResolvedFenceNode(raw, key, renderContext)
+        const resolution = activeScanner?.cachedResolution as FenceResolution | undefined
         if (node === null) {
-          if (mount.skeleton && !settled) {
-            // Still streaming and still incomplete: keep the skeleton mounted
-            // (no React re-render needed) and wait for the next chunk.
-            mount.lastRaw = raw
-            mount.lastSettled = settled
-            continue
+          if (!settled) {
+            if (mount.skeleton) {
+              // Still streaming in skeleton phase: refresh skeleton metadata
+              // when title/columns/chartKind/lines arrive (deduped by signature),
+              // or drop the skeleton to an empty panel root if `panel: true`
+              // appears mid-stream.
+              const next = inferSkeleton(raw)
+              if (next.panel === true) {
+                cancelSwapTransition(mount.container)
+                const emptyPanel = <Fragment key={key} />
+                mount.root.render(emptyPanel)
+                mount.lastNode = emptyPanel
+                mount.skeleton = false
+                mount.skeletonSignature = undefined
+                mount.lastRaw = raw
+                mount.lastSettled = settled
+                mount.lastResolution = resolution
+                continue
+              }
+              if (next.shape !== 'generic') {
+                const sig = skeletonSignatureOf(next)
+                if (sig !== mount.skeletonSignature) {
+                  const nextSkeleton = <GenuiSkeleton {...next} />
+                  mount.root.render(wrapFenceNode(nextSkeleton, context, mount.handler, true))
+                  mount.lastNode = nextSkeleton
+                  mount.skeletonSignature = sig
+                }
+              }
+              mount.lastRaw = raw
+              mount.lastSettled = settled
+              mount.lastResolution = resolution
+              continue
+            }
+            if (!mount.lastSettled) {
+              // Still streaming and already rendered a valid component in this
+              // streaming session: retain the previous valid frame (and user
+              // interaction state) across transient unparseable chunks instead
+              // of unmounting. (A settled→streaming slot reuse falls through so
+              // the new streaming fence can mount its own skeleton.)
+              mount.lastRaw = raw
+              mount.lastSettled = settled
+              continue
+            }
           }
-          // Settled, or no longer spec-shaped: restore the raw code block.
+          // Settled (or reused slot switching from settled to streaming) and unparseable:
+          // restore the raw code block (next sweep can mount a fresh skeleton if streaming).
           unmountBlock(block)
           continue
         }
+        // Zero-change fast path: cached FenceResolution reference, settled
+        // state, and DOM integrity are unchanged — skip redundant React render.
+        if (
+          !mount.skeleton
+          && !contentWiped
+          && mount.lastSettled === settled
+          && resolution !== undefined
+          && resolution === mount.lastResolution
+        ) {
+          mount.lastRaw = raw
+          continue
+        }
         if (contentWiped) {
+          cancelSwapTransition(mount.container)
           // The old root's fiber bookkeeping points at children the host
           // already removed — re-rendering it can throw removeChild errors
           // on missing nodes. Rebuild the mount in place: fresh container +
@@ -1732,8 +1928,7 @@ export function installDomFenceRenderer(
           block.after(fresh)
           try {
             const freshRoot = domRootFactory(fresh)
-            const handler: GenuiActionHandler = (action, payload) => sendActionForBlock(block, action, payload)
-            freshRoot.render(wrapFenceNode(node, context, handler, !settled))
+            freshRoot.render(wrapFenceNode(node, context, mount.handler, !settled))
             mount.root = freshRoot
             mount.container = fresh
             containerBlocks.set(fresh, block)
@@ -1749,12 +1944,16 @@ export function installDomFenceRenderer(
           }
         } else {
           try {
-            const handler: GenuiActionHandler = (action, payload) => sendActionForBlock(block, action, payload)
-            const render = (): void => { mount.root.render(wrapFenceNode(node, context, handler, !settled)) }
+            const render = (): void => { mount.root.render(wrapFenceNode(node, context, mount.handler, !settled)) }
             // The skeleton leaving is the moment the reader notices: cross-fade
-            // it into the component instead of cutting.
-            if (mount.skeleton) swapWithTransition(mount.container, render)
-            else render()
+            // it into the component instead of cutting. Subsequent streaming
+            // updates interrupt any active transition immediately so new items
+            // are never clipped by the 220ms height lock.
+            if (mount.skeleton && !isPanelRoot(node)) swapWithTransition(mount.container, render)
+            else {
+              cancelSwapTransition(mount.container)
+              render()
+            }
           } catch (error) {
             // Never leave the stock block hidden behind a broken root: restore
             // the raw code block and drop the mount (issue #19).
@@ -1767,6 +1966,9 @@ export function installDomFenceRenderer(
         mount.lastSettled = settled
         mount.lastNode = node
         mount.skeleton = false
+        mount.skeletonSignature = undefined
+        mount.lastResolution = resolution
+        if (settled) mount.scanner = undefined
       }
     }
     repairSurgery(mountBlocks, diagnosticBlocks)
@@ -1841,6 +2043,7 @@ export function installDomFenceRenderer(
 
   const unsubscribeSessions = typeof ctx.sessions.list.subscribe === 'function'
     ? ctx.sessions.list.subscribe(() => {
+      refreshObserverRoots()
       fullMaintenance = true
       schedule()
     })
@@ -2114,6 +2317,67 @@ export function installDomFenceRenderer(
   const outsideObserver = new MutationObserver(handleOutsideMutations)
   const outsideObserverOptions: MutationObserverInit = { childList: true }
 
+  /** Lightweight event-driven root lifecycle observer replacing 200ms polling.
+   * Watches only `document.body` (when not in documentFallback mode) for root
+   * additions/removals and `data-chat-flow`/`data-chat-flow-kind` attribute
+   * changes; skips characterData and mutations already inside observed roots. */
+  const ROOT_SELECTOR = `${CHAT_FLOW_ROOT}, ${ASSISTANT_FLOW_ROW}`
+  function isInsideObservedRoot(node: Node): boolean {
+    return observedRoots.some(root => root instanceof Element && root.contains(node))
+  }
+  function handleRootMutations(records: MutationRecord[]): void {
+    if (disposed || document.hidden || records.length === 0) return
+    let needsRebind = false
+    for (const record of records) {
+      if (record.type === 'attributes') {
+        const target = record.target instanceof Element ? record.target : null
+        if (target !== null
+          && target.closest(IGNORED_MUTATION_SCOPE) === null
+          && !observedRoots.some(root => root instanceof Element && root !== target && root.contains(target))) {
+          needsRebind = true
+          break
+        }
+        continue
+      }
+      if (record.type !== 'childList') continue
+      const target = record.target instanceof Element ? record.target : record.target.parentElement
+      if (target !== null && (target.closest(IGNORED_MUTATION_SCOPE) !== null || isInsideObservedRoot(target))) continue
+      for (const node of record.removedNodes) {
+        if (!(node instanceof Element)) continue
+        if (observedRoots.some(root => root === node || (root instanceof Element && node.contains(root)))) {
+          needsRebind = true
+          break
+        }
+      }
+      if (needsRebind) break
+      for (const node of record.addedNodes) {
+        if (!(node instanceof Element)) continue
+        if (node.closest(IGNORED_MUTATION_SCOPE) !== null) continue
+        if (node.matches(ROOT_SELECTOR) || (node.childElementCount > 0 && node.querySelector(ROOT_SELECTOR) !== null)) {
+          needsRebind = true
+          break
+        }
+      }
+      if (needsRebind) break
+    }
+    if (needsRebind) refreshObserverRoots()
+  }
+  const rootObserver = new MutationObserver(handleRootMutations)
+  const rootObserverOptions: MutationObserverInit = {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['data-chat-flow', 'data-chat-flow-kind'],
+  }
+
+  /** Bind root lifecycle observer to body only while non-document roots are observed. */
+  function refreshRootObserver(): void {
+    rootObserver.takeRecords()
+    rootObserver.disconnect()
+    if (observedRoots.length === 1 && observedRoots[0] === document) return
+    if (document.body !== null) rootObserver.observe(document.body, rootObserverOptions)
+  }
+
   /** Bind outside-root discovery to the body while transcript roots are observed. */
   function refreshOutsideObserver(): void {
     const pending = outsideObserver.takeRecords()
@@ -2146,6 +2410,7 @@ export function installDomFenceRenderer(
       observeStreamingAncestors(root)
     }
     refreshOutsideObserver()
+    refreshRootObserver()
 
     if (removedRoots.length > 0) {
       // A removed root may contain mounted blocks that must be restored.
@@ -2168,12 +2433,9 @@ export function installDomFenceRenderer(
 
   // Bind the initial roots before the initial full discovery pass.
   refreshObserverRoots(false)
-  const rootWatchInterval = window.setInterval(() => {
-    if (document.hidden || (observedRoots.length === 1 && observedRoots[0] === document)) return
-    refreshObserverRoots()
-  }, ROOT_WATCH_MS)
   const maintenanceInterval = window.setInterval(() => {
     if (document.hidden) return
+    refreshObserverRoots()
     sweep(true)
   }, FULL_MAINTENANCE_MS)
   const rotationInterval = window.setInterval(() => {
@@ -2185,6 +2447,7 @@ export function installDomFenceRenderer(
     if (document.hidden) return
     const pending = observer.takeRecords()
     if (pending.length > 0) handleMutations(pending)
+    rootObserver.takeRecords()
     refreshObserverRoots()
     fullMaintenance = true
     invalidateDocumentTopology()
@@ -2209,9 +2472,10 @@ export function installDomFenceRenderer(
     unsubscribeNativeGate()
     observer.disconnect()
     outsideObserver.disconnect()
+    rootObserver.takeRecords()
+    rootObserver.disconnect()
     externalRoots.clear()
     document.removeEventListener('visibilitychange', onVisibilityChange)
-    window.clearInterval(rootWatchInterval)
     if (sourceRetryTimer !== null) window.clearTimeout(sourceRetryTimer)
     window.clearInterval(maintenanceInterval)
     window.clearInterval(rotationInterval)

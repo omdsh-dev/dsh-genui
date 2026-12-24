@@ -222,22 +222,23 @@ describe('DSH 0.3.0+ 原生 fence HOC 槽位双轨演进与官方 Sidechat', () 
     expect(row.textContent).toContain('原生槽位渲染成功')
   })
 
-  it('支持流式部分解析、流式未完成时返回 children、以及流式结束后绑定稳定状态键', () => {
+  it('支持流式部分解析、首个节点完成前展示占位、以及流式结束后绑定稳定状态键', () => {
     const host = createMockHost({ declareNativeSlot: true })
     disposers.push(apply(host.ctx))
     const entry = host.entries.get('dsh-ui')!
     const injected = entry.inject!('main-1' as SessionId)
 
-    // 1. 流式阶段未产出可用组件时直接保留宿主 children
+    // 1. 流式时不闪现原始 JSON
     const partialIncomplete = '{"title":"流式卡片","items":[{"type":"text","content":'
-    const { container, rerender, getByTestId, queryByRole } = render(
+    const { container, rerender, queryByTestId, queryByRole } = render(
       <div data-chat-anchor-key="14:assistant-step2:0" data-chat-flow-kind="assistant-step">
         <entry.Component lang="dsh-ui" code={partialIncomplete} streaming={true} {...injected}>
           <DefaultFenceCodeBlock lang="dsh-ui" code={partialIncomplete} />
         </entry.Component>
       </div>,
     )
-    expect(getByTestId('host-code-dsh-ui')).not.toBeNull()
+    expect(queryByTestId('host-code-dsh-ui')).toBeNull()
+    expect(container.querySelector('[class*="skeleton"]')).not.toBeNull()
     expect(queryByRole('alert')).toBeNull()
     expect(container.querySelector('[data-genui-native-fence]')).not.toBeNull()
 
@@ -487,4 +488,25 @@ describe('DSH 0.3.0+ 原生 fence HOC 槽位双轨演进与官方 Sidechat', () 
     expect(send).toHaveBeenCalledTimes(1)
     expect(getByRole('img')).not.toBeNull()
   })
+})
+
+it('keeps an unanchored native draft while more tokens arrive and when the reply settles', () => {
+  const host = createMockHost({ declareNativeSlot: true })
+  disposers.push(apply(host.ctx))
+  const injected = host.entries.get('dsh-ui')!.inject!('main-1' as SessionId)
+  const prefix = '{"items":[{"type":"input","id":"city","label":"城市"},'
+  const node = (raw: string, streaming: boolean) => (
+    <NativeGenuiFence lang="dsh-ui" code={raw} streaming={streaming} {...injected}>
+      <pre data-testid="source">{raw}</pre>
+    </NativeGenuiFence>
+  )
+  const view = render(node(prefix, true))
+  const original = view.getByRole('textbox') as HTMLInputElement
+  fireEvent.change(original, { target: { value: '上海' } })
+  view.rerender(node(prefix + '{"type":"text","content":', true))
+  expect(view.getByRole('textbox')).toBe(original)
+  view.rerender(node(prefix + '{"type":"text","content":"已生成"}]}', false))
+  expect(view.getByRole('textbox')).toBe(original)
+  expect(original.value).toBe('上海')
+  expect(view.queryByTestId('source')).toBeNull()
 })

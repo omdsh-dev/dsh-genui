@@ -8,13 +8,17 @@
  * - 根节点统一标注 `data-genui-native-fence=""`，配合协调门控避免与 `dom-fence.tsx` 双渲染；
  * - 所有 0.3.0 槽位类型均在本地结构化声明，不引入对 `@deepseek-ai/dsh-client-ui-chat@0.3.0` 的硬依赖。
  */
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type Key, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useLayoutEffect, useRef, useState, type ComponentType, type Key, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { CodeBlock } from '@deepseek-ai/dsh-client-ui-primitives'
-import { GenuiActionContext, type GenuiActionHandler } from './action-context.ts'
+import { inferSkeleton } from './streaming-shape.ts'
+import { GenuiSkeleton } from './blocks/skeleton.tsx'
+import { StreamingPartialScanner } from './parse-partial.ts'
+import { hostMessageSeq } from './dom-fence.tsx'
+import { GenuiActionContext, GenuiDraftContext, type GenuiDraftHandler, type GenuiActionHandler } from './action-context.ts'
 import { SvgNode } from './blocks/svg.tsx'
-import { FenceDiagnostic, renderResolvedFenceNode, resolveGenuiSpec, type GenuiFenceContext, type GenuiFenceSource } from './fence-render.tsx'
+import { FenceDiagnostic, renderResolvedFence, type GenuiFenceContext, type GenuiFenceSource } from './fence-render.tsx'
 import { withFileLinkContext, type FileLinkAvailability, type FileLinkCordisContext } from './file-link-context.tsx'
 import { useT } from './i18n/index.ts'
 import { fingerprint } from './interaction-store.ts'
@@ -43,6 +47,8 @@ export interface NativeFenceInjected {
   readonly sessionId: SessionId
   readonly isSidechat: boolean
   readonly sendGenuiAction: GenuiActionHandler
+  readonly onDraft?: GenuiDraftHandler
+  readonly messageSeq?: (row: Element) => number | undefined
   readonly fileLinkContext: {
     readonly ctx: FileLinkCordisContext
     readonly availability: FileLinkAvailability
@@ -93,17 +99,6 @@ interface DynamicFenceSlotRegistry {
   ): () => void
 }
 
-/** 从宿主 `data-chat-anchor-key` 中解析单调消息序号（与 `dom-fence.tsx` 一致）。 */
-function parseAnchorSeq(anchorKey: string): number {
-  const turnStep = /assistant-step(\d+):(\d+)$/.exec(anchorKey)
-  if (turnStep !== null) {
-    const turn = Number(turnStep[1])
-    const step = Number(turnStep[2])
-    if (Number.isFinite(turn) && Number.isFinite(step)) return turn * 1000 + step
-  }
-  return 0
-}
-
 interface ResolvedNativeIdentity {
   readonly key: string
   readonly source: GenuiFenceSource
@@ -111,7 +106,7 @@ interface ResolvedNativeIdentity {
 }
 
 /** 根据 DOM 宿主消息行与行内序号派生稳定身份；缺失锚点时回退内容稳定哈希。 */
-function resolveNativeIdentity(root: HTMLElement, code: string): ResolvedNativeIdentity {
+function resolveNativeIdentity(root: HTMLElement, messageSeq: NativeFenceInjected['messageSeq']): ResolvedNativeIdentity {
   const domSidechat = root.closest('[data-sidechat], [data-sidebar-chat]') !== null
   const anchorRow = root.closest('[data-chat-anchor-key]')
   const anchorKey = anchorRow?.getAttribute('data-chat-anchor-key') ?? null
@@ -124,7 +119,7 @@ function resolveNativeIdentity(root: HTMLElement, code: string): ResolvedNativeI
     const id = `native:${anchorKey}:${ordinal}`
     return {
       key: id,
-      source: { id, order: [parseAnchorSeq(anchorKey), 0, ordinal] as const },
+      source: { id, order: [messageSeq?.(anchorRow) ?? Array.from(root.ownerDocument.querySelectorAll('[data-chat-anchor-key]')).indexOf(anchorRow), 0, ordinal] as const },
       domSidechat,
     }
   }
@@ -133,7 +128,7 @@ function resolveNativeIdentity(root: HTMLElement, code: string): ResolvedNativeI
   const siblings = Array.from(scope.querySelectorAll<HTMLElement>(selector))
   const index = siblings.indexOf(root)
   const ordinal = index >= 0 ? index + 1 : 1
-  const id = `native:hash:${fingerprint(code)}:${ordinal}`
+  const id = `native:slot:${ordinal}`
   return {
     key: id,
     source: { id, order: [0, 0, ordinal] as const },
@@ -152,7 +147,7 @@ function sameIdentity(left: ResolvedNativeIdentity | null, right: ResolvedNative
 
 /**
  * 原生 `dsh-ui` HOC 围栏组件：
- * - 流式阶段支持部分解析渲染；未产出可用组件时直接保留宿主 `children`；
+ * - 流式阶段支持部分解析渲染；未产出可用组件时显示占位内容；
  * - 稳定态派生基于 `[data-chat-anchor-key]` + 行内序号（缺失时回退稳定哈希）的 `sourceId`；
  * - 官方 Sidechat 内遇到 `panel:true` 时保留 `children`，不向主会话面板静默发布；
  * - 稳定态无法解析时在 `children` 上方渲染 `FenceDiagnostic`。
@@ -164,9 +159,14 @@ export function NativeGenuiFence({
   sessionId,
   isSidechat,
   sendGenuiAction,
+  onDraft,
+  messageSeq,
   fileLinkContext,
 }: NativeFenceProps) {
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const mountKey = useId()
+  const scanner = useMemo(() => new StreamingPartialScanner(), [sessionId])
+  const lastFrame = useRef<{ sessionId: SessionId; node: ReactNode } | null>(null)
   const streamedRef = useRef(streaming)
   if (streaming) streamedRef.current = true
   const mountedDispatchedRef = useRef(false)
@@ -175,35 +175,41 @@ export function NativeGenuiFence({
   useLayoutEffect(() => {
     const root = rootRef.current
     if (root === null) return
-    const next = resolveNativeIdentity(root, code)
+    const next = resolveNativeIdentity(root, messageSeq)
     setIdentity(prev => (sameIdentity(prev, next) ? prev : next))
-  }, [code, sessionId, streaming])
+  }, [code, sessionId, streaming, messageSeq])
 
   const effectiveSidechat = isSidechat || identity?.domSidechat === true
   const trimmed = code.trim()
   const settledReady = !streaming && identity !== null
   const fenceKey: Key = identity?.key ?? 'native:streaming'
 
+  // Compute the durable fallback directly from the settled text. A temporary
+  // streaming hash would upgrade to two different keys and reset the form.
+  const source = !settledReady ? undefined : identity.key.startsWith('native:slot:')
+    ? { ...identity.source, id: `native:hash:${fingerprint(code)}:${identity.source.order[2]}` }
+    : identity.source
   const context: GenuiFenceContext = {
+    mountKey,
     ...(streamedRef.current ? { streamed: true } : {}),
     sessionId,
-    ...(settledReady ? { source: identity.source } : {}),
+    ...(source ? { source } : {}),
   }
 
   let rendered: ReactNode | null = null
   let skipPanelInSidechat = false
 
   if (trimmed !== '' && (streaming || settledReady)) {
-    if (effectiveSidechat) {
-      const spec = resolveGenuiSpec(code, context)
-      if (spec?.panel === true) {
-        skipPanelInSidechat = true
-      }
-    }
-    if (!skipPanelInSidechat) {
-      rendered = renderResolvedFenceNode(code, fenceKey, context)
-    }
+    const frame = renderResolvedFence(code, fenceKey, context, streaming ? scanner : undefined)
+    skipPanelInSidechat = effectiveSidechat && frame.resolution.spec?.panel === true
+    if (!skipPanelInSidechat) rendered = frame.node
   }
+  useLayoutEffect(() => {
+    if (!streaming || skipPanelInSidechat) lastFrame.current = null
+    else if (rendered !== null) lastFrame.current = { sessionId, node: rendered }
+  }, [rendered, sessionId, streaming, skipPanelInSidechat])
+  // A partial token can briefly invalidate the JSON mid-stream.
+  const content = rendered ?? (streaming && lastFrame.current?.sessionId === sessionId ? lastFrame.current.node : null)
 
   useEffect(() => {
     if (rendered !== null && !mountedDispatchedRef.current && typeof document !== 'undefined') {
@@ -212,7 +218,7 @@ export function NativeGenuiFence({
     }
   }, [rendered])
 
-  if (trimmed === '' || skipPanelInSidechat) {
+  if (!streaming && (trimmed === '' || skipPanelInSidechat)) {
     return (
       <div ref={rootRef} data-genui-native-fence="" data-genui-native-lang="dsh-ui">
         {children}
@@ -220,10 +226,10 @@ export function NativeGenuiFence({
     )
   }
 
-  if (rendered !== null) {
+  if (content !== null && !skipPanelInSidechat) {
     const actionTree = (
       <GenuiActionContext.Provider value={sendGenuiAction}>
-        {rendered}
+        <GenuiDraftContext.Provider value={onDraft}>{content}</GenuiDraftContext.Provider>
       </GenuiActionContext.Provider>
     )
     const wrapped = withFileLinkContext(
@@ -241,9 +247,10 @@ export function NativeGenuiFence({
   }
 
   if (streaming || !settledReady) {
+    const skeleton = inferSkeleton(code)
     return (
       <div ref={rootRef} data-genui-native-fence="" data-genui-native-lang="dsh-ui">
-        {children}
+        {!skeleton.panel && <GenuiSkeleton {...skeleton} />}
       </div>
     )
   }
@@ -323,9 +330,10 @@ export function isSidechatSession(ctx: Context, sessionId: SessionId): boolean {
  */
 export function installNativeFenceSlot(
   ctx: Context,
-  sendAction: (sessionId: SessionId, action: string, payload: Record<string, unknown>, surface: 'inline' | 'sidechat') => void,
+  sendAction: (sessionId: SessionId, action: string, payload: Record<string, unknown>, surface: 'inline' | 'sidechat') => ReturnType<GenuiActionHandler>,
   fileLinkAvailability: FileLinkAvailability,
   gate: NativeFenceGate,
+  onDraft?: (sessionId: SessionId, text: string) => boolean,
 ): () => void {
   const slots = ctx.slots as unknown as Partial<DynamicFenceSlotRegistry> | undefined
   if (typeof slots?.inject !== 'function' || typeof slots?.register !== 'function') {
@@ -337,9 +345,11 @@ export function installNativeFenceSlot(
     return {
       sessionId,
       isSidechat: sidechat,
+      messageSeq: row => hostMessageSeq(ctx, sessionId, row),
+      ...(onDraft ? { onDraft: (text: string) => onDraft(sessionId, text) } : {}),
       sendGenuiAction: (action, payload) => {
         const currentSidechat = sidechat || isSidechatSession(ctx, sessionId)
-        sendAction(sessionId, action, payload, currentSidechat ? 'sidechat' : 'inline')
+        return sendAction(sessionId, action, payload, currentSidechat ? 'sidechat' : 'inline')
       },
       fileLinkContext: {
         ctx: ctx as unknown as FileLinkCordisContext,
