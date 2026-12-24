@@ -35,7 +35,9 @@ describe('GenUI table overflow', () => {
     parent.append(reveal)
     expect(reveal.style.animation).toBe('none')
     view.unmount()
-    saveBlockState(stateKey, { answers: {}, locked: false })
+    // Only non-empty interaction state is persisted; restoring a block with
+    // persisted state must suppress the entrance animation.
+    saveBlockState(stateKey, { answers: { q1: 'A' }, locked: false })
     const restored = render(<GenuiBlock spec={spec} stateKey={stateKey} />)
     expect(restored.container.querySelector<HTMLElement>('[class*="reveal"]')!.style.animation).toBe('none')
     restored.rerender(<GenuiBlock spec={spec} stateKey="table-entrance-new" />)

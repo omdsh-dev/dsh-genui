@@ -56,13 +56,17 @@ function renderNodeBox(
   tag: string | undefined,
   selected: boolean,
   palette: ReturnType<typeof resolvePalette>,
-): React.ReactNode {
+  nodeDescId: string,
+): { content: React.ReactNode; truncated: boolean } {
   const treatment = nodeTreatment(type, palette)
   const cx = box.x + box.w / 2
   const innerW = box.w - 12
   const nameLines = wrapNodeText(label, innerW, 12, 2)
   const subLine = sub ? wrapNodeText(sub, innerW, 9, 1)[0] : undefined
   const tagLine = tag ? wrapNodeText(tag, innerW - 6, 7, 1)[0] : undefined
+  const truncated = Boolean(
+    nameLines.at(-1)?.text.endsWith('…') || subLine?.text.endsWith('…') || tagLine?.text.endsWith('…'),
+  )
   const tagHeight = tagLine ? 14 : 0
   const lineHeight = 15
   const contentHeight = tagHeight + nameLines.length * lineHeight + (subLine ? 12 : 0)
@@ -72,10 +76,10 @@ function renderNodeBox(
   const top = box.y + (box.h - contentHeight * scale) / 2
   const nameY = top + (tagHeight + 12) * scale
   const tagW = Math.min(innerW, (tagLine?.width ?? 0) + 6)
-  return (
+  const fullText = [tag, label, sub].filter(Boolean).join(' · ')
+  const content = (
     <g>
-      {(nameLines.at(-1)?.text.endsWith('…') || subLine?.text.endsWith('…') || tagLine?.text.endsWith('…')) &&
-        <title>{[tag, label, sub].filter(Boolean).join(' · ')}</title>}
+      {truncated && <desc id={nodeDescId}>{fullText}</desc>}
       <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={6} fill={palette.paper} />
       <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={6}
         fill={treatment.fill} stroke={selected ? palette.accent : treatment.stroke}
@@ -88,6 +92,7 @@ function renderNodeBox(
             fontSize={7 * scale} textAnchor="middle" fill={inkAt(treatment.stroke, 0.8)}>{tagLine.text}</text>
         </g>
       )}
+      {tagLine && ' '}
       <text x={cx} y={nameY} fill={palette.ink} fontSize={12 * scale}
         fontWeight={600} fontFamily={FONT_SANS} textAnchor="middle">
         {nameLines.map((line, index) => (
@@ -95,6 +100,7 @@ function renderNodeBox(
             textLength={line.width * scale} lengthAdjust="spacingAndGlyphs">{line.text}</tspan>
         ))}
       </text>
+      {subLine && ' '}
       {subLine && (
         <text x={cx} y={nameY + ((nameLines.length - 1) * lineHeight + 13) * scale}
           fill={palette.soft} fontFamily={FONT_MONO} fontSize={9 * scale} textAnchor="middle"
@@ -102,6 +108,7 @@ function renderNodeBox(
       )}
     </g>
   )
+  return { content, truncated }
 }
 
 /** Render one routed edge path (drawn below nodes). */
@@ -340,22 +347,26 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
         </g>
         {/* nodes above edge paths */}
         <g>
-          {nodes.map(l => {
+          {nodes.map((l, idx) => {
             const effectiveType = l.node.type === 'focal' && focalSeen >= focalBudget ? undefined : l.node.type
             if (l.node.type === 'focal') focalSeen += 1
+            const nodeDescId = `${uid}-node-desc-${idx}`
+            const { content, truncated } = renderNodeBox(
+              l.box, l.node.label, l.node.sub, effectiveType, l.node.tag, selected === l.node.id, palette, nodeDescId,
+            )
             return (
               <g
                 key={l.node.id}
                 className={css.diagramNode}
                 role="button"
                 tabIndex={0}
-                aria-label={l.node.label}
+                aria-describedby={truncated ? nodeDescId : undefined}
                 aria-pressed={selected === l.node.id}
                 data-selected={selected === l.node.id}
                 onClick={() => selectNode(l.node.id)}
                 onKeyDown={event => handleNodeKeyDown(event, l.node.id)}
               >
-                {renderNodeBox(l.box, l.node.label, l.node.sub, effectiveType, l.node.tag, selected === l.node.id, palette)}
+                {content}
               </g>
             )
           })}

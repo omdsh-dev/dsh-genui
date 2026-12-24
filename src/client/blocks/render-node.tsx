@@ -292,7 +292,7 @@ function renderNodeBody(
   if (depth > GENUI_LIMITS.maxDepth) return null
 
   switch (node.type) {
-    case 'map': return <MapNode key={JSON.stringify([path, node.id, answers?.round ?? 0])} node={node} answers={answers} />
+    case 'map': return <MapNode key={JSON.stringify([path, answers?.round ?? 0])} node={node} answers={answers} />
     case 'text': {
       const size = node.size ?? 'body'
       // `align` is canonical; legacy `center: true` maps to the center class.
@@ -377,6 +377,7 @@ function renderNodeBody(
         <div
           key={key}
           className={`${css.card}${toneClass}${node.flat === true ? ` ${css.cardFlat}` : ''}`}
+          data-genui-card=""
           style={accentStyle}
         >
           {node.eyebrow !== undefined && <div className={css.cardEyebrow}>{renderInline(node.eyebrow)}</div>}
@@ -639,7 +640,7 @@ function renderNodeBody(
     case 'code': return <CodeNode key={key} node={node} />
     case 'radio': return <RadioNode key={JSON.stringify([path, node.group, answers?.round ?? 0])} node={node} onAction={onAction} answers={answers} />
     case 'submit': return <SubmitNode key={key} node={node} onAction={onAction} answers={answers} />
-    case 'switch': return <SwitchNode key={key} node={node} onAction={onAction} />
+    case 'switch': return <SwitchNode key={node.id !== undefined ? JSON.stringify([path, node.id]) : key} node={node} onAction={onAction} answers={answers} />
     case 'slider': return <SliderNode key={JSON.stringify([path, node.id])} node={node} onAction={onAction} answers={answers} />
     case 'textarea': return <TextareaNode key={JSON.stringify([path, node.id])} node={node} onAction={onAction} answers={answers} />
     case 'accordion': return <AccordionNode key={key} node={node} onAction={onAction} depth={depth + 1} answers={answers} path={path} />

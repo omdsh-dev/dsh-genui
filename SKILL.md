@@ -11,6 +11,7 @@ description: "Render UI inline through the dsh-ui fence. Use built-in components
 
 你可以**在回答正文中间**输出可交互 UI 组件：写一个 `dsh-ui` 围栏（fenced block with language tag `dsh-ui`），内含 JSON 规格，渲染器会把这一整块画成真实组件，文字照常穿插在前后。组件**就是回答的一部分**，不是工具调用。
 
+<!-- genui-example:fragment -->
 ```dsh-ui
 {"title":"<user-language text>","gap":14,"items":[...]}
 ```
@@ -37,7 +38,7 @@ SVG 可通过 `dsh-ui` 中的 `svg` 组件展示，也可以直接输出 `svg` �
 
 ### Panel
 
-在围栏 JSON 顶层设置 `"panel":true`，内容会在当前会话的 Panel 中显示并原位更新。设置 `"append":true` 可以追加并合并内容；Panel 最多容纳 200 个节点或接受 200 次追加，达到上限时发送替换内容重新建立 Panel。收到来自 Panel 的 `[genui-action]` 后，回复一个 `panel:true` 围栏，并可附带至多一行、10 字以内的确认文字。
+在围栏 JSON 顶层设置 `"panel":true`，内容会在当前会话的 Panel 中显示并原位更新。设置 `"append":true` 可以追加并合并内容；设置 `"patch":true` 可按节点 `"id"` 原地替换已有节点（未命中则追加到末尾）、通过 `"removeIds":["..."]` 删除节点并按 `id` upsert `computed` 字段，同时保留面板内用户已填写的表单、滑块与勾选状态。Panel 最多容纳 200 个节点或接受 200 次增量操作（append/patch），达到上限时发送替换内容重新建立 Panel。收到来自 Panel 的 `[genui-action]` 后，回复一个 `panel:true` 围栏（局部刷新优先用 `"patch":true`），并可附带至多一行、10 字以内的确认文字。
 
 公式：`$...$` / `\(...\)` 为行内公式，`$$...$$` / `\[...\]` 为独立公式；支持矩阵、分段函数、多行对齐推导，以及加粗/高亮内的公式。正文、列表、键值、表头/单元格、卡片/步骤/时间线/标签页标题、题目与说明、按钮与表单标签、指标、媒体说明和图表外层标题共用此能力。JSON 字符串中的反斜杠必须双写，如 `"content": "\\(\\frac{a}{b}\\)"`。代码源码、输入值/占位符、原生下拉选项和图表引擎内部绘图文本仍遵循各自的原生格式，不解析富文本。数学语法以 KaTeX 为准，不执行 HTML、外部资源或脚本；不支持 LaTeX 文档编译、加载任意宏包。
 
@@ -139,18 +140,18 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 - tabs: `{"type":"tabs","tabs":[{"label":"...","items":[...]}]}` — 空 tab 可以省略 `items`，会按空数组处理
 - accordion: `{"type":"accordion","items":[{"title":"...","items":[...]}]}`
 
-```json dsh-ui
+```dsh-ui
 {"items":[{"type":"date-picker","label":"Travel dates","mode":"range","value":"2026-10-12/2026-10-18","min":"2026-10-01","max":"2026-10-31","id":"travel_dates"},{"type":"segmented-control","label":"View","options":["Agenda","Map"],"value":"Agenda","id":"view"},{"type":"text","content":"Map view selected","when":{"field":"view","op":"eq","value":"Map"}}]}
 ```
 - copy: `{"type":"copy","label":"<user-language action>","text":"<user-language text>","expandable":true?,"previewLines":n?}` · [docs/copy-preview.md](docs/copy-preview.md)
 
-**状态持久化（v2.7）**：radio 答案、checkbox 分组选择、交卷锁定、输入值和 Editor 草稿按「会话 + 内容指纹」自动保存——用户刷新页面/重开会话，同一块 UI 的状态原样恢复；你重渲染**相同内容**会保留用户状态，渲染**新内容**（换题等）自动从头开始。
+**状态持久化（v2.7）**：`choices`/`radio` 答案、`checkbox` 分组选择、交卷锁定、输入值和 `editor` 草稿按「会话 + 内容指纹」自动保存——刷新/重开同一块 UI 恢复状态，渲染新内容自动重置。
 
 ```dsh-ui
 {"items":[{"type":"editor","id":"reply","label":"回复草稿","value":"你好，","rows":6},{"type":"entity-card","name":"Ada Lovelace","description":"数学家","metadata":[{"label":"领域","value":"计算机科学"}],"href":"https://example.com/ada","actions":[{"label":"查看详情","action":"open-ada"}]},{"type":"popover","label":"保存说明","content":"编辑内容会保存在当前区块中。","trigger":"click","placement":"top"}]}
 ```
 
-**卷子模式（多道选择题）**：每题一个 radio（带唯一 `group` + `answer` + `explanation`），最后放一个 submit（`groups` 列出全部题号）——用户全部选完点交卷，**分数和对错当场在 UI 里出现**，不用等你。只有换新题/进阶建议才发 action。不要每题单独发 action（会刷屏）。
+**卷子模式（多道选择题）**：每题一个 `choices`（带唯一 `group` + `answer` + `explanation`），最后放一个 `submit`（`groups` 列出全部题号）——用户全部选完点交卷，**分数和对错当场在 UI 里出现**，不用等你。只有换新题/进阶建议才发 action。不要每题单独发 action（会刷屏）。
 
 ### 高级
 - svg: `{"type":"svg","title":"<user-language title>","height":300,"code":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\"><rect width=\"200\" height=\"100\" fill=\"#534ab7\"/></svg>"}` — 独立 SVG 图片预览；`title`/`height` 可省略，height 为 100–800，code 最多 12,000 字符，超限会拒绝而不会截断；验证工具返回字段路径、实际长度和上限，请精简或拆成多个 svg 后重验。必须提供完整 SVG 文档（含 xmlns），建议带 viewBox。使用隔离图片模式，不支持脚本、宿主 CSS 或外部资源；图形无法加载时显示源码和提示。
@@ -169,44 +170,45 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 
 交互在展示区自己的浏览器文档里运行。用原生按钮、滑杆、指针事件或键盘操作更新这一块。内部输入仅在当前展示区挂载期间保留。需要随表单提交、恢复会话状态或触发模型时，把对应字段和动作放在相邻的 GenUI 组件里。独立 HTML 导出保留片段与交互的初始状态。
 
-## 什么时候用：内容类型 → 组件映射
+## 什么时候用：纯文字 vs GenUI 两步判断与组件映射
 
-使用倾向遵循当前系统提示中的 fenceSection 档位和用户要求：full 主动用于比较、趋势、流程依赖和交互任务，不必等用户提醒；strict 要求流程/链路/架构/状态、对比取舍/方案、排查诊断、指标趋势等可图形化内容默认必须出围栏（纯文字仅限一句话事实、闲聊、用户明确要求纯文字，无条数配额）；minimal 不主动规定使用频率。用户明确要求纯文字时以用户为准。
+**第一步：先判断是否应退回纯文字（低复杂度内容不出 UI）**
+- 单句结论、一句话事实、闲聊、2–3 条简单要点、普通解释或短清单 → **优先直接用纯文字**，不发围栏、不为装饰套卡片。
+- **始终服从用户明确指定的输出形式**：用户要求纯文字则必须用纯文字；用户明确要求表格、卡片或图表时则按要求生成。
 
-**没有组件数量配额，也不按条数或回答长度触发。** 下面的表是选择组件的词汇表，不是固定版式；不要把每条回答拼成同一个形状。
+**第二步：确需高密度结构、视觉或交互时，按内容类型选专用组件**
+- 使用倾向遵循当前系统提示中的 `fenceSection` 档位（`full` 主动用于比较、趋势、流程与交互；`strict` 对可图形化逻辑默认出围栏；`minimal` 按需使用）。**无组件数量配额**，下表是按需选型的词汇表，不是固定骨架。
 
-按内容选最合适的表达方式。专用组件适合已有的图表、表单和日程。内容需要自定义排版、绘制或操作时用自由展示区。普通解释和短清单默认用正文。
+| 你要呈现的内容 | 优先用这些组件 | 何时不用 |
+|---|---|---|
+| 多维对比 / 数据明细 / 可排序筛选清单 | `table`（可配 `input`+`filter`、`select`+`sortField`、`details`、`export`） | 仅 2–3 条简单要点直接写正文；≤5 行不配 `filter` |
+| 方案决策 / 带代价与推荐的多项选择 / 组卷 | `choices`、`submit` | 超过 8 项改用 `table`；单项选择也统一用 `choices` |
+| 前后改动 / 方案 A vs B 图像对照 | `compare` | 仅单张图用 `image`；无关多图用 `image-group` |
+| 数值趋势 / 占比 / 多序列 / 高级可视化 | `chart`（≤8 点快速对比）、`echart`（多序列/缩放/词云/桑基/热力图） | 单个数字直接写正文；不与 `table` 同粒度重复 |
+| 数学函数曲线 / 参数交互演示 | `plot`（支持 `params` 滑块与动画） | 离散业务数据用 `chart`/`echart` |
+| 关键指标数字 / 进度 / 状态标记 | `stat`、`progress`、`badge`、`keyvalue` | 单句结论直接正文；不为单个 `stat` 套 `card` |
+| 报告首屏视觉锚点 | `hero`（每回答 ≤1） | 短回答不用封面；绝不与 `text(size:"display")` 叠用 |
+| 流程 / 步骤 / 排查顺序 / 时间线 | `steps`、`timeline` | 两步以内小流程直接正文一句话讲清 |
+| 架构 / 拓扑 / 状态机 / 自动排版流程图 | `diagram`（编辑级 27 类）、`mermaid`（自动布局） | 简单线性步骤用 `steps` |
+| 分块 / 泳道 / 矩阵 / 位串图解 | `blocks`、`arrow`、`icon` | 纯数值排行用 `chart`，别把数字硬塞色块 |
+| 课表 / 日程 / 甘特排期 | `schedule`、`gantt` | 无起止时间的普通待办用 `list` |
+| 地点对比 / 候选位置选择 / 示意路线 | `map`（可配 `submit` 提交选中地点） | 仅提一个地名直接正文，不编造坐标 |
+| 目录结构 / 路径层级 | `file-tree`、`breadcrumb` | 仅一两个文件路径直接行内代码 |
+| 代码 / 配置 / 改动对比 / JSON 树 | `code`、`diff`、`json`、`copy` | 单行短命令直接正文行内代码 |
+| 实体资料卡 / 人物产品摘要 | `entity-card`、`avatar`、`link` | 仅提名称和一句介绍直接正文 |
+| 多项风险 / 结构化列表 / 风险提示 | `list`、`callout`（单条高风险提醒）；需统一风险底色用 `card.tone` + `list` | 普通 2–3 条要点直接正文，不默认套 `card` |
+| 表单输入 / 筛选 / 日期 / 切换 / 草稿编辑 | `input`、`select`、`date-picker`、`segmented-control`、`checkbox`、`switch`、`slider`、`textarea`、`editor`、`button`、`submit` | 无需用户操作时不放无意义控件；禁索取密码/密钥 |
+| 分组折展 / 标签页 / 轻提示 / 横向卡片轨 | `tabs`、`accordion`、`popover`、`carousel` | 内容很少时直接平铺，避免多余点击层级 |
+| 多图画廊 / 媒体 / 二维码扫码 | `image`、`image-group`、`audio`、`video`、`qrcode` | 无明确媒体地址或扫码需求时不用 |
+| 教学随堂自测（单题即时判分） | `quiz` | 多题成组交卷用 `choices` + `submit` |
+| 社交帖草稿发布前预览 | `x-post`、`linkedin-post` | 普通引用或正文直接写文本 |
+| 自定义版式 / 绘图 / 独立小工具 / SVG | `visual`、`svg` | 已有专用组件（表/图/日程）时优先用专用组件 |
+| 3D 几何 / 空间结构演示 | `scene3d` | 非空间几何内容严禁炫技使用 |
+| 组合排版原语（仅按需组合使用） | `grid`（配 `span`）、`row`、`col`、`card`、`text`、`divider`、`spacer` | 不把单段正文或单子组件硬包进 `card` |
 
-| 你要呈现的内容 | 用这些组件 |
-|---|---|
-| 内容自定版式、图形或操作方式 | `visual`（HTML、SVG 和本地交互） |
-| 并列结论 / 要点罗列（≥2 条） | `list`、`keyvalue` |
-| 单条重点强调 / 警告 / 注意事项 | `callout`（info/success/warning/error）、`badge`、`stat` |
-| 多项风险 / 注意事项 | `list`；需要统一风险底色时用 `card.tone` + `list` |
-| 数据对比 / 趋势 / 占比 | `chart`（bars/line/donut）、`echart`（ECharts 全功能）、`table` |
-| 关键指标数字 / 进度状态 | `stat`、`progress`、`badge` |
-| 回答的视觉锚点（第一个组件） | `hero`（封面块，一条回答最多一个） |
-| 想排版不呆板 | `grid` + 子节点 `span`（bento：宽窄混排） |
-| 数据多、需要读者自己找 | `input`（id）+ `table`/`chart`/`list` 的 `filter` 绑定 |
-| 流程 / 步骤 / 阶段 / 时间线 | `steps`、`timeline`、`mermaid`（flowchart/sequence） |
-| 课程表 / 日程 | `schedule`（按天分栏或横向时间轴） |
-| 按时长逐行对比任务 | `gantt`（甘特图） |
-| 架构 / 系统拓扑 / 数据流 / 品牌图 | `diagram`（编辑级，27 种类型；自动布局需求才用 `mermaid`） |
-| 目录 / 文件结构 / 层级关系 | `file-tree`、`mermaid`、`accordion` |
-| 状态一览 / 检查结果 | `badge` + `table` + `progress` 组合 |
-| 代码 / 配置 / 改动对比 | `code`、`diff`、`json` |
-| 图片 / 截图 / 图表预览 | `image` |
-| 二维码 / 手机扫码触发消息 | `qrcode` |
-| 语音 / 音乐 / AI 视频 / 演示录像 | `audio`、`video` |
-| 两个方案 / 选项对比 | `table`、`tabs`、`diff` |
-| 教学 / 自测 / 判断题 | `quiz` |
-| 数学函数 / 曲线关系 | `plot`（可带参数滑块、动画） |
-| 需要用户操作 / 筛选 / 反馈 | `button`、`input`、`select`、`checkbox`、`radio`、`switch`、`tabs` |
-| 3D 物体 / 空间布局 | `scene3d` |
+多项风险需要统一底色时，复用 `card.tone` 包含 `list`；普通要点直接用正文或 `list`。卡片严重风险色是 `danger`，`callout` 对应 `error`。
 
-多项风险需要统一底色时，复用 `card` 包含 `list`；普通要点直接用 `list`。卡片的严重风险色是 `danger`，提示框对应的是 `error`。
-
-```json dsh-ui
+```dsh-ui
 {"items":[{"type":"card","tone":"warning","title":"<user-language risk summary>","items":[{"type":"list","items":[{"title":"<user-language item title>","desc":"<user-language description>"},{"title":"<user-language item title>","desc":"<user-language description>"},{"title":"<user-language item title>","desc":"<user-language description>"}]}]}]}
 ```
 
@@ -272,7 +274,7 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 
 ### 1. 状态汇报（多点 + 有构图）
 
-```json dsh-ui
+```dsh-ui
 {"items":[{"type":"grid","cols":4,"items":[{"type":"stat","label":"<user-language metric>","value":"26","delta":"#123–#148"},{"type":"stat","label":"<user-language metric>","value":"0"},{"type":"stat","label":"<user-language metric>","value":"556","delta":"<user-language status>"},{"type":"stat","label":"<user-language metric>","value":"45"}]},{"type":"table","columns":["<user-language column>","<user-language column>","<user-language column>"],"types":["text","badge","text"],"rows":[["<user-language text>","<user-language status>","<user-language text>"],["<user-language text>","<user-language status>","<user-language text>"]]},{"type":"callout","tone":"info","title":"<user-language title>","content":"<user-language text>"}]}
 ```
 
@@ -280,7 +282,7 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 
 ### 2. 解释/教学（文字为主，一个点睛组件）
 
-```json dsh-ui
+```dsh-ui
 {"items":[{"type":"text","size":"body","content":"<user-language text>"},{"type":"list","items":[{"title":"<user-language title>","desc":"<user-language description>"},{"title":"<user-language title>","desc":"<user-language description>"}]},{"type":"callout","tone":"warning","title":"<user-language title>","content":"<user-language text>"}]}
 ```
 
@@ -288,7 +290,7 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 
 ### 3. 对比选型
 
-```json dsh-ui
+```dsh-ui
 {"items":[{"type":"table","columns":["<user-language column>","<user-language column>","<user-language column>"],"types":["text","text","badge"],"rows":[["<user-language text>","<user-language text>","<user-language status>"],["<user-language text>","<user-language text>","<user-language status>"]]},{"type":"callout","tone":"success","title":"<user-language title>","content":"<user-language text>"}]}
 ```
 
@@ -296,7 +298,8 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 
 反例（这条会被围栏校验直接拒绝，所以别抄）：
 
-```json dsh-ui-bad
+<!-- genui-example:anti -->
+```dsh-ui-bad
 {"items":[{"type":"chart","kind":"donut","data":[{"label":"A","value":1}],"series":[{"label":"B","data":[{"label":"B","value":2}]}]}]}
 ```
 
@@ -304,19 +307,19 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 
 ### 4. 排查诊断（顺序即叙事）
 
-```json dsh-ui
+```dsh-ui
 {"items":[{"type":"steps","current":1,"steps":[{"title":"<user-language step>","desc":"<user-language description>"},{"title":"<user-language step>","desc":"<user-language description>"},{"title":"<user-language step>","desc":"<user-language description>"}]},{"type":"diff","diffs":[{"path":"PlotBlock.tsx","oldText":"e.preventDefault()","newText":"if (!e.metaKey && !e.ctrlKey) return"}]},{"type":"callout","tone":"info","title":"<user-language title>","content":"<user-language text>"}]}
 ```
 
 不要这样：把"复现/定位/修复"写成三个卡片并列（那是流程，用 steps）。
 
-### 5. 数据结论（一个主图 + 明细）
+### 5. 数据结论（一个主图 + 结论）
 
-```json dsh-ui
-{"items":[{"type":"chart","kind":"line","data":[],"series":[{"label":"<user-language series>","data":[{"label":"<user-language point>","value":8},{"label":"<user-language point>","value":12},{"label":"<user-language point>","value":9}]}]},{"type":"table","columns":["<user-language column>","<user-language column>","<user-language column>"],"types":["text","num","delta"],"rows":[["<user-language text>","8","-4%"],["<user-language text>","12","+50%"]]}]}
+```dsh-ui
+{"items":[{"type":"chart","kind":"line","data":[],"series":[{"label":"<user-language series>","data":[{"label":"<user-language point>","value":8},{"label":"<user-language point>","value":12},{"label":"<user-language point>","value":9}]}]},{"type":"callout","tone":"info","title":"<user-language conclusion>","content":"<user-language text>"}]}
 ```
 
-不要这样：图与表用同一粒度表达同一批数据（图看趋势、表看明细才不重复）。
+不要这样：图与表用同一粒度表达同一批数据（图看趋势，若附表只放不同粒度的明细）。
 
 ### 6. 短回答：正确地不套组件
 
@@ -328,13 +331,11 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 
 下面这些是真实回答里出现过、读起来顺手的几种排法，放在这里供参考。**它们不是"先挑一个再填内容"的模板**：从内容和读者要做的动作出发，需要时借用其中一段，不需要就自己组合。
 
-尤其不要因为"这份数据像主表明细"就把整条回答套进那个骨架——同一个问题问三次，三次都该长得不一样，因为三次的答案不一样。
-
 ### 阶段图（讲清「分几步 / 怎么变」的默认结构）
 
 适用：一个过程有 2–4 个阶段，或一份数据被分成若干块、逐轮合并。
 
-```json dsh-ui
+```dsh-ui
 {"items":[{"type":"text","size":"h2","content":"<user-language 过程名>"},{"type":"card","items":[{"type":"row","items":[{"type":"icon","name":"Function","tone":"info","tile":true},{"type":"col","gap":2,"items":[{"type":"text","size":"h3","content":"<user-language 阶段一：名称>"},{"type":"text","size":"muted","content":"<user-language 这一步做什么>"}]}]},{"type":"arrow","length":22},{"type":"row","items":[{"type":"icon","name":"Nodes","tone":"success","tile":true},{"type":"col","gap":2,"items":[{"type":"text","size":"h3","content":"<user-language 阶段二：名称>"},{"type":"text","size":"muted","content":"<user-language 这一步做什么>"}]}]}]},{"type":"blocks","rows":[{"cells":["<user-language 块 0>","<user-language 块 1>","<user-language 块 2>","<user-language 块 3>"],"color":"#3d7eb8"}],"caption":"<user-language 每块代表什么>"}]}
 ```
 
@@ -344,7 +345,7 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 
 适用：用户问的数据要「先看总量 → 再筛 → 再钻某一行」。
 
-```json dsh-ui
+```dsh-ui
 {"items":[{"type":"grid","cols":2,"items":[{"type":"stat","label":"<user-language metric>","value":"<user-language value>","delta":"+3.1%"},{"type":"stat","label":"<user-language metric>","value":"<user-language value>"}]},{"type":"input","label":"<user-language filter>","placeholder":"<user-language hint>","id":"master-filter"},{"type":"table","filter":"master-filter","columns":["<user-language column>","<user-language column>","<user-language column>"],"types":["text","num","badge"],"rows":[["<user-language text>","128","<user-language status>"],["<user-language text>","190","<user-language status>"],["<user-language text>","250","<user-language status>"]],"details":[[{"type":"keyvalue","pairs":[{"key":"<user-language key>","value":"<user-language value>"}]}],null,[{"type":"progress","value":91,"target":80,"label":"<user-language metric>"}]]}]}
 ```
 
@@ -354,7 +355,7 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 
 适用：指标 + 一个明确判断 + 可执行的下一步（周报结论、复盘、健康度检查）。
 
-```json dsh-ui
+```dsh-ui
 {"items":[{"type":"grid","cols":3,"items":[{"type":"stat","label":"<user-language metric>","value":"<user-language value>","delta":"+2.4%"},{"type":"stat","label":"<user-language metric>","value":"<user-language value>"},{"type":"stat","label":"<user-language metric>","value":"<user-language value>","delta":"-1.2%"}]},{"type":"card","tone":"success","title":"<user-language title>","items":[{"type":"text","size":"body","content":"<user-language text>"},{"type":"progress","value":72,"target":80,"label":"<user-language metric>","valueLabel":"72%"}]},{"type":"row","items":[{"type":"button","label":"<user-language action>","tone":"primary","action":"<action-name>"},{"type":"button","label":"<user-language action>","tone":"ghost","action":"<action-name>"}]}]}
 ```
 
@@ -362,19 +363,19 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 
 ### 封面页（报告开篇的默认结构）
 
-适用：正式报告/复盘/评审材料的**第一屏**——一个大数字定调，一句引言点题，三张摘要卡预告正文。
+适用：正式报告/复盘/评审材料的**第一屏**——一个 `hero` 视觉焦点定调，下方平铺 `stat` 网格预告正文。
 
-```json dsh-ui
-{"items":[{"type":"hero","label":"<user-language metric>","value":"99.96%","delta":"+0.02%","tone":"accent","title":"<user-language title>","subtitle":"<user-language text>"},{"type":"text","size":"display","content":"<user-language statement>"},{"type":"divider","label":"<user-language chapter>"},{"type":"grid","cols":3,"items":[{"type":"card","title":"<user-language title>","items":[{"type":"stat","label":"<user-language metric>","value":"<user-language value>"}]},{"type":"card","title":"<user-language title>","items":[{"type":"stat","label":"<user-language metric>","value":"<user-language value>"}]},{"type":"card","title":"<user-language title>","items":[{"type":"stat","label":"<user-language metric>","value":"<user-language value>"}]}]}]}
+```dsh-ui
+{"items":[{"type":"hero","label":"<user-language metric>","value":"99.96%","delta":"+0.02%","tone":"accent","title":"<user-language title>","subtitle":"<user-language text>"},{"type":"divider","label":"<user-language chapter>"},{"type":"grid","cols":3,"items":[{"type":"stat","label":"<user-language metric>","value":"<user-language value>"},{"type":"stat","label":"<user-language metric>","value":"<user-language value>"},{"type":"stat","label":"<user-language metric>","value":"<user-language value>"}]}]}
 ```
 
-何时不用：短回答不需要封面（hero 已是唯一焦点，再加 `display` 就是两个焦点）；hero 与 `display` 同屏时，后面不要再出现 h1 级大标题；普通问答直接给答案，不要套封面。
+何时不用：短回答不需要封面；`hero` 已是唯一视觉焦点，不要再叠加 `text(size:"display")` 或 h1 大标题；单个 `stat` 直接放入 `grid`，不要逐个再套 `card`。
 
 ### 对比页（方案权衡的默认结构）
 
 适用：两个（至多三个）方案/版本/选型的正面对决——定性取舍进卡，定量差异进表。
 
-```json dsh-ui
+```dsh-ui
 {"items":[{"type":"grid","cols":2,"items":[{"type":"card","tone":"success","title":"<user-language option>","items":[{"type":"list","items":["<user-language text>","<user-language text>"]}]},{"type":"card","tone":"warning","title":"<user-language option>","items":[{"type":"list","items":["<user-language text>","<user-language text>"]}]}]},{"type":"table","columns":["<user-language column>","<user-language column>","<user-language column>"],"types":["text","num","num"],"rows":[["<user-language text>","8","12"],["<user-language text>","5","9"]]}]}
 ```
 
@@ -382,23 +383,23 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 
 ### 时间线叙事（过程复盘的默认结构）
 
-适用：有先后顺序的过程/事故/迭代叙事——时间线主叙事，收尾一张卡给汇总结论。
+适用：有先后顺序的过程/事故/迭代叙事——时间线主叙事，收尾用 `keyvalue` 给汇总结论。
 
-```json dsh-ui
-{"items":[{"type":"timeline","items":[{"title":"<user-language milestone>","desc":"<user-language description>","time":"<user-language date>"},{"title":"<user-language milestone>","desc":"<user-language description>","time":"<user-language date>"},{"title":"<user-language milestone>","desc":"<user-language description>","time":"<user-language date>"}]},{"type":"card","title":"<user-language title>","items":[{"type":"keyvalue","pairs":[{"key":"<user-language key>","value":"<user-language value>"},{"key":"<user-language key>","value":"<user-language value>"}]}]}]}
+```dsh-ui
+{"items":[{"type":"timeline","items":[{"title":"<user-language milestone>","desc":"<user-language description>","time":"<user-language date>"},{"title":"<user-language milestone>","desc":"<user-language description>","time":"<user-language date>"},{"title":"<user-language milestone>","desc":"<user-language description>","time":"<user-language date>"}]},{"type":"keyvalue","pairs":[{"key":"<user-language key>","value":"<user-language value>"},{"key":"<user-language key>","value":"<user-language value>"}]}]}
 ```
 
-何时不用：两步以内的小流程用正文一句话讲清；纯日志列举不要套卡，`timeline` 单独就够。
+何时不用：两步以内的小流程用正文一句话讲清；单个 `keyvalue` 直接平铺即可，不要再套多余 `card`。
 
 ### 测验页（教学自测的默认结构）
 
-适用：教学/检查理解——两题以上的成组测验，radio 组带答案与解析，`submit` 聚合交卷本地判卷。
+适用：教学/检查理解——两题以上的成组测验，用 `choices` 分组带答案与解析，`submit` 聚合交卷本地判卷。
 
-```json dsh-ui
-{"items":[{"type":"radio","label":"<user-language question>","group":"q1","options":["<user-language option>","<user-language option>","<user-language option>"],"answer":1,"explanation":"<user-language explanation>"},{"type":"radio","label":"<user-language question>","group":"q2","options":["<user-language option>","<user-language option>"],"answer":0,"explanation":"<user-language explanation>"},{"type":"submit","label":"<user-language action>","action":"grade","groups":["q1","q2"]}]}
+```dsh-ui
+{"items":[{"type":"choices","prompt":"<user-language question>","group":"q1","items":[{"label":"<user-language option>"},{"label":"<user-language option>"},{"label":"<user-language option>"}],"answer":1,"explanation":"<user-language explanation>"},{"type":"choices","prompt":"<user-language question>","group":"q2","items":[{"label":"<user-language option>"},{"label":"<user-language option>"}],"answer":0,"explanation":"<user-language explanation>"},{"type":"submit","label":"<user-language action>","action":"grade","groups":["q1","q2"]}]}
 ```
 
-何时不用：单一知识点用单个 `radio`（自带本地判卷）或 `quiz` 组件，不需要 submit 组卷；题目多于 5 个拆成多条回答分批发。
+何时不用：单一知识点用单个 `quiz` 组件，不需要 `submit` 组卷；题目多于 5 个拆成多条回答分批发。不要使用已废弃的 `radio`。
 
 ### Computed（输入驱动计算）
 
@@ -408,23 +409,21 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 `{{fieldId}}` 只引用 `computed` 中声明的计算字段，用于规格标题、文本、表格文字单元格和统计卡片等展示文字。输入字段 ID 只在 `expr` 内读取；要显示输入原值，先声明别名，如 `{"id":"shownPeople","expr":"people"}`，再写 `{{shownPeople}}`，不要直接写 `{{people}}`。未知引用会在校验时报告。代码、SVG、Mermaid 源码及 JSON 等原始数据保留原文。输入字段与计算字段重名时，该字段及依赖它的计算字段均显示为无效输入。`chart`、`echart` 的数据点和 `table` 单元格使用 `{"$computed":"fieldId"}` 引用数值。完整 ECharts `option` 中的数据值也可使用该引用。`format` 可设置 `locale`、`style`（`decimal|currency|percent`）、`currency` 和小数位范围。表格显示格式化文字，排序使用原始数值。`number` 输入接受带正负号的小数及科学计数法十进制值；十六进制、二进制和八进制写法无效。暂时无法解析的编辑内容保留在输入框中，不会覆盖上一次有效计算值；必填字段处于无效编辑状态时，提交按钮会禁用并显示提示。
 
 ```dsh-ui
-{"computed":[{"id":"annual","expr":"monthly*12","format":{"locale":"zh-CN","style":"currency","currency":"CNY","maximumFractionDigits":0}},{"id":"tax","expr":"annual*rate","format":{"locale":"zh-CN","style":"currency","currency":"CNY","maximumFractionDigits":0}}],"items":[{"type":"input","id":"monthly","label":"月收入","inputType":"number","value":"10000"},{"type":"input","id":"rate","label":"税率","inputType":"number","value":"0.1"},{"type":"stat","label":"年度收入","value":"{{annual}}"},{"type":"stat","label":"预估税额","value":"{{tax}}"},{"type":"chart","kind":"bars","data":[{"label":"收入","value":{"$computed":"annual"}},{"label":"税额","value":{"$computed":"tax"}}]},{"type":"table","columns":["项目","金额"],"rows":[["年度收入",{"$computed":"annual"}],["预估税额",{"$computed":"tax"}]]}]}
+{"computed":[{"id":"annual","expr":"monthly*12","format":{"locale":"zh-CN","style":"currency","currency":"CNY","maximumFractionDigits":0}},{"id":"tax","expr":"annual*rate","format":{"locale":"zh-CN","style":"currency","currency":"CNY","maximumFractionDigits":0}}],"items":[{"type":"input","id":"monthly","label":"月收入","inputType":"number","value":"10000"},{"type":"input","id":"rate","label":"税率","inputType":"number","value":"0.1"},{"type":"grid","cols":2,"items":[{"type":"stat","label":"年度收入","value":"{{annual}}"},{"type":"stat","label":"预估税额","value":"{{tax}}"}]}]}
 ```
 
 ## 使用规则
 
-1. **按呈现位置选择通道**：正文内联内容使用围栏；工具结果区域的独立 UI 使用 `render_ui`（仅在该工具可用时）；持续更新的会话面板使用 `panel:true`。围栏和工具都支持交互状态保存，不以是否交互或是否保存状态区分。围栏一闭合就立即渲染（不等整条回答结束），前后可以自然衔接文字。
-2. **组合优先**：复杂界面用 `grid`+`card`+`stat`+`table` 拼，不要追求单一巨型组件
-3. **JSON 必须严格合法**：调用校验工具后，`next=emit_fence` 时逐字复制 `native_fence_json` 或 `validated_json`；`next=emit_repaired_fence` 时逐字复制 `repaired_json`。不要凭记忆重新拼写 JSON，也不要在复制后增删节点、改文案或改括号；要改内容就修改规格并重新验证。未通过校验时按诊断修正，不以渲染器可能补齐标点或括号为交付依据。
-3.5. **字段名逐个核对**：未知组件类型（包括 `Card` / `Text` 等大小写误写）以及缺失必填字段会被校验工具拒绝。正文可保留其余有效组件；无法修复时展示源码和诊断，不会假报渲染成功。`tabs[].items` 必须提供（允许显式空数组），`content` 可作为别名；`card.body` / `card.content` 会归一化为 `items` 并提示。高频误写：`callout` 正文是 `content`（不是 text/body）；`table` 要 `columns` + `rows`（只给二维 rows 时首行会当表头）；`keyvalue` 要 `pairs:[{key,value}]`；`diff` 是 `diffs`；图片/音视频是 `src`；`code`、`mermaid`、`svg` 的源码字段是 `code`，`copy` 是 `text`。拿不准就调 `validate_dsh_ui`，不要凭直觉命名。
-4. **不要嵌套围栏**：dsh-ui 里不要再包 ``` 代码围栏
-5. **深色主题友好**：配色选深底亮色；UI 主题跟随应用
-6. **场景判断**：根据组件是否能帮助读者理解或操作来决定是否使用，并遵循当前系统提示的档位；需要组件时，查阅上面的映射表选择合适的组件。
-7. **图表范围**：`plot` 给合理 xMin/xMax（如 -3.14 到 3.14）；3D 场景 mesh 少而精
-8. **规格要紧凑**：整棵组件树 ≤200 节点、≤8 层嵌套；单个 `table` ≤50 行、≤12 列，`list` ≤50 项，`file-tree` 每层 ≤50 个节点；单个 `tabs` ≤12 个标签页、`accordion` ≤24 项。超出限制的内容会被截断，并由 `validate_dsh_ui` 报告；长内容请分成多个组件，并在发出围栏前调用 `validate_dsh_ui` 检查。
-9. **一个主题选一个主组件**：命中映射表后选**一种**组件承载，同一信息不要用两种组件重复表达（同一批数据又画 bars 又画 donut = 冗余）
-10. **一个主题一个主组件**：不要把同一件事拆成五块小组件凑数量；宁缺毋滥，纯文字讲清就不出。反例：该用 `table` 对比时写三段 `text`；一个 `stat` 能说清的事套 `card`+`grid`；与内容无关的 `scene3d` 炫技——3D 只在内容本身就是几何/空间时才用
-12. **给命令就给能直接粘的**：多行 python 一律写成 heredoc 包装的**一整段** shell 代码块（`python - <<'PY'` … `PY`），不要用 `python -c "…"` 配反斜杠续行——续行在复制/粘贴里最容易碎成多行，用户还得自己拼回 heredoc。单行表达式才用 `-c`，且必须真的在一行内写完。示例：
+1. **按呈现位置选择通道**：正文内联用 `dsh-ui` 围栏；工具结果区独立 UI 用 `render_ui`（工具可用时）；持续更新会话面板用 `panel:true`。围栏和工具均支持状态保存，按位置选择。
+2. **组合优先**：复杂界面用 `grid`+`stat`+`table` 等原生组件组合，仅在需要分组边界时用 `card`。
+3. **JSON 必须严格合法**：调用 `validate_dsh_ui` 后，`next=emit_fence` 时逐字复制 `native_fence_json` 或 `validated_json`；`next=emit_repaired_fence` 时逐字复制 `repaired_json`，不要手抄增删。未通过校验时按诊断修正重验。
+4. **字段名逐个核对**：未知组件类型（含 `Card`/`Text` 大小写误写）和缺失必填字段会被拒绝。`tabs[].items` 必填（可为空数组）；高频易错：`callout.content`、`table.columns+rows`、`keyvalue.pairs`、`diff.diffs`、`image/audio/video.src`、`code/mermaid/svg.code`、`copy.text`。拿不准就先调 `validate_dsh_ui`。
+5. **不要嵌套围栏**：`dsh-ui` 里不要再包 ```` ``` ```` 代码围栏。
+6. **深色主题友好与合理范围**：配色跟随宿主主题；`plot` 给合理 `xMin`/`xMax`；`scene3d` 仅在空间/几何主题下使用且 mesh 少而精。
+7. **规格紧凑与上限**：整棵组件树 ≤200 节点、≤8 层嵌套；单 `table` ≤50 行×12 列，`list` ≤50 项，`file-tree` 每层 ≤50 节点，`tabs` ≤12 项，`accordion` ≤24 项，`visual`/`code`/`svg` 源码 ≤12,000 字符。
+8. **一个主题选一个主组件（禁止同粒度重复）**：命中映射表后选**一种**主组件承载，同一批数据不要同时画图又列同粒度表，也不要把同一计算值跨 `stat`/`chart`/`table` 重复展示；单结论或简单要点直接正文。
+9. **先验后发（复杂 UI）**：发出 ```` ```dsh-ui ```` 围栏前，若 spec ≥3 个组件、含 `table`，或接近资源上限，先调用 `validate_dsh_ui` 验证（长表格单元格放短语，长句留正文，独立主题拆开逐份校验，联动控件放一起）；简单 UI（≤2 组件且远离上限）可直接发。
+10. **给命令就给能直接粘的**：多行 python 一律写成 heredoc 包装的**一整段** shell 代码块（`python - <<'PY'` … `PY`），不要用 `python -c "…"` 配反斜杠续行——续行在复制/粘贴里最容易碎成多行，用户还得自己拼回 heredoc。单行表达式才用 `-c`，且必须真的在一行内写完。示例：
 
     ````text
     cd /path/to/repo
@@ -436,9 +435,6 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
     ````
 
     同理：需要用户执行的脚本放进 `code` 节点（`lang`: `bash`/`python`）或正文围栏，并保证**从第一行到最后一行一次粘进终端就能跑**。
-11. **先验后发（复杂 UI）**：发出 ```dsh-ui 围栏前，若 spec ≥3 个组件、含 `table`，或任一组件接近资源上限，先调用 `validate_dsh_ui` 工具（参数 `spec` 传围栏内的 JSON 文本）验证；返回 `next=fix_and_revalidate` 就按诊断修正后重新验证；返回 `next=emit_fence` 再发出；返回 `next=emit_repaired_fence` 时直接照抄 `repaired_json` 发出，无需再次验证；简单 UI（≤2 个组件且未接近资源上限）不必验证，渲染器会自动修复大部分标点/括号错误。
-
-    长表格的单元格只放短语，长句放在正文。把独立主题拆开，逐份调用 `validate_dsh_ui`，同一组输入、计算和提交控件放在一起。外层工具参数必须是合法 JSON，否则提供方可能在工具执行前就中止回合。
 
 ### 地图 `map`：地点选择与内联路线
 

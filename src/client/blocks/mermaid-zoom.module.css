@@ -75,12 +75,13 @@
 }
 
 .opener:focus-visible {
-  outline: 2px solid var(--dsl-g-accent);
-  outline-offset: 3px;
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+  outline-offset: var(--dsl-g-ring-offset, 2px);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff);
 }
 
 .expand {
-  font-size: 15px;
+  font-size: var(--dsl-g-font-body, 14.5px);
   line-height: 1;
   pointer-events: none;
 }
@@ -184,6 +185,7 @@
 .tools {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--dsl-g-gap-xs, 4px);
   flex-shrink: 0;
 }
@@ -201,7 +203,7 @@
   background: transparent;
   color: var(--dsw-alias-label-secondary, inherit);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--dsl-g-font-title, 13.5px);
   line-height: 1;
   cursor: pointer;
 }
@@ -212,6 +214,11 @@
   color: var(--dsw-alias-label-primary);
 }
 
+.tool:not(:disabled):active,
+.close:active {
+  transform: var(--dsl-g-active-press, translateY(1px));
+}
+
 .tool:disabled {
   opacity: .45;
   cursor: not-allowed;
@@ -219,12 +226,13 @@
 
 .tool:focus-visible,
 .close:focus-visible {
-  outline: 2px solid var(--dsl-g-accent);
-  outline-offset: 2px;
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+  outline-offset: var(--dsl-g-ring-offset, 2px);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff);
 }
 
 .close {
-  font-size: 16px;
+  font-size: var(--dsl-g-font-h3, 16px);
 }
 
 /* 舞台吃掉指针与滚轮，缩放只作用在 surface 的 transform 上。 */
@@ -245,6 +253,11 @@
 
 .stage:active {
   cursor: grabbing;
+}
+
+.stage:focus-visible {
+  outline: 2px solid var(--dsl-g-accent);
+  outline-offset: -2px;
 }
 
 .surface {
@@ -278,4 +291,63 @@
   color: var(--dsw-alias-label-tertiary, inherit);
   font-size: var(--dsl-g-font-meta, 12.5px);
   text-align: center;
+}
+
+.chartBox {
+  position: relative;
+}
+
+.chartActions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.chartActionBtn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, CanvasText);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.chartActionBtn:hover {
+  border-color: var(--dsl-g-accent);
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+.chartActionBtn:focus-visible {
+  outline: 2px solid var(--dsl-g-accent);
+  outline-offset: 2px;
+}
+
+.surface :global(img) {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+/* Percentage-width charts have no intrinsic width for a shrink-to-fit stage. */
+.surface:has(> [data-genui-chart]),
+.surface:has(> img) {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 16px;
+}
+
+.surface > [data-genui-chart] {
+  width: 100%;
+  min-width: 0;
+}
+
+.surface [data-genui-line] > svg {
+  width: 100%;
+  height: auto;
 }

@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createGenuiArtifact } from '../src/client/artifact/create.ts'
 import '../src/client/standalone/runtime.tsx'
+import { loadGenuiAsset } from '../src/client/standalone/asset-loader.ts'
 import { CodeBlock, JsonTree } from '../src/client/standalone/primitive-adapter.tsx'
 import { setLocale } from '../src/client/i18n/index.ts'
 
@@ -67,5 +68,62 @@ describe('standalone runtime', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Grade' }))
     expect(screen.getByText(/得分/)).toBeTruthy()
     act(() => unmount())
+  })
+
+  it('cleans up the measurement iframe and allows retry after a standalone mermaid load failure', async () => {
+    const bundle = document.createElement('script')
+    bundle.type = 'application/octet-stream'
+    bundle.dataset.genuiBundle = 'mermaid'
+    bundle.textContent = btoa('/* mermaid bundle */')
+    document.body.appendChild(bundle)
+
+    const originalCreateObjectURL = URL.createObjectURL
+    const originalRevokeObjectURL = URL.revokeObjectURL
+    URL.createObjectURL = vi.fn(() => 'blob:mock-mermaid')
+    URL.revokeObjectURL = vi.fn()
+    const originalBodyAppendChild = document.body.appendChild.bind(document.body)
+    let attempt = 0
+    const mockEngine = { render: vi.fn() }
+    const bodyAppendSpy = vi.spyOn(document.body, 'appendChild').mockImplementation(<T extends Node>(node: T): T => {
+      const inserted = originalBodyAppendChild(node)
+      if (node instanceof HTMLIFrameElement && 'genuiMermaidMeasure' in node.dataset && node.contentDocument !== null) {
+        const frameDoc = node.contentDocument
+        const originalHeadAppend = frameDoc.head.appendChild.bind(frameDoc.head)
+        frameDoc.head.appendChild = (<U extends Node>(child: U): U => {
+          const added = originalHeadAppend(child)
+          const script = child as unknown as HTMLScriptElement
+          if (script.tagName === 'SCRIPT' && script.src === 'blob:mock-mermaid') {
+            attempt += 1
+            queueMicrotask(() => {
+              if (attempt === 1) {
+                script.onerror?.(new Event('error'))
+              } else {
+                const win = frameDoc.defaultView as (Window & { __GenuiAssets__?: Record<string, unknown> }) | null
+                if (win !== null) win.__GenuiAssets__ = { mermaid: mockEngine }
+                script.onload?.(new Event('load'))
+              }
+            })
+          }
+          return added
+        }) as typeof frameDoc.head.appendChild
+      }
+      return inserted
+    })
+
+    try {
+      await expect(loadGenuiAsset('mermaid')).rejects.toThrow("genui asset 'mermaid.js' failed to load")
+      expect(document.querySelectorAll('iframe[data-genui-mermaid-measure]')).toHaveLength(0)
+
+      const loaded = await loadGenuiAsset('mermaid')
+      expect(loaded).toBe(mockEngine)
+      expect(attempt).toBe(2)
+      expect(document.querySelectorAll('iframe[data-genui-mermaid-measure]')).toHaveLength(1)
+    } finally {
+      bodyAppendSpy.mockRestore()
+      URL.createObjectURL = originalCreateObjectURL
+      URL.revokeObjectURL = originalRevokeObjectURL
+      bundle.remove()
+      document.querySelectorAll('iframe[data-genui-mermaid-measure]').forEach(node => node.remove())
+    }
   })
 })

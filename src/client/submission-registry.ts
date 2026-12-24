@@ -27,7 +27,7 @@ export interface CheckboxSubmissionMember {
 export interface FieldSubmissionMember {
   kind: 'field'
   key: string
-  fieldType: 'input' | 'editor' | 'textarea' | 'select' | 'slider' | 'map' | 'diagram' | 'date-picker' | 'segmented-control'
+  fieldType: 'input' | 'editor' | 'textarea' | 'select' | 'slider' | 'switch' | 'map' | 'diagram' | 'date-picker' | 'segmented-control'
   secret: boolean
   datePicker?: { mode: 'single' | 'range'; min?: string; max?: string }
 }
@@ -110,6 +110,7 @@ export function analyzeSubmissionRegistry(spec: GenuiSpec, allowExternalGroups =
       case 'editor':
       case 'select':
       case 'slider':
+      case 'switch':
       case 'date-picker':
       case 'segmented-control':
       case 'map':

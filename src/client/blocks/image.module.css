@@ -19,8 +19,9 @@
 }
 
 .zoom:focus-visible {
-  outline: 2px solid var(--dsl-g-accent);
-  outline-offset: 3px;
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+  outline-offset: var(--dsl-g-ring-offset, 2px);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff);
 }
 
 .expand {
@@ -94,7 +95,7 @@
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
-  font-size: 16px;
+  font-size: var(--dsl-g-font-h3, 16px);
   line-height: 1;
   cursor: pointer;
 }
@@ -104,9 +105,14 @@
   color: var(--dsw-alias-label-primary);
 }
 
+.dialogClose:active {
+  transform: var(--dsl-g-active-press, translateY(1px));
+}
+
 .dialogClose:focus-visible {
-  outline: 2px solid var(--dsl-g-accent);
-  outline-offset: 2px;
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+  outline-offset: var(--dsl-g-ring-offset, 2px);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff);
 }
 
 .frame {
