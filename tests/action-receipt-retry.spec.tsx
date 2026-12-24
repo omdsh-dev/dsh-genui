@@ -292,3 +292,29 @@ describe('/panel instruction failure notice and retry', () => {
     })
   })
 })
+
+it('invalidates in-flight receipts and retry when the reader edits a field', async () => {
+  const first = deferred<GenuiActionResult>()
+  const send = vi.fn().mockReturnValueOnce(first.promise).mockReturnValue({ status: 'sent' })
+  render(
+    <GenuiActionContext.Provider value={send}>
+      <GenuiBlock spec={{ items: [
+        { type: 'input', id: 'city', label: '申请城市' },
+        { type: 'submit', label: '提交申请', action: 'apply' },
+      ] }} />
+    </GenuiActionContext.Provider>,
+  )
+  const city = screen.getByRole('textbox')
+  const button = screen.getByRole('button', { name: '提交申请' }) as HTMLButtonElement
+  fireEvent.change(city, { target: { value: '上海' } })
+  fireEvent.click(button)
+  expect(screen.getAllByText(t('block.action.sending'))).toHaveLength(1)
+  fireEvent.change(city, { target: { value: '北京' } })
+  expect(button.disabled).toBe(true)
+  await act(async () => first.resolve({ status: 'failed' }))
+  expect(screen.queryByRole('button', { name: t('block.action.retry') })).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+  fireEvent.click(button)
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(send).toHaveBeenLastCalledWith('apply', expect.objectContaining({ fields: { city: '北京' } }))
+})

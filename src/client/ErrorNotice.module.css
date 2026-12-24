@@ -1,0 +1,57 @@
+.notice {
+  --danger: var(--dsw-alias-state-error-primary, #da3434);
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  text-align: start;
+  padding: 8px 12px;
+  border-radius: var(--dsl-g-radius-control, 8px);
+  color: var(--dsl-g-ink-danger, #ad2727);
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+  font-size: var(--dsl-g-font-title, 13.5px);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.notice > svg { margin-top: 5px; }
+.message { padding-block: 3px; font-weight: 600; }
+.notice details {
+  color: var(--dsw-alias-label-primary, CanvasText);
+  font-size: var(--dsl-g-font-meta, 12.5px);
+}
+.notice details > div { margin-block: 4px; white-space: pre-wrap; }
+.notice summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  width: fit-content;
+  color: var(--dsl-g-ink-muted, inherit);
+  cursor: pointer;
+  list-style: none;
+}
+.notice summary::-webkit-details-marker { display: none; }
+.notice summary::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-inline-end: 1.4px solid;
+  border-bottom: 1.4px solid;
+  transform: translateY(-2px) rotate(45deg);
+}
+.notice details[open] summary::after { transform: translateY(1px) rotate(225deg); }
+.notice button {
+  padding: 3px 6px;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.notice button:hover { background: color-mix(in srgb, var(--danger) 9%, transparent); }
+.notice summary:hover { color: inherit; }
+.notice :is(button, summary):focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }

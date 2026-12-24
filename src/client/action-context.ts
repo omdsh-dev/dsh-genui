@@ -77,3 +77,15 @@ export const GenuiSessionContext: Context<string | undefined> = createContext<st
 export function useGenuiSessionId(): string | undefined {
   return useContext(GenuiSessionContext)
 }
+
+/** Optional composer draft writer (`conversation.input.for(scope).setDraft`).
+ *  Returns `true` when the host accepted the draft, `false` when unavailable. */
+export type GenuiDraftHandler = (text: string) => boolean | void
+
+/** Shared composer draft context owned by this plugin. */
+export const GenuiDraftContext: Context<GenuiDraftHandler | undefined> = createContext<GenuiDraftHandler | undefined>(undefined)
+
+/** Read the installed composer draft handler, if any. */
+export function useGenuiDraft(): GenuiDraftHandler | undefined {
+  return useContext(GenuiDraftContext)
+}

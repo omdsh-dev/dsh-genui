@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { setLocale } from '../src/client/i18n/index.ts'
@@ -311,5 +313,17 @@ describe('x-post / linkedin-post rendering', () => {
     setLocale('zh')
     render(<GenuiBlock spec={LINKEDIN_EXAMPLE as GenuiSpec} />)
     expect(screen.getByText(/^≈ 在桌面信息流中/).textContent).toContain('估算；LinkedIn 未公布折叠位置')
+  })
+
+  it('never passes percentage tint tokens directly to background and includes dark theme contrast overrides', () => {
+    const css = readFileSync(join(process.cwd(), 'src/client/blocks/social-post.module.css'), 'utf8')
+    expect(css).not.toMatch(/background:\s*var\(--dsl-g-tint(?:-strong)?\b/)
+    expect(css).toMatch(/\.media img \{[^}]*background:\s*var\(--dsl-g-hover,/)
+    expect(css).toMatch(/\.deviceSwitch button\[aria-pressed='true'\] \{[^}]*background:\s*var\(--dsl-g-hover-strong,/)
+    expect(css).toMatch(/body\[data-ds-dark-theme\] \.social \{[^}]*--social-warn:\s*#f7b955;[^}]*--social-error:\s*#ff7a80;/)
+    expect(css).toMatch(/body\[data-ds-dark-theme\] \.x \{[^}]*--social-link:\s*#5cc0ff;/)
+    expect(css).toMatch(/body\[data-ds-dark-theme\] \.linkedin \{[^}]*--social-link:\s*#70b5f9;/)
+    expect(css).toMatch(/\.x \{[^}]*border-radius:\s*var\(--dsl-g-radius-surface,/)
+    expect(css).toMatch(/\.deviceSwitch \{[^}]*border-radius:\s*var\(--dsl-g-radius-pill,/)
   })
 })

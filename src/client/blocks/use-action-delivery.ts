@@ -65,6 +65,12 @@ export function useActionDelivery(options: { clearSentAfterMs?: number } = {}): 
   const applyResult = useCallback((seq: number, result: GenuiActionResult, legacy: boolean) => {
     if (!mountedRef.current || seqRef.current !== seq) return
     inFlightRef.current = false
+    // An edit invalidates the snapshot immediately. Keep the lock until the
+    // outstanding call settles, then discard both its receipt and retry.
+    if (lastRunRef.current === null) {
+      setState({ phase: 'idle', legacy: false, error: undefined })
+      return
+    }
     setState({ phase: result.status, legacy, error: result.error })
     if (result.status === 'sent') {
       lastRunRef.current = null
@@ -108,10 +114,10 @@ export function useActionDelivery(options: { clearSentAfterMs?: number } = {}): 
   }, [dispatch])
 
   const reset = useCallback(() => {
+    lastRunRef.current = null
     if (inFlightRef.current) return
     clearTimer()
     seqRef.current += 1
-    lastRunRef.current = null
     setState(prev => (prev.phase === 'idle' && prev.error === undefined ? prev : { phase: 'idle', legacy: false, error: undefined }))
   }, [clearTimer])
 

@@ -23,21 +23,37 @@
  * sendGenuiAction injection (built from the scoped conversation service in
  * apply) queues a [genui-action] user message back to the model.
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
-import { GenuiActionContext, type GenuiActionHandler } from './action-context.ts'
+import { GenuiActionContext, GenuiDraftContext, type GenuiActionHandler } from './action-context.ts'
 import { withFileLinkContext, type FileLinkAvailability, type FileLinkCordisContext } from './file-link-context.tsx'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { ExportableGenuiBlock } from './artifact/ExportableGenuiBlock.tsx'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
+import { useMenuKeyboard } from './a11y/index.ts'
 import { TemplateDrawer } from './TemplateDrawer.tsx'
-import { clearSessionPanel, getPanelExpandToken, getPanelNotice, getPanelSpec, getPanelStateKey, setLocalPanel, setPanelNotice, subscribePanel, subscribePanelExpand, subscribePanelNotice } from './panel-store.ts'
+import { clearBlockState, fingerprint, savedToolStateKey, type BlockInteractionState } from './interaction-store.ts'
+import {
+  clearSessionPanel,
+  getPanelExpandToken,
+  getPanelSpec, getPanelNotice, setPanelNotice, subscribePanelNotice,
+  getPanelStateKey,
+  getPanelToolId,
+  requestPanelExpand,
+  setLocalPanel,
+  subscribePanel,
+  subscribePanelExpand,
+} from './panel-store.ts'
+import { buildContinueWithStateDraft, extractSanitizedStateSummary } from './state-summary.ts'
 import { useT } from './i18n/index.ts'
 import css from './GenuiBlock.module.css'
 
 /** Resize bounds for the panel body, in px. */
 const PANEL_HEIGHT_MIN = 120
 const PANEL_HEIGHT_MAX = 600
+const PANEL_HEIGHT_DEFAULT = 360
+const PANEL_HEIGHT_STEP = 24
+const PANEL_HEIGHT_PAGE_STEP = 80
 
 /** First-panel hint dismissal flag (module-level localStorage key):
  *  shown once beside the first rendered spec, never again. */
@@ -47,14 +63,35 @@ const ONBOARD_KEY = 'dsh.genui.panel-hint'
 import { track } from './usage.ts'
 import { recordPanel, recordTemplateUse } from './achievement-store.ts'
 
+async function copyFallback(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard !== undefined) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    ta.remove()
+    return ok
+  } catch {
+    return false
+  }
+}
+
 /** Injection face built per session in apply (scoped conversation send). */
 export interface GenuiPanelInjected {
   sessionId: string
   sendGenuiAction: GenuiActionHandler
   fileLinkContext?: { ctx: FileLinkCordisContext; availability: FileLinkAvailability }
-  /** Template center "try it": insert the template instruction into the
-   *  current composer draft (standard conversation.input.for channel). */
-  insertTemplate: (text: string) => void
+  /** Template center "try it" & state continuation: insert text into the
+   *  current composer draft (standard conversation.input.for channel).
+   *  Returns `false` when the host does not expose `setDraft`. */
+  insertTemplate: (text: string) => boolean | void
 }
 
 export type GenuiPanelProps = PropsRuntime<'conversation.input.dock'> & GenuiPanelInjected
@@ -68,21 +105,58 @@ export type GenuiPanelProps = PropsRuntime<'conversation.input.dock'> & GenuiPan
 export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLinkContext }: GenuiPanelProps) {
   const t = useT()
   const spec = useSyncExternalStore(subscribePanel, () => getPanelSpec(sessionId))
+  const activeToolId = useSyncExternalStore(subscribePanel, () => getPanelToolId(sessionId))
+  const stateKey = useSyncExternalStore(subscribePanel, () => getPanelStateKey(sessionId))
   const expandToken = useSyncExternalStore(subscribePanelExpand, () => getPanelExpandToken(sessionId))
   const notice = useSyncExternalStore(subscribePanelNotice, () => getPanelNotice(sessionId))
   const [retryingNotice, setRetryingNotice] = useState(false)
   const [collapsed, setCollapsed] = useState(true)
+  // 首次展开后保持内容组件树挂载，收起或切抽屉时改为受控隐藏以保留未持久化状态。
+  const [everExpanded, setEverExpanded] = useState(false)
   // Custom body height from the resize drag; null = the CSS default (360px).
   const [bodyHeight, setBodyHeight] = useState<number | null>(null)
   const [resizing, setResizing] = useState(false)
   const dragStart = useRef<{ y: number; height: number } | null>(null)
   const bodyRef = useRef<HTMLDivElement | null>(null)
-  // Template center (0.9.4) + achievements (0.9.5): the drawer host —
-  // null = closed, 'templates' | 'achievements' = open on that tab.
-  const [drawer, setDrawer] = useState<null | 'templates' | 'achievements'>(null)
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const contentScrollTopRef = useRef(0)
+  // Template center (0.9.4) + my tools + achievements (0.9.5): the drawer host —
+  // null = closed, 'templates' | 'tools' | 'achievements' = open on that tab.
+  const [drawer, setDrawer] = useState<null | 'templates' | 'tools' | 'achievements'>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const menuList = useRef<HTMLDivElement>(null)
+  const menuTrigger = useRef<HTMLButtonElement>(null)
+  const { onMenuKeyDown, onTriggerKeyDown, closeAndRestoreFocus } = useMenuKeyboard({
+    open: menuOpen, menuRef: menuList, triggerRef: menuTrigger, onClose: () => setMenuOpen(false),
+  })
   const [flash, setFlash] = useState<string | null>(null)
   const flashTimer = useRef(0)
+  const [panelState, setPanelState] = useState<BlockInteractionState | undefined>(undefined)
+  const [toolResetGen, setToolResetGen] = useState(0)
   const hasSpec = spec !== null && spec.items.length > 0
+  if (!collapsed && hasSpec && !everExpanded) setEverExpanded(true)
+  if (!hasSpec && everExpanded) setEverExpanded(false)
+
+  // Reset tracked snapshot when the panel identity changes.
+  useLayoutEffect(() => {
+    setPanelState(undefined)
+  }, [stateKey])
+
+  useLayoutEffect(() => {
+    const menu = menuList.current
+    if (!menuOpen || !menu) return
+    // Docked panels usually open upwards, but a short transcript can start near the top.
+    if (menu.getBoundingClientRect().top < 4) {
+      menu.style.top = 'calc(100% + 4px)'
+      menu.style.bottom = 'auto'
+    }
+  }, [menuOpen])
+
+  const stateSummary = useMemo(
+    () => (spec === null ? null : extractSanitizedStateSummary(spec, panelState)),
+    [spec, panelState],
+  )
   // First-panel hint: shown once beside the first rendered spec (never on the
   // hero — the host composer hero flex-compresses dock items with no content,
   // and the template button is a permanent header entry anyway).
@@ -143,6 +217,44 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   // Template-center flash timer must not outlive the dock.
   useEffect(() => () => window.clearTimeout(flashTimer.current), [])
 
+  const contentHidden = collapsed || drawer !== null
+  // 隐藏期间通过 DOM inert 属性阻断键盘焦点、快捷键与意外提交（React 18 用命令式属性同步）。
+  useLayoutEffect(() => {
+    const body = bodyRef.current
+    if (body !== null) {
+      if (collapsed) body.setAttribute('inert', '')
+      else body.removeAttribute('inert')
+    }
+    const content = contentRef.current
+    if (content !== null) {
+      if (contentHidden) {
+        content.setAttribute('inert', '')
+        const active = document.activeElement
+        if (active instanceof HTMLElement && content.contains(active)) active.blur()
+      } else {
+        content.removeAttribute('inert')
+      }
+    }
+    if (!contentHidden && body !== null && contentScrollTopRef.current > 0) {
+      body.scrollTop = contentScrollTopRef.current
+    }
+  }, [collapsed, contentHidden, everExpanded, hasSpec])
+  useEffect(() => {
+    if (!menuOpen) return
+    const closeOutside = (event: PointerEvent): void => {
+      if (event.target instanceof Node && !menuRef.current?.contains(event.target)) setMenuOpen(false)
+    }
+    const closeEscape = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('keydown', closeEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('keydown', closeEscape)
+    }
+  }, [menuOpen])
+
   /** Start a vertical resize drag on the panel's top edge. Dragging UP grows
    * the panel (the edge moves toward the message flow); dragging down shrinks
    * it. Pointer capture binds move/up/cancel to the HANDLE, so dragging past
@@ -151,9 +263,10 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   const startResize = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault()
     const handle = e.currentTarget
-    // Track from the current committed height (state mirrors the drag, the
-    // CSS default otherwise) — no DOM measurement needed.
-    const startHeight = bodyHeight ?? 360
+    // Start from the explicit custom height or the actual measured auto height
+    // (falling back to 360 in non-layout environments such as jsdom).
+    const measured = bodyRef.current?.getBoundingClientRect().height
+    const startHeight = bodyHeight ?? (measured !== undefined && measured > 0 ? Math.round(measured) : 360)
     dragStart.current = { y: e.clientY, height: startHeight }
     setResizing(true)
     try {
@@ -180,26 +293,89 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
     handle.addEventListener('pointercancel', onUp)
   }, [bodyHeight])
 
+  const clampHeight = useCallback(
+    (next: number): number => Math.min(PANEL_HEIGHT_MAX, Math.max(PANEL_HEIGHT_MIN, Math.round(next))),
+    [],
+  )
+  const currentHeight = bodyHeight ?? PANEL_HEIGHT_DEFAULT
+  const stepHeight = useCallback((delta: number) => {
+    setBodyHeight(prev => clampHeight((prev ?? PANEL_HEIGHT_DEFAULT) + delta))
+  }, [clampHeight])
+
+  const onResizeKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? PANEL_HEIGHT_PAGE_STEP : PANEL_HEIGHT_STEP
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      stepHeight(step)
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      stepHeight(-step)
+    } else if (e.key === 'PageUp') {
+      e.preventDefault()
+      stepHeight(PANEL_HEIGHT_PAGE_STEP)
+    } else if (e.key === 'PageDown') {
+      e.preventDefault()
+      stepHeight(-PANEL_HEIGHT_PAGE_STEP)
+    } else if (e.key === 'Home') {
+      e.preventDefault()
+      setBodyHeight(PANEL_HEIGHT_MIN)
+    } else if (e.key === 'End') {
+      e.preventDefault()
+      setBodyHeight(PANEL_HEIGHT_MAX)
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      setBodyHeight(PANEL_HEIGHT_DEFAULT)
+    }
+  }, [stepHeight])
+
   if (!hasSpec) return null
 
+  const heightPercent = Math.round(((currentHeight - PANEL_HEIGHT_MIN) / (PANEL_HEIGHT_MAX - PANEL_HEIGHT_MIN)) * 100)
   const showFlash = (text: string): void => {
     setFlash(text)
     window.clearTimeout(flashTimer.current)
     flashTimer.current = window.setTimeout(() => setFlash(null), 2500)
   }
 
+  const handleContinueWithState = async (): Promise<void> => {
+    if (spec === null) return
+    const draft = buildContinueWithStateDraft(spec, panelState)
+    if (draft === '') return
+    const accepted = insertTemplate?.(draft) ?? (insertTemplate === undefined ? false : true)
+    if (accepted !== false) {
+      showFlash(t('panel.flash.stateInserted'))
+      return
+    }
+    const copied = await copyFallback(draft)
+    showFlash(copied ? t('panel.flash.stateCopied') : t('panel.flash.copyFailed'))
+  }
+
+  const handleResetToolState = (): void => {
+    if (activeToolId === null) return
+    clearBlockState(savedToolStateKey(activeToolId))
+    setPanelState(undefined)
+    setToolResetGen(g => g + 1)
+    showFlash(t('panel.flash.toolReset'))
+  }
+
   return (
     <div className={css.panel} data-genui-panel>
-      {/* Resize grip on the panel's TOP EDGE (above the header): the drag
+      {/* Resize grip on the panel's TOP edge (above the header): the drag
           target the user described — the outermost top border, not a strip
           under the title. */}
       {!collapsed && (
         <div
           role="separator"
+          tabIndex={0}
           aria-orientation="horizontal"
           aria-label={t('panel.resize.aria')}
+          aria-valuenow={currentHeight}
+          aria-valuemin={PANEL_HEIGHT_MIN}
+          aria-valuemax={PANEL_HEIGHT_MAX}
+          aria-valuetext={t('panel.resize.value', { height: currentHeight, percent: heightPercent })}
           className={`${css.panelResizeHandle}${resizing ? ` ${css.panelResizeHandleActive}` : ''}`}
           onPointerDown={startResize}
+          onKeyDown={onResizeKeyDown}
         />
       )}
       <div className={css.panelHeader}>
@@ -218,28 +394,58 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
             </svg>
           </span>
         </button>
-        {/* Template center (0.9.4): one button — the discovery surface for
-            new users and a quick-start entry for everyone. */}
-        <button
-          type="button"
-          className={`${css.panelTpl}${drawer === 'templates' ? ` ${css.panelTplActive}` : ''}`}
-          aria-label={t('panel.templates.aria')}
-          title={t('panel.templates.title')}
-          onClick={() => { if (drawer !== 'templates') track('template.open'); setCollapsed(false); setDrawer(d => (d === 'templates' ? null : 'templates')) }}
-        >
-          {t('panel.templates')}
-        </button>
-        {/* Achievements (0.9.5): the exploration trophies, rendered by GenUI
-            itself (dogfooding). */}
-        <button
-          type="button"
-          className={`${css.panelTpl}${drawer === 'achievements' ? ` ${css.panelTplActive}` : ''}`}
-          aria-label={t('panel.achievements.aria')}
-          title={t('panel.achievements.title')}
-          onClick={() => { if (drawer !== 'achievements') track('achievements.open'); setCollapsed(false); setDrawer(d => (d === 'achievements' ? null : 'achievements')) }}
-        >
-          {t('panel.achievements')}
-        </button>
+        {/* Secondary panel entries (templates & trophies) tucked into a compact
+            overflow menu so the header stays focused on the active content. */}
+        <div className={css.panelMoreWrap} ref={menuRef}>
+          <button
+            ref={menuTrigger}
+            onKeyDown={event => onTriggerKeyDown(event, () => setMenuOpen(true))}
+            type="button"
+            className={`${css.panelMore}${drawer !== null || menuOpen ? ` ${css.panelMoreActive}` : ''}`}
+            aria-label={t('panel.more.aria')}
+            title={t('panel.more.title')}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(open => !open)}
+          >
+            <span aria-hidden>⋯</span>
+          </button>
+          {menuOpen && (
+            <div className={css.panelMenu} role="menu" ref={menuList} onKeyDown={onMenuKeyDown}>
+              {drawer === null && stateSummary !== null && stateSummary.count > 0 && (
+                <button type="button" role="menuitem" tabIndex={-1} className={css.panelMenuItem}
+                  aria-label={t('panel.continueWithState.aria')}
+                  onClick={() => { closeAndRestoreFocus(); void handleContinueWithState() }}>
+                  {t('panel.continueWithState')}
+                </button>
+              )}
+              {(['templates', 'tools', 'achievements'] as const).map(tab => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className={`${css.panelMenuItem}${drawer === tab ? ` ${css.panelMenuItemActive}` : ''}`}
+                  onClick={() => {
+                    if (drawer !== tab && tab !== 'tools') track(tab === 'templates' ? 'template.open' : 'achievements.open')
+                    setCollapsed(false)
+                    setDrawer(current => current === tab ? null : tab)
+                    closeAndRestoreFocus()
+                  }}
+                >
+                  {t(`panel.${tab}.aria` as const)}
+                </button>
+              ))}
+              {drawer === null && activeToolId !== null && (
+                <button type="button" role="menuitem" tabIndex={-1} className={css.panelMenuItem}
+                  aria-label={t('panel.resetToolState.aria')}
+                  onClick={() => { closeAndRestoreFocus(); handleResetToolState() }}>
+                  {t('panel.resetToolState')}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
         {/* In-place dismiss (issue #23): the same local override `/panel
             clear` applies — persists to localStorage, notifies subscribers,
             unmounts the dock without any navigation or reload. */}
@@ -258,14 +464,21 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
           {t('panel.hint')}
         </div>
       )}
-      {!collapsed && (
+      {everExpanded && (
         <div
           ref={bodyRef}
           className={css.panelBody}
           data-genui-panel-body
-          style={bodyHeight === null ? undefined : { height: bodyHeight }}
+          hidden={collapsed}
+          aria-hidden={collapsed || undefined}
+          style={bodyHeight === null ? undefined : { height: bodyHeight, maxHeight: 'none' }}
+          onScroll={() => {
+            if (!contentHidden && bodyRef.current !== null) {
+              contentScrollTopRef.current = bodyRef.current.scrollTop
+            }
+          }}
         >
-          {drawer !== null ? (
+          {drawer !== null && (
             <TemplateDrawer
               tab={drawer}
               onUse={(text) => {
@@ -274,26 +487,54 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
                 insertTemplate(text)
                 showFlash(t('panel.flash.inserted'))
               }}
+              onOpenTool={(tool) => {
+                setLocalPanel(sessionId, tool.artifact.spec, { toolId: tool.id })
+                requestPanelExpand(sessionId)
+                setDrawer(null)
+                showFlash(t('panel.flash.toolOpened', { name: tool.name }))
+              }}
             />
-          ) : spec !== null ? (
-            <GenuiActionContext.Provider value={sendGenuiAction}>
-              {fileLinkContext === undefined
-                ? <ErrorBoundary label={t('panel.boundary')}>
-                  {/* 追加沿用基项身份，替换操作使用自身内容身份 */}
-                  <ExportableGenuiBlock spec={spec} sessionId={sessionId} stateKey={getPanelStateKey(sessionId)} />
-                </ErrorBoundary>
-                : withFileLinkContext(
-                  fileLinkContext.ctx,
-                  fileLinkContext.availability,
-                  sessionId,
-                  false,
-                  <ErrorBoundary label={t('panel.boundary')}>
+          )}
+          {spec !== null && (
+            <div
+              ref={contentRef}
+              data-genui-panel-content
+              hidden={contentHidden}
+              aria-hidden={contentHidden || undefined}
+            >
+            <GenuiDraftContext.Provider value={insertTemplate}>
+              <GenuiActionContext.Provider value={sendGenuiAction}>
+                {fileLinkContext === undefined
+                  ? <ErrorBoundary resetKey={fingerprint(JSON.stringify(spec))} label={t('panel.boundary')}>
                     {/* 追加沿用基项身份，替换操作使用自身内容身份 */}
-                    <ExportableGenuiBlock spec={spec} sessionId={sessionId} stateKey={getPanelStateKey(sessionId)} />
-                  </ErrorBoundary>,
-                )}
-            </GenuiActionContext.Provider>
-          ) : null}
+                    <ExportableGenuiBlock
+                      key={`${stateKey ?? ''}:${toolResetGen}`}
+                      spec={spec}
+                      sessionId={sessionId}
+                      stateKey={stateKey}
+                      onStateSnapshot={setPanelState}
+                    />
+                  </ErrorBoundary>
+                  : withFileLinkContext(
+                    fileLinkContext.ctx,
+                    fileLinkContext.availability,
+                    sessionId,
+                    false,
+                    <ErrorBoundary resetKey={fingerprint(JSON.stringify(spec))} label={t('panel.boundary')}>
+                      {/* 追加沿用基项身份，替换操作使用自身内容身份 */}
+                      <ExportableGenuiBlock
+                        key={`${stateKey ?? ''}:${toolResetGen}`}
+                        spec={spec}
+                        sessionId={sessionId}
+                        stateKey={stateKey}
+                        onStateSnapshot={setPanelState}
+                      />
+                    </ErrorBoundary>,
+                  )}
+              </GenuiActionContext.Provider>
+            </GenuiDraftContext.Provider>
+            </div>
+          )}
         </div>
       )}
       {notice !== null && (

@@ -1,3 +1,4 @@
+import { ErrorNotice } from '../ErrorNotice.tsx'
 import { genuiMediaSrc } from '../media-overrides.ts'
 /**
  * Basic display family: avatar palette, and the local click-feedback button
@@ -90,18 +91,7 @@ export function ClickFeedbackButton({ className, disabled, onClick, children }: 
     <div className={`${css.btnActionWrap}${fullWidth ? ` ${css.btnActionWrapFull}` : ''}`}>
       {button}
       <span className={css.visuallyHidden} role="status" aria-live="polite">{statusText}</span>
-      <div className={css.actionError} role="alert">
-        <span className={css.actionErrorText}>{errorMessage}</span>
-        {delivery.canRetry && (
-          <button
-            type="button"
-            className={css.actionRetryBtn}
-            onClick={delivery.retry}
-          >
-            {t('block.action.retry')}
-          </button>
-        )}
-      </div>
+      <ErrorNotice message={errorMessage} retry={delivery.canRetry ? delivery.retry : undefined} />
     </div>
   )
 }

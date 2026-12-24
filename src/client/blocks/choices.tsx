@@ -8,7 +8,8 @@
  * "已提交" and keeps the rows editable instead of pretending completion.
  * @module @changfenhuang/dsh-genui/client/blocks/choices
  */
-import { useCallback, useId, useMemo, useState, type ReactNode } from 'react'
+import { ErrorNotice } from '../ErrorNotice.tsx'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { useGenuiAction, type GenuiActionHandler } from '../action-context.ts'
 import { renderInline } from '../inline.ts'
@@ -43,8 +44,16 @@ export function ChoicesNode({ node, onAction, answers }: {
   const recorded = grouped && Object.hasOwn(answers.answers, group) ? answers.answers[group] : undefined
   const groupedMulti = grouped && Object.hasOwn(answers.multiAnswers, group) ? answers.multiAnswers[group] : undefined
   const selected: readonly string[] = !grouped
-    ? localSelected
+    ? localSelected.filter(label => items.some(item => item.label === label && !item.disabled)).slice(0, max)
     : single ? (recorded === undefined ? [] : [recorded]) : groupedMulti ?? []
+
+  const signature = JSON.stringify([node.action, node.prompt, node.title, selected])
+  const previous = useRef(signature)
+  useEffect(() => {
+    if (signature !== previous.current) delivery.reset()
+    previous.current = signature
+    if (!grouped && selected.length !== localSelected.length) setLocalSelected(selected)
+  }, [signature, delivery.reset, grouped, localSelected, selected])
 
   const toggle = useCallback((label: string): void => {
     if (locked) return
@@ -140,7 +149,6 @@ export function ChoicesNode({ node, onAction, answers }: {
             onClick={submit}
           >
             {node.submit}
-            {delivery.sending && <span className={css.submitSending} aria-hidden>{t('block.action.sending')}</span>}
           </button>
         )}
         <span className={css.status} role="status" aria-live="polite">
@@ -157,18 +165,7 @@ export function ChoicesNode({ node, onAction, answers }: {
                 : `${t('block.choices.count', { count: String(selected.length) })} · ${hint}`}
         </span>
         {errorMessage !== null && (
-          <div className={css.actionError} role="alert">
-            <span>{errorMessage}</span>
-            {delivery.canRetry && (
-              <button
-                type="button"
-                className={css.retryBtn}
-                onClick={delivery.retry}
-              >
-                {t('block.action.retry')}
-              </button>
-            )}
-          </div>
+          <ErrorNotice message={errorMessage} retry={delivery.canRetry ? delivery.retry : undefined} />
         )}
         {localOnly && (
           <span className={css.localWarning} role="note">{t('block.choices.noAction')}</span>
