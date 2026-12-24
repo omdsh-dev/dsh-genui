@@ -1067,14 +1067,8 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
     }
     case 'visual': {
       const html = v.html
-      const src = safeMediaSrc(v.src)
-      if (typeof html === 'string' && html.trim() && html.length <= GENUI_LIMITS.maxCode) {
-        return { type: 'visual', html, ...opt('src', src), ...opt('title', str(v.title, GENUI_LIMITS.maxString)) }
-      }
-      if (src !== undefined) {
-        return { type: 'visual', src, ...opt('title', str(v.title, GENUI_LIMITS.maxString)) }
-      }
-      return null
+      if (typeof html !== 'string' || html.length > GENUI_LIMITS.maxCode || !html.trim()) return null
+      return { type: 'visual', html, ...opt('title', str(v.title, GENUI_LIMITS.maxString)) }
     }
     case 'mermaid': {
       const code = str(v.code, GENUI_LIMITS.maxMermaid)
@@ -3030,13 +3024,10 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
       }
       isNum('height')
       break
-    case 'visual': {
-      const hasHtml = typeof v.html === 'string' && v.html.trim().length > 0
-      const hasSrc = safeMediaSrc(v.src) !== undefined
-      if (!hasHtml && !hasSrc) errors.push(`${at}.html must be a non-empty HTML fragment`)
-      else if (typeof v.html === 'string' && v.html.length > GENUI_LIMITS.maxCode) errors.push(`${at}.html length ${v.html.length} exceeds code limit ${GENUI_LIMITS.maxCode}; simplify the visual`)
+    case 'visual':
+      if (typeof v.html !== 'string' || !v.html.trim()) errors.push(`${at}.html must be a non-empty HTML fragment`)
+      else if (v.html.length > GENUI_LIMITS.maxCode) errors.push(`${at}.html length ${v.html.length} exceeds code limit ${GENUI_LIMITS.maxCode}; simplify the visual`)
       break
-    }
     case 'mermaid':
       if (typeof v.code !== 'string') errors.push(`${at}: type 'mermaid' requires code (string)`)
       break

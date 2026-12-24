@@ -1057,7 +1057,7 @@ export interface GenuiCopy {
   text: string
   /** Opt in to a separate toggle and plain-text preview; defaults to false. */
   expandable?: boolean
-  /** Collapsed preview lines (0–30); defaults to 2 when expandable is true. */
+  /** Collapsed preview lines (0–30); defaults to 0 to avoid revealing text before expansion. */
   previewLines?: number
 }
 
@@ -1071,11 +1071,10 @@ export interface GenuiSvg {
   height?: number
 }
 
-/** A freeform, self-contained HTML fragment (inline `html` or same-origin file `src`) in its own browsing context. */
+/** A freeform, self-contained HTML fragment in its own browsing context. */
 export interface GenuiVisual {
   type: 'visual'
-  html?: string
-  src?: string
+  html: string
   title?: string
 }
 

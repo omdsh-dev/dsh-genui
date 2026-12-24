@@ -9,11 +9,12 @@
  * Deterministically bounded to MAX_SUMMARY_ENTRIES (16) entries and
  * MAX_SUMMARY_CHARS (600) characters so composer drafts stay compact and readable.
  */
-import { collectHiddenKeys } from './conditions.ts'
+import { resolveComputedVisibility } from './computed-visibility.ts'
 import { t } from './i18n/index.ts'
 import type { BlockInteractionState } from './interaction-store.ts'
 import { parseDecimalNumber } from './safe-math.ts'
 import type { GenuiSpec } from './spec.ts'
+import { compileSubmissionRegistry } from './submission-registry.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
 
 export const MAX_SUMMARY_ENTRIES = 16
@@ -57,12 +58,20 @@ export function extractSanitizedStateSummary(
 ): SanitizedStateSummary {
   if (state === undefined) return { entries: [], text: '', count: 0, truncated: false }
   const excluded = collectExcludedFields(spec, state.fields ?? {})
-  const safeFields = Object.fromEntries(
-    Object.entries(state.fields ?? {}).filter(([id]) => !excluded.has(id)),
-  )
-  const answers = state.answers ?? {}
-  const multiAnswers = state.multiAnswers ?? {}
-  const hiddenKeys = collectHiddenKeys(spec.items, {
+  // A patch may have removed or replaced a field since the last snapshot.
+  const { members } = compileSubmissionRegistry(spec)
+  const safeFields = Object.fromEntries(Object.entries(state.fields ?? {}).filter(([id]) =>
+    members.get(id)?.kind === 'field' && !excluded.has(id)))
+  const answers = Object.fromEntries(Object.entries(state.answers ?? {}).filter(([id, choice]) => {
+    const member = members.get(id)
+    return member?.kind === 'radio' && member.options.includes(choice)
+  }))
+  const multiAnswers = Object.fromEntries(Object.entries(state.multiAnswers ?? {}).flatMap(([id, choices]) => {
+    const member = members.get(id)
+    if (member?.kind !== 'checkbox') return []
+    return [[id, choices.filter(choice => member.choices.has(choice)).slice(0, member.limit ?? choices.length)] as const]
+  }))
+  const { hiddenKeys } = resolveComputedVisibility(spec, {
     fields: safeFields,
     answers,
     multiAnswers,

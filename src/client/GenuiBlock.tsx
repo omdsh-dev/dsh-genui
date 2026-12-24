@@ -20,11 +20,12 @@ import { track } from './usage.ts'
 import { recordFence, recordInteraction } from './achievement-store.ts'
 import { renderNode } from './blocks/render-node.tsx'
 import type { AnswersState, GenuiBlockProps } from './blocks/state.ts'
-import { collectHiddenKeys, collectNodeKeys } from './conditions.ts'
+import { collectNodeKeys } from './conditions.ts'
 import { normalizeSlider } from './slider.ts'
 import type { GenuiNode, GenuiSpec, GenuiSlider } from './spec.ts'
 import { compileSubmissionRegistry } from './submission-registry.ts'
-import { evaluateComputed, getComputedPlanInputIds, hasDynamicSubmissionLabels, resolveComputedSpec } from './computed.ts'
+import { hasDynamicSubmissionLabels, resolveComputedSpec } from './computed.ts'
+import { resolveComputedVisibility } from './computed-visibility.ts'
 import { parseDecimalNumber } from './safe-math.ts'
 import { isDatePickerValueValid } from './date-picker.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
@@ -249,38 +250,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   const { computedResult, hiddenKeys } = useMemo(() => {
     const numericValues = Object.fromEntries(Object.entries(fieldState.numericValues).filter(([id]) => fieldKinds.numeric.has(id)))
     const effectiveFields = { ...fields, ...numericValues }
-    let result = evaluateComputed(spec, effectiveFields, { answers, multiAnswers })
-    let hidden = collectHiddenKeys(spec.items, { fields, answers, multiAnswers, computed: result.values, conditionHidden: failedKeys })
-    const inputIds = getComputedPlanInputIds(spec)
-    const hasHiddenComputedInput = (keys: ReadonlySet<string>): boolean => {
-      for (const key of keys) {
-        if (inputIds.has(key)) return true
-      }
-      return false
-    }
-    if (hasHiddenComputedInput(hidden)) {
-      const maxIterations = Math.min(16, inputIds.size + 2)
-      let converged = false
-      for (let iter = 0; iter < maxIterations; iter++) {
-        result = evaluateComputed(spec, effectiveFields, { answers, multiAnswers, hidden })
-        const nextHidden = collectHiddenKeys(spec.items, { fields, answers, multiAnswers, computed: result.values, conditionHidden: failedKeys })
-        if (nextHidden.size === hidden.size && [...nextHidden].every(k => hidden.has(k))) {
-          converged = true
-          break
-        }
-        hidden = nextHidden
-      }
-      if (!converged) {
-        const union = new Set(hidden)
-        result = evaluateComputed(spec, effectiveFields, { answers, multiAnswers, hidden: union })
-        for (const key of collectHiddenKeys(spec.items, { fields, answers, multiAnswers, computed: result.values, conditionHidden: failedKeys })) {
-          union.add(key)
-        }
-        hidden = union
-        result = evaluateComputed(spec, effectiveFields, { answers, multiAnswers, hidden })
-      }
-    }
-    return { computedResult: result, hiddenKeys: hidden }
+    return resolveComputedVisibility(spec, { fields, answers, multiAnswers, conditionHidden: failedKeys }, effectiveFields)
   }, [spec, fields, fieldState.numericValues, fieldKinds, answers, multiAnswers, localeRevision, failedKeys])
   const computedSpec = useMemo(() => resolveComputedSpec(spec, computedResult), [spec, computedResult])
   const submissionRegistry = useMemo(

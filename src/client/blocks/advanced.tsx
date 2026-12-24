@@ -249,15 +249,8 @@ export function TabsNode({ tabs, onAction, depth = 0, answers, path = '' }: {
   )
 }
 
-/** Radio: one option from a group; local selection state. The group name is
- * useId-based so sibling groups never collide (deterministic per mount).
- *
- * v2.5 aggregation: when `group` is set, the selection is recorded into the
- * block-wide answers registry instead of firing a per-click action — a
- * sibling `submit` node then grades the paper IN PLACE (v2.6, questions
- * carry `answer` data) or collects all groups in ONE action. Without
- * `group`, the legacy per-click action fires. After a local grading the
- * group locks until 重新作答 resets it. */
+// Keep the most recently opened section when a streaming update switches
+// the accordion from multi-open to single-open.
 export function AccordionNode({ node, onAction, depth = 0, answers, path = '' }: {
   node: GenuiAccordion
   onAction?: GenuiBlockProps['onAction']
@@ -265,9 +258,22 @@ export function AccordionNode({ node, onAction, depth = 0, answers, path = '' }:
   answers?: AnswersState | undefined
   path?: string
 }) {
-  const [open, setOpen] = useState<number | null>(0)
+  const [open, setOpen] = useState([0])
   const uid = useId()
   const items = node.items.slice(0, GENUI_LIMITS.maxAccordionItems)
+  const single = node.multiple === false
+  const visible = single ? open.slice(-1) : open
+  useEffect(() => {
+    setOpen(prev => {
+      const valid = prev.filter(i => i < items.length)
+      if (single && valid.length > 1) return valid.slice(-1)
+      return valid.length === prev.length ? prev : valid
+    })
+  }, [single, items.length])
+
+  function toggle(i: number): void {
+    setOpen(prev => prev.includes(i) ? prev.filter(j => j !== i) : single ? [i] : [...prev, i])
+  }
   return (
     <div className={css.accordion}>
       {items.map((item, i) => (
@@ -276,14 +282,14 @@ export function AccordionNode({ node, onAction, depth = 0, answers, path = '' }:
             type="button"
             className={css.accHead}
             id={`${uid}-head-${i}`}
-            aria-expanded={open === i}
+            aria-expanded={visible.includes(i)}
             aria-controls={`${uid}-body-${i}`}
-            onClick={() => setOpen(open === i ? null : i)}
+            onClick={() => toggle(i)}
           >
             <span className={css.accTitle}>{renderInline(item.title, false)}</span>
-            <span className={css.accChevron} data-open={open === i} aria-hidden>▸</span>
+            <span className={css.accChevron} data-open={visible.includes(i)} aria-hidden>▸</span>
           </button>
-          {open === i && (
+          {visible.includes(i) && (
             <div className={css.accBody} id={`${uid}-body-${i}`} aria-labelledby={`${uid}-head-${i}`}>
               {item.items.map((c, ci) => renderNode(c, ci, onAction, depth + 1, answers, `${path}.items[${i}].items[${ci}]`))}
             </div>
