@@ -1,3 +1,4 @@
+import { ErrorNotice } from '../ErrorNotice.tsx'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { getLocale, t } from '../i18n/index.ts'
 import { renderInline } from '../inline.ts'
@@ -18,6 +19,8 @@ import {
 import blockCss from '../GenuiBlock.module.css'
 import css from './visual.module.css'
 
+export const VISUAL_LOAD_TIMEOUT_MS = 8_000
+
 interface VisualFrameProps {
   html: string
   title: string
@@ -32,6 +35,7 @@ function VisualFrame({ html, title, id, actions, onAction, savedState, onSaveSta
   const frameRef = useRef<HTMLIFrameElement>(null)
   const [height, setHeight] = useState<number>()
   const [error, setError] = useState('')
+  const [timedOut, setTimedOut] = useState(false)
   const locale = getLocale()
   const genericLabel = t('block.visualLabel')
   const doc = useMemo(() => buildVisualDocument(html, genericLabel, locale), [html, genericLabel, locale])
@@ -52,6 +56,17 @@ function VisualFrame({ html, title, id, actions, onAction, savedState, onSaveSta
     const frame = frameRef.current!
     const owner = frame.ownerDocument
     const view = owner.defaultView!
+    let loadTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
+      loadTimer = undefined
+      setTimedOut(true)
+    }, VISUAL_LOAD_TIMEOUT_MS)
+    function clearLoadTimer() {
+      if (loadTimer !== undefined) {
+        clearTimeout(loadTimer)
+        loadTimer = undefined
+      }
+      setTimedOut(false)
+    }
     function sendTheme() {
       const style = view.getComputedStyle(frame)
       const value = {
@@ -79,12 +94,15 @@ function VisualFrame({ html, title, id, actions, onAction, savedState, onSaveSta
       const data = event.data
       if (event.source !== frame.contentWindow || event.origin !== 'null' || data?.bridge !== VISUAL_BRIDGE) return
       if (data.type === 'ready') {
+        clearLoadTimer()
         sendTheme()
         sendRestoreState()
       } else if (data.type === 'height' && typeof data.value === 'number' && Number.isFinite(data.value) && data.value >= 0) {
+        clearLoadTimer()
         // Use the live HTML bridge's scrollable frame ceiling for oversized content.
         setHeight(Math.min(4096, Math.ceil(data.value)))
       } else if (data.type === 'error' && typeof data.value === 'string') {
+        clearLoadTimer()
         setError(data.value.slice(0, 800))
       } else if (data.type === 'saveState') {
         if (!idRef.current || onSaveStateRef.current === undefined) return
@@ -136,12 +154,22 @@ function VisualFrame({ html, title, id, actions, onAction, savedState, onSaveSta
     const themeAttributes = { attributes: true, attributeFilter: ['class', 'style', 'data-ds-dark-theme'] }
     changes.observe(owner.body, themeAttributes)
     changes.observe(owner.documentElement, themeAttributes)
-    return () => { changes.disconnect(); view.removeEventListener('message', receive) }
+    return () => {
+      if (loadTimer !== undefined) clearTimeout(loadTimer)
+      changes.disconnect()
+      view.removeEventListener('message', receive)
+    }
   }, [])
+  const alertMessage = error
+    ? t('block.visualError', { message: '' })
+    : timedOut
+      ? t('block.visualTimeout')
+      : ''
+  const frameClassName = height === undefined ? `${css.frame} ${css.framePending}` : css.frame
   return <>
-    <iframe ref={frameRef} title={title} className={css.frame} sandbox="allow-scripts"
-      referrerPolicy="no-referrer" srcDoc={doc} style={{ height }} />
-    {error && <div role="alert">{t('block.visualError', { message: error })}</div>}
+    <iframe ref={frameRef} title={title} className={frameClassName} data-genui-visual-pending={height === undefined ? '' : undefined}
+      sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={doc} style={{ height }} />
+    {alertMessage && <ErrorNotice message={alertMessage} detail={error} />}
   </>
 }
 
@@ -172,6 +200,6 @@ export function VisualNode({
           savedState={savedState}
           onSaveState={onSaveState}
         />
-      : <div role="alert">{t('block.visualInvalid', { max: GENUI_LIMITS.maxCode })}</div>}
+      : <ErrorNotice message={t('block.visualInvalid', { max: GENUI_LIMITS.maxCode })} />}
   </div>
 }

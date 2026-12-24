@@ -33,12 +33,27 @@ afterEach(() => {
 })
 
 describe('state-summary & continue-with-state / card-refine', () => {
+  it('includes a visible field controlled by a formula, without reviving removed or hidden values', () => {
+    const spec: GenuiSpec = {
+      computed: [{ id: 'total', expr: 'qty * 50' }],
+      items: [
+        { type: 'slider', id: 'qty', label: '件数', min: 1, max: 10, value: 1 },
+        { type: 'input', id: 'approval', label: '审批人', when: { field: 'total', op: 'gt', value: 100 } },
+      ],
+    }
+    const state = { fields: { qty: '3', approval: '小王', removed: '旧信息' }, answers: { obsolete: '旧选项' } }
+    const draft = buildContinueWithStateDraft(spec, state)
+    expect(draft).toContain('approval=小王')
+    expect(draft).not.toMatch(/旧信息|旧选项/)
+    expect(buildCardRefineDraft(spec, { fields: { ...state.fields, qty: '1' } })).not.toContain('小王')
+  })
+
   it('excludes inputType: password fields and when-hidden fields from sanitized summary', () => {
     const spec: GenuiSpec = {
       items: [
         { type: 'input', id: 'city', label: '城市', value: '上海' },
         { type: 'input', id: 'secret', label: 'API 密钥', inputType: 'password', value: 'sk-top-secret-123' },
-        { type: 'choice', id: 'mode', label: '模式', options: ['standard', 'advanced'], value: 'standard' },
+        { type: 'choices', group: 'mode', title: '模式', items: [{ label: 'standard' }, { label: 'advanced' }] },
         {
           type: 'input',
           id: 'advanced_opt',
@@ -177,12 +192,16 @@ describe('state-summary & continue-with-state / card-refine', () => {
     )
 
     // Initially empty (topic is blank, token is password), so button should not appear
+    const more = screen.getByRole('button', { name: '更多面板选项' })
+    fireEvent.click(more)
     expect(screen.queryByText('带状态继续')).toBeNull()
+    fireEvent.click(more)
 
     // Type into topic input -> button appears
     const input = screen.getByLabelText('主题')
     fireEvent.change(input, { target: { value: '季度复盘' } })
 
+    fireEvent.click(more)
     const continueBtn = screen.getByText('带状态继续')
     fireEvent.click(continueBtn)
 
@@ -200,8 +219,9 @@ describe('state-summary & continue-with-state / card-refine', () => {
       value: { writeText },
       configurable: true,
     })
+    fireEvent.click(more)
     await act(async () => {
-      fireEvent.click(continueBtn)
+      fireEvent.click(screen.getByText('带状态继续'))
     })
     expect(writeText).toHaveBeenCalledTimes(1)
     expect(writeText.mock.calls[0]![0]).toContain('topic=季度复盘')

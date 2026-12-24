@@ -39,7 +39,7 @@ describe.each(['direct typed API', 'canonical JSON'] as const)('copy occurrence 
     const shared = sharedCopy()
     const spec = specOf(kind === 'tabs'
       ? [{ type: 'tabs', tabs: [{ label: 'A', items: [shared] }, { label: 'B', items: [shared] }] }]
-      : [{ type: 'accordion', items: [{ title: 'A', items: [shared] }, { title: 'B', items: [shared] }] }])
+      : [{ type: 'accordion', multiple: false, items: [{ title: 'A', items: [shared] }, { title: 'B', items: [shared] }] }])
     const out = render(<GenuiBlock spec={spec} />)
     const panel = (name: string) => out.getByRole(kind === 'tabs' ? 'tab' : 'button', { name })
     fireEvent.click(toggle(out.container))

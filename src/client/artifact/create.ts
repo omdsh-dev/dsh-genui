@@ -20,34 +20,43 @@ function safeState(state: BlockInteractionState | undefined, secretIds: Set<stri
   }
 }
 
-/** 复制节点树并递归移除密码默认值。 */
-function sanitizeNodes(items: GenuiNode[], secretIds: Set<string>): GenuiNode[] {
-  return items.map(item => {
-    const node = JSON.parse(JSON.stringify(item)) as GenuiNode & Record<string, unknown>
-    if (node.type === 'input' && node.inputType === 'password') {
-      if (typeof node.id === 'string') secretIds.add(node.id)
-      delete node.value
+/** 在已克隆的节点树上原地递归移除密码默认值。 */
+function sanitizeNode(item: unknown, secretIds: Set<string>): void {
+  if (typeof item !== 'object' || item === null) return
+  const node = item as GenuiNode & Record<string, unknown>
+  if (node.type === 'input' && node.inputType === 'password') {
+    if (typeof node.id === 'string') secretIds.add(node.id)
+    delete node.value
+  }
+  if (Array.isArray(node.items)) {
+    if (node.type === 'list') {
+      for (const child of node.items) {
+        if (typeof child === 'object' && child !== null && 'type' in child) {
+          sanitizeNode(child, secretIds)
+        }
+      }
+    } else {
+      for (const child of node.items) sanitizeNode(child, secretIds)
     }
-    if (Array.isArray(node.items)) {
-      if (node.type === 'list') {
-        node.items = node.items.map(child => {
-          if (typeof child === 'object' && child !== null && 'type' in child) {
-            return sanitizeNodes([child as GenuiNode], secretIds)[0]!
-          }
-          return child
-        }) as typeof node.items
-      } else {
-        node.items = sanitizeNodes(node.items as GenuiNode[], secretIds)
+  }
+  if (Array.isArray(node.tabs)) {
+    for (const tab of node.tabs) {
+      if (typeof tab === 'object' && tab !== null && Array.isArray((tab as Record<string, unknown>).items)) {
+        sanitizeNodes((tab as { items: GenuiNode[] }).items, secretIds)
       }
     }
-    if (Array.isArray(node.tabs)) {
-      node.tabs = node.tabs.map(tab => ({ ...tab, items: sanitizeNodes(tab.items, secretIds) }))
+  }
+  if (node.type === 'table' && Array.isArray(node.details)) {
+    for (const row of node.details) {
+      if (Array.isArray(row)) sanitizeNodes(row, secretIds)
     }
-    if (node.type === 'table' && Array.isArray(node.details)) {
-      node.details = node.details.map(row => row === null ? null : sanitizeNodes(row, secretIds))
-    }
-    return node
-  })
+  }
+}
+
+/** 在已克隆的节点数组上原地递归移除密码默认值。 */
+function sanitizeNodes(items: GenuiNode[], secretIds: Set<string>): GenuiNode[] {
+  for (const item of items) sanitizeNode(item, secretIds)
+  return items
 }
 
 /** 创建规范化 artifact，并清除密码默认值及对应的持久化字段。 */
@@ -61,7 +70,8 @@ export function createGenuiArtifact(
   if (processed.spec === null || processed.errors.length > 0) throw new GenuiExportError('artifact-invalid', 'invalid GenUI spec')
   const { panel: _panel, append: _append, ...portableSpec } = processed.spec
   const secretIds = new Set<string>()
-  const sanitizedSpec = { ...portableSpec, items: sanitizeNodes(portableSpec.items, secretIds) }
+  const clonedItems = JSON.parse(JSON.stringify(portableSpec.items)) as GenuiNode[]
+  const sanitizedSpec = { ...portableSpec, items: sanitizeNodes(clonedItems, secretIds) }
   const theme: GenuiArtifactTheme = options.theme ?? (typeof document !== 'undefined' && document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light')
   const sanitizedState = safeState(state, secretIds)
   return {

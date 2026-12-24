@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { GenuiBlock } from '../src/client/GenuiBlock.tsx'
 import { GenuiActionContext } from '../src/client/action-context.ts'
 import { GENUI_LIMITS } from '../src/client/genui-runtime/limits.ts'
 import { processGenuiSpec } from '../src/client/guard.ts'
+import { VISUAL_LOAD_TIMEOUT_MS } from '../src/client/blocks/visual.tsx'
 import {
   VISUAL_BRIDGE,
   VISUAL_MAX_ACTION_PAYLOAD_BYTES,
@@ -18,9 +19,9 @@ import { MarkdownText } from './genui-markdown.tsx'
 import type { GenuiSpec } from '../src/client/spec.ts'
 
 afterEach(() => {
+  vi.useRealTimers()
   cleanup()
   localStorage.clear()
-  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -29,6 +30,18 @@ const spec = (source: string, title = 'Ticket'): GenuiSpec => ({ items: [{ type:
 const frameIn = (container: HTMLElement) => container.querySelector<HTMLIFrameElement>('[data-genui-visual] > iframe')!
 
 describe('freeform visual', () => {
+  it('never accepts an unsupported src in place of a renderable inline fragment', () => {
+    const src = '/example.html'
+    const sibling = { type: 'text', content: 'Before' }
+    for (const fields of [{ src }, { src, html: 'x'.repeat(GENUI_LIMITS.maxCode + 1) }]) {
+      const result = processGenuiSpec({ items: [sibling, { type: 'visual', ...fields }] })
+      expect(result.errors.some(message => message.includes('items[1].html'))).toBe(true)
+      expect(result.spec?.items).toEqual([sibling])
+    }
+    const repaired = processGenuiSpec({ items: [{ type: 'visual', src, html }] })
+    expect(repaired.spec?.items).toEqual([{ type: 'visual', html }])
+  })
+
   it('keeps complete source verbatim, and diagnoses an invalid fragment without truncating executable text', () => {
     const exact = html.padEnd(GENUI_LIMITS.maxCode)
     expect(processGenuiSpec(spec(exact)).spec?.items).toEqual(spec(exact).items)
@@ -258,7 +271,7 @@ describe('freeform visual', () => {
   it('excludes when-hidden visual nodes from state summary', () => {
     const specWithHiddenVisual: GenuiSpec = {
       items: [
-        { type: 'choice', id: 'show', label: '显示', options: ['no', 'yes'], value: 'no' },
+        { type: 'choices', group: 'show', title: '显示', items: [{ label: 'no' }, { label: 'yes' }] },
         { type: 'visual', id: 'secret-vis', title: 'Hidden Visual', html, when: { field: 'show', op: 'eq', value: 'yes' } },
       ],
     }
@@ -269,5 +282,52 @@ describe('freeform visual', () => {
     })
     expect(summary.text).not.toContain('Hidden Visual')
     expect(summary.text).not.toContain('"x":1')
+  })
+
+  it('marks the frame pending before the first height arrives and clears pending state on resize', () => {
+    const view = render(<GenuiBlock spec={spec(html)} />)
+    const frame = frameIn(view.container)
+    expect(frame.hasAttribute('data-genui-visual-pending')).toBe(true)
+    expect(frame.style.height).toBe('')
+    fireEvent(window, new MessageEvent('message', {
+      source: frame.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'height', value: 41 },
+    }))
+    expect(frame.hasAttribute('data-genui-visual-pending')).toBe(false)
+    expect(frame.style.height).toBe('41px')
+  })
+
+  it('shows a localized timeout alert if neither ready nor height arrives within the timeout window', () => {
+    vi.useFakeTimers()
+    const view = render(<GenuiBlock spec={spec(html)} />)
+    expect(view.queryByRole('alert')).toBeNull()
+    act(() => { vi.advanceTimersByTime(VISUAL_LOAD_TIMEOUT_MS - 1) })
+    expect(view.queryByRole('alert')).toBeNull()
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(view.getByRole('alert').textContent).toMatch(/超时|too long/i)
+
+    // Receiving a late height clears the timeout alert.
+    const frame = frameIn(view.container)
+    fireEvent(window, new MessageEvent('message', {
+      source: frame.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'height', value: 120 },
+    }))
+    expect(view.queryByRole('alert')).toBeNull()
+    expect(frame.style.height).toBe('120px')
+  })
+
+  it('does not show a timeout alert once ready is received from the frame', () => {
+    vi.useFakeTimers()
+    const view = render(<GenuiBlock spec={spec(html)} />)
+    const frame = frameIn(view.container)
+    fireEvent(window, new MessageEvent('message', {
+      source: frame.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'ready' },
+    }))
+    act(() => { vi.advanceTimersByTime(VISUAL_LOAD_TIMEOUT_MS + 1000) })
+    expect(view.queryByRole('alert')).toBeNull()
   })
 })

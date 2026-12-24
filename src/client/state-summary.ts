@@ -4,15 +4,17 @@
  * Strictly excludes:
  * 1. `inputType: 'password'` fields (both key names and values).
  * 2. Any field, answer group, or visual id currently hidden by a `when` condition.
- * 3. Blank values.
+ * 3. Blank values and incomplete numeric edits.
  *
  * Deterministically bounded to MAX_SUMMARY_ENTRIES (16) entries and
  * MAX_SUMMARY_CHARS (600) characters so composer drafts stay compact and readable.
  */
-import { collectHiddenKeys } from './conditions.ts'
+import { resolveComputedVisibility } from './computed-visibility.ts'
 import { t } from './i18n/index.ts'
 import type { BlockInteractionState } from './interaction-store.ts'
+import { parseDecimalNumber } from './safe-math.ts'
 import type { GenuiSpec } from './spec.ts'
+import { compileSubmissionRegistry } from './submission-registry.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
 
 export const MAX_SUMMARY_ENTRIES = 16
@@ -30,14 +32,17 @@ export interface SanitizedStateSummary {
   truncated: boolean
 }
 
-function collectSecretFields(spec: GenuiSpec): Set<string> {
-  const secret = new Set<string>()
+function collectExcludedFields(spec: GenuiSpec, fields: Record<string, string>): Set<string> {
+  const excluded = new Set<string>()
   walkGenuiNodes(spec, node => {
-    if (node.type === 'input' && node.inputType === 'password' && typeof node.id === 'string') {
-      secret.add(node.id)
+    if (node.type !== 'input' || node.id === undefined) return
+    const draft = Object.hasOwn(fields, node.id) ? fields[node.id] : undefined
+    if (node.inputType === 'password'
+      || (node.inputType === 'number' && draft !== undefined && parseDecimalNumber(draft) === undefined)) {
+      excluded.add(node.id)
     }
   })
-  return secret
+  return excluded
 }
 
 function compactValue(raw: string, maxLen = 80): string {
@@ -52,13 +57,21 @@ export function extractSanitizedStateSummary(
   state: BlockInteractionState | undefined,
 ): SanitizedStateSummary {
   if (state === undefined) return { entries: [], text: '', count: 0, truncated: false }
-  const secretFields = collectSecretFields(spec)
-  const safeFields = Object.fromEntries(
-    Object.entries(state.fields ?? {}).filter(([id]) => !secretFields.has(id)),
-  )
-  const answers = state.answers ?? {}
-  const multiAnswers = state.multiAnswers ?? {}
-  const hiddenKeys = collectHiddenKeys(spec.items, {
+  const excluded = collectExcludedFields(spec, state.fields ?? {})
+  // A patch may have removed or replaced a field since the last snapshot.
+  const { members } = compileSubmissionRegistry(spec)
+  const safeFields = Object.fromEntries(Object.entries(state.fields ?? {}).filter(([id]) =>
+    members.get(id)?.kind === 'field' && !excluded.has(id)))
+  const answers = Object.fromEntries(Object.entries(state.answers ?? {}).filter(([id, choice]) => {
+    const member = members.get(id)
+    return member?.kind === 'radio' && member.options.includes(choice)
+  }))
+  const multiAnswers = Object.fromEntries(Object.entries(state.multiAnswers ?? {}).flatMap(([id, choices]) => {
+    const member = members.get(id)
+    if (member?.kind !== 'checkbox') return []
+    return [[id, choices.filter(choice => member.choices.has(choice)).slice(0, member.limit ?? choices.length)] as const]
+  }))
+  const { hiddenKeys } = resolveComputedVisibility(spec, {
     fields: safeFields,
     answers,
     multiAnswers,
@@ -67,21 +80,21 @@ export function extractSanitizedStateSummary(
   const rawEntries: StateSummaryEntry[] = []
 
   for (const [id, value] of Object.entries(safeFields)) {
-    if (secretFields.has(id) || hiddenKeys.has(id)) continue
+    if (hiddenKeys.has(id)) continue
     const trimmed = value.trim()
     if (trimmed === '') continue
     rawEntries.push({ key: id, value: compactValue(trimmed) })
   }
 
   for (const [group, choice] of Object.entries(answers)) {
-    if (secretFields.has(group) || hiddenKeys.has(group)) continue
+    if (excluded.has(group) || hiddenKeys.has(group)) continue
     const trimmed = choice.trim()
     if (trimmed === '') continue
     rawEntries.push({ key: group, value: compactValue(trimmed) })
   }
 
   for (const [group, choices] of Object.entries(multiAnswers)) {
-    if (secretFields.has(group) || hiddenKeys.has(group)) continue
+    if (excluded.has(group) || hiddenKeys.has(group)) continue
     const nonEmpty = choices.map(c => c.trim()).filter(Boolean)
     if (nonEmpty.length === 0) continue
     rawEntries.push({ key: group, value: compactValue(nonEmpty.join(', ')) })
@@ -89,12 +102,11 @@ export function extractSanitizedStateSummary(
 
   for (const [slot, serialized] of Object.entries(state.visualStates ?? {})) {
     const visualId = slot.includes('@') ? slot.slice(0, slot.indexOf('@')) : slot
-    if (visualId === '' || secretFields.has(visualId) || hiddenKeys.has(visualId)) continue
+    if (visualId === '' || excluded.has(visualId) || hiddenKeys.has(visualId)) continue
     const trimmed = serialized.trim()
     if (trimmed === '' || trimmed === '{}' || trimmed === '[]') continue
     rawEntries.push({ key: visualId, value: compactValue(trimmed, 120) })
   }
-
   if (rawEntries.length === 0) return { entries: [], text: '', count: 0, truncated: false }
 
   let truncated = rawEntries.length > MAX_SUMMARY_ENTRIES

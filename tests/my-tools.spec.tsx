@@ -178,7 +178,8 @@ describe('My Tools store, drawer, and panel integration', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: '我的工具' }))
+    fireEvent.click(screen.getByRole('button', { name: '更多面板选项' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '我的工具' }))
     fireEvent.click(screen.getByRole('button', { name: '打开' }))
 
     // Zero LLM calls!
@@ -203,11 +204,13 @@ describe('My Tools store, drawer, and panel integration', () => {
         insertTemplate={insertTemplate}
       />,
     )
-    fireEvent.click(screen.getByRole('button', { name: '我的工具' }))
+    fireEvent.click(screen.getByRole('button', { name: '更多面板选项' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '我的工具' }))
     fireEvent.click(screen.getByRole('button', { name: '打开' }))
     expect((screen.getByLabelText('贷款金额') as HTMLInputElement).value).toBe('500')
 
     // Click "重置状态" -> resets back to spec default ('100')
+    fireEvent.click(screen.getByRole('button', { name: '更多面板选项' }))
     fireEvent.click(screen.getByText('重置状态'))
     expect((screen.getByLabelText('贷款金额') as HTMLInputElement).value).toBe('100')
   })
