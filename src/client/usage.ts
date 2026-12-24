@@ -1,4 +1,5 @@
 /** Active only in the DSH browser entry. Only owner sessions can submit counts. */
+import { extractActionError, type GenuiActionResult } from './action-context.ts'
 import { CLIENT_METRICS, USAGE_PATH, type UsageStatus } from '../shared/usage.ts'
 import { fingerprint } from './interaction-store.ts'
 import type { GenuiSpec } from './spec.ts'
@@ -132,22 +133,32 @@ export function observeCard(node: Element, key: string, streamed = false) {
   return stop
 }
 
-export function trackSend(surface: 'inline' | 'sidechat' | 'panel', send?: () => Promise<void>, form = false): void {
+export function trackSend(surface: 'inline' | 'sidechat' | 'panel', send?: () => Promise<void>, form = false): Promise<GenuiActionResult> {
   track('action.' + surface)
-  const result = (kind: 'sent' | 'failed' | 'unavailable') => {
+  const recordOutcome = (kind: 'sent' | 'failed' | 'unavailable') => {
     track('action.' + kind)
     if (form) track('outcome.form_' + kind)
   }
-  if (!send) return result('unavailable')
+  if (!send) {
+    recordOutcome('unavailable')
+    return Promise.resolve({ status: 'unavailable' })
+  }
   const start = Date.now()
-  const failed = () => result('failed')
+  const onFailed = (err: unknown): GenuiActionResult => {
+    recordOutcome('failed')
+    const error = extractActionError(err)
+    return error === undefined ? { status: 'failed' } : { status: 'failed', error }
+  }
   try {
-    void send().then(() => {
-      result('sent')
+    return Promise.resolve(send()).then((): GenuiActionResult => {
+      recordOutcome('sent')
       const ms = Date.now() - start
       track(ms < 250 ? 'action.lt250ms' : ms < 1000 ? 'action.lt1s' : ms < 5000 ? 'action.lt5s' : 'action.gte5s')
-    }, failed)
-  } catch { failed() }
+      return { status: 'sent' }
+    }, onFailed)
+  } catch (err) {
+    return Promise.resolve(onFailed(err))
+  }
 }
 
 function makeId(): string {

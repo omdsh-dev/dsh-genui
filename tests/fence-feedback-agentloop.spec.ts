@@ -3,8 +3,6 @@
 // 断言 provider 实际收到的请求、重试错误和最终会话正文。
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import SessionStore from '@deepseek-ai/dsh-session'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -12,6 +10,7 @@ import { LlmRuntime, LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { apply as applyGenui } from '../src/plugin/index.ts'
+import { SessionStore, mountSessionProjections } from './helpers/host-session.ts'
 
 /** 交付提醒的稳定特征串，出现在 missingBodyCorrectionText 里。 */
 const REMINDER_MARK = '本轮尚未产生正式回答'
@@ -76,12 +75,19 @@ describe('真实 AgentLoop：reasoning-only 后的提醒与重试恢复', () => 
     { name: 'retries when a render correction returns reasoning and only whitespace', repairBrokenFence: true, blankBody: true },
   ])('$name', async ({ repairBrokenFence, blankBody, replayReasoning }) => {
     const ctx = new Context()
-    for (const plugin of [SessionProjectionRegistry, SessionStore, AgentRegistry, SystemPrompt, ToolRuntime, LlmRuntime]) {
+    await mountSessionProjections(ctx)
+    for (const plugin of [SessionStore, AgentRegistry, SystemPrompt, ToolRuntime, LlmRuntime]) {
       await ctx.plugin(plugin)
     }
     if ('setExecutor' in ctx.tools) {
       const module = '@deepseek-ai/dsh-tool-executor-native'
       await ctx.plugin(await import(/* @vite-ignore */ module))
+    } else if ('setRoot' in ctx.tools && typeof (ctx.tools as { setRoot?: unknown }).setRoot === 'function') {
+      const pipelineModule = '@deepseek-ai/dsh-tools/pipeline'
+      const pipeline = await import(/* @vite-ignore */ pipelineModule) as { NativeToolRegistry?: new () => unknown }
+      if (pipeline.NativeToolRegistry) {
+        ;(ctx.tools as unknown as { setRoot(registry: unknown): void }).setRoot(new pipeline.NativeToolRegistry())
+      }
     }
     applyGenui(ctx, {})
     // 工具注册走 inject fiber，给它一轮微任务落地。

@@ -1,7 +1,16 @@
+import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 
+const uiPrimitivesClientEntry = resolve(
+  __dirname,
+  'node_modules/@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+)
+
 export default defineConfig({
+  esbuild: {
+    jsx: 'automatic',
+  },
   resolve: {
     alias: [
       { find: /^react$/, replacement: resolve(__dirname, 'node_modules/react/index.js') },
@@ -9,6 +18,12 @@ export default defineConfig({
       { find: /^react\/jsx-dev-runtime$/, replacement: resolve(__dirname, 'node_modules/react/jsx-dev-runtime.js') },
       { find: /^react-dom$/, replacement: resolve(__dirname, 'node_modules/react-dom/index.js') },
       { find: /^react-dom\/client$/, replacement: resolve(__dirname, 'node_modules/react-dom/client.js') },
+      // DSH 0.3.0+ moved ui-primitives' React exports under src/client/index.ts and
+      // made the package root a Cordis host stub (`export { apply }`). Keep 0.2.x
+      // on default root resolution while letting 0.3.0+ unit tests resolve client exports.
+      ...(existsSync(uiPrimitivesClientEntry)
+        ? [{ find: /^@deepseek-ai\/dsh-client-ui-primitives$/, replacement: uiPrimitivesClientEntry }]
+        : []),
     ],
   },
   test: {

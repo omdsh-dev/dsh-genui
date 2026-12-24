@@ -17,7 +17,7 @@ export function walkGenuiNodes(spec: GenuiSpec, visitor: (node: GenuiNode, path:
     if (depth > GENUI_LIMITS.maxDepth) return
     visitor(node, at, ancestorConditions)
     if (depth >= GENUI_LIMITS.maxDepth) return
-    const childConditions = node.when === undefined ? ancestorConditions : [...ancestorConditions, { condition: node.when, path: `${at}.when.field` }]
+    const childConditions = node.when === undefined ? ancestorConditions : [...ancestorConditions, { condition: node.when, path: `${at}.when` }]
     switch (node.type) {
       case 'row':
       case 'col':
