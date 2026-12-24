@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { gallerySmokeEnvironment, prepareGalleryConversation } from './e2e-gallery-host.mjs'
 
 const [app, tarball, sha256, registryRoot, desktopVersionArg] = process.argv.slice(2)
-const desktopVersion = desktopVersionArg ?? process.env.DSH_DESKTOP_VERSION ?? '0.3.0-rc.4'
+const desktopVersion = desktopVersionArg ?? process.env.DSH_DESKTOP_VERSION ?? '0.2.3-alpha.4'
 assert.match(desktopVersion, /^\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$/, 'Expected a valid Desktop version')
 assert.equal(process.platform, 'darwin')
 assert.equal(process.arch, 'arm64')

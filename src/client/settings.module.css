@@ -216,6 +216,7 @@
   outline-offset: var(--dsl-g-ring-offset);
   box-shadow: 0 0 0 var(--dsl-g-ring-offset) var(--a11y-focus-inner);
 }
+
 .textInput:disabled,
 .number:disabled {
   opacity: 0.55;

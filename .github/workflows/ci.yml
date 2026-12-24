@@ -260,10 +260,15 @@ jobs:
             version: 0.2.2-alpha.2
             host-ref: dsh-v0.2.2-alpha.2
             previous-host-ref: ""
+          # Preserve the last 0.2 RC's full gallery, computed and Map coverage.
+          - channel: legacy
+            version: 0.2.2-rc.5
+            host-ref: dsh-v0.2.2-rc.5
+            previous-host-ref: dsh-v0.2.1-rc.5
           - channel: current
             version: 0.3.0-rc.4
             host-ref: dsh-v0.3.0-rc.4
-            previous-host-ref: dsh-v0.2.2-rc.5
+            previous-host-ref: ""
           - channel: next
             version: 0.3.0-rc.5
             host-ref: dsh-v0.3.0-rc.5
@@ -347,10 +352,10 @@ jobs:
         run: node scripts/verify-pack.mjs --keep
       - name: Assemble prompt with packed GenUI
         run: node scripts/check-published-host-prompt.mjs "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.sha256 }}" "${{ matrix.version }}"
-      - name: Install exact 0.2.3 alpha host
+      - name: Install exact prompt host
         id: host
         run: node scripts/prepare-published-host.mjs "${{ matrix.version }}"
-      - name: Packed 0.2.3 alpha conversation acceptance
+      - name: Packed prompt host conversation acceptance
         run: node scripts/e2e.mjs --smoke --install tarball --tarball "${{ steps.pack.outputs.tarball }}" --tarball-sha256 "${{ steps.pack.outputs.sha256 }}" --port 3190
         env:
           DSH_ROOT: ${{ steps.host.outputs.root }}
