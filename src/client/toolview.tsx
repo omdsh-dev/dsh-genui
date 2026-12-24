@@ -16,8 +16,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { ExportableGenuiBlock } from './artifact/ExportableGenuiBlock.tsx'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
-import { isRenderableProcess, processGenuiSpec } from './guard.ts'
-import { toolStateKey } from './interaction-store.ts'
+import { partialRepairGenuiSpec, processGenuiSpec } from './guard.ts'
+import { fingerprint, toolStateKey } from './interaction-store.ts'
 import { applyPanelOperation } from './panel-store.ts'
 import { prefetchEnginesForSpec } from './asset-prefetch.ts'
 import css from './GenuiBlock.module.css'
@@ -38,7 +38,7 @@ export function GenuiToolView({ toolName, block, sessionId }: ToolCallViewProps)
   const spec = useMemo(() => {
     if (meta === undefined) return null
     const processed = processGenuiSpec(meta)
-    return isRenderableProcess(processed) ? processed.spec : null
+    return partialRepairGenuiSpec(processed)
   }, [meta])
   useEffect(() => {
     // Publish the settled spec to the session panel (dock) as a REPLACE op
@@ -64,11 +64,13 @@ export function GenuiToolView({ toolName, block, sessionId }: ToolCallViewProps)
       </div>
     )
   }
+  const stateKey = toolStateKey(sessionId, block.callId)
+  const resetKey = `${stateKey}:${fingerprint(JSON.stringify(spec))}`
   return (
     <div className={css.tool} data-genui-tool>
-      <ErrorBoundary label={t('tool.card')}>
+      <ErrorBoundary resetKey={resetKey} label={t('tool.card')}>
         {/* callId is stable across replay → tool-card interaction state is durable */}
-        <ExportableGenuiBlock usageSurface="tool" spec={spec} sessionId={sessionId} stateKey={toolStateKey(sessionId, block.callId)} />
+        <ExportableGenuiBlock usageSurface="tool" spec={spec} sessionId={sessionId} stateKey={stateKey} />
       </ErrorBoundary>
     </div>
   )

@@ -1,9 +1,9 @@
 import { describe,expect,it,vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import * as GenUI from '../src/plugin/index.ts'
-import { Session } from '@deepseek-ai/dsh-session'
-import * as SessionApi from '@deepseek-ai/dsh-session'
+import type { Session as SessionType } from '@deepseek-ai/dsh-session'
+import { Session, createStandaloneSession, hasNativeRecords, mountSystemPrompt } from './helpers/host-session.ts'
 import { installDshGoNative,nativeDocument } from '../src/plugin/dsh-go-native.ts'
 import { compileDshGo,dualNativeFence,fitsNativeView } from '../src/plugin/dsh-go-compiler.ts'
 import { emptyNativeState } from '../src/plugin/dsh-go-types.ts'
@@ -12,19 +12,18 @@ import type { GenuiSpec } from '../src/client/spec.ts'
 import { processGenuiSpec } from '../src/client/guard.ts'
 import { createValidateDshUiTool } from '../src/plugin/tool.ts'
 
-function append(session: Session,spec: GenuiSpec) {
+function append(session: SessionType,spec: GenuiSpec) {
   session.append('assistant/message',{turn:1,step:1,message:{id:`message-${session.snapshotEvents().length}` as never,role:'assistant',source:{kind:'model',provider:'test',model:'test'},content:[{type:'text',text:`\`\`\`dsh-ui\n${JSON.stringify(spec)}\n\`\`\``}]},stream:[]},{surfaceOp:'append'})
 }
-function makeSession(id: string,spec: GenuiSpec) {const s = Session.create(id as never);append(s,spec);return s}
+function makeSession(id: string,spec: GenuiSpec) {const s = createStandaloneSession(id);append(s,spec);return s}
 const nodeIds = (view: NativeView): string[] => [
   ...(typeof view.id === 'string' ? [view.id]:[]),
   ...((view.items ?? []) as {action?:unknown}[]).flatMap(i => typeof i.action === 'string' ? [i.action]:[]),
   ...((view.children ?? []) as NativeView[]).flatMap(nodeIds),
 ]
-const hasNativeRecords = 'appendPluginRecord' in SessionApi && 'pluginRecordOf' in SessionApi
 const nativeIt = it.runIf(hasNativeRecords)
 
-async function host(sessions: Session[]) {
+async function host(sessions: SessionType[]) {
   const ctx = new Context(), store = new Map(sessions.map(s => [s.id,s]))
   let panel: Parameters<NativeBridge['panel']>[1] | undefined
   let invoke: Parameters<NativeBridge['on']>[1] | undefined
@@ -37,8 +36,8 @@ async function host(sessions: Session[]) {
     const agent = {session,status:'idle',inbox:{nextTurn:[] as unknown[],nextStep:[] as unknown[]},followup:vi.fn((message: unknown) => {agent.inbox.nextTurn.push(message)})}
     return [session.id,agent]
   }))
-  ctx.provide('sessions',{get:(id: Session['id']) => store.get(id),list:() => [...store.values()]})
-  ctx.provide('agents',{get:(id: Session['id']) => agents.get(id)})
+  ctx.provide('sessions',{get:(id: SessionType['id']) => store.get(id),list:() => [...store.values()]})
+  ctx.provide('agents',{get:(id: SessionType['id']) => agents.get(id)})
   ctx.provide('dshGo',bridge)
   const plugin = await ctx.plugin({name:'native-test',apply:installDshGoNative})
   await vi.waitFor(() => expect(panel).toBeDefined())
@@ -57,7 +56,7 @@ describe('existing native surfaces without changing the App',() => {
     ] as const) {
       const h = await host([])
       await h.plugin.dispose()
-      await h.ctx.plugin(SystemPrompt)
+      await mountSystemPrompt(h.ctx)
       const genui = await h.ctx.plugin(GenUI, { fenceSection })
       const assembly = await h.ctx.systemPrompt.assemble({})
       const native = assembly.sections.find(section => section.name === 'genui:native')
@@ -164,7 +163,7 @@ describe('existing native surfaces without changing the App',() => {
     expect(h.agents.get(s.id)!.followup).not.toHaveBeenCalled()
     expect(s.snapshotEvents().at(-1)).toMatchObject({type:'plugin:dsh-genui/native-state',ignorable:true})
     const before = h.view(s.id)
-    const restored = Session.create(s.id,s.snapshotEvents())
+    const restored = createStandaloneSession(s.id,s.snapshotEvents())
     await h.plugin.dispose()
     const next = await host([restored])
     expect(next.view(s.id)).toEqual(before)
@@ -274,7 +273,7 @@ describe('existing native surfaces without changing the App',() => {
   })
 
   it('ignores model-only replacement copies when finding the latest human card',() => {
-    const s = Session.create('replacement' as never)
+    const s = createStandaloneSession('replacement')
     const callId = 'call-old' as never
     s.append('tool/call',{turn:1,step:1,callId,name:'render_ui',arguments:'{}'})
     const result = s.append('tool/result',{turn:1,step:1,message:{id:'old-result' as never,role:'tool',toolCallId:callId,source:{kind:'tool',callId},content:[{type:'text',text:'old'}]},meta:{items:[{type:'text',content:'Old'}]}},{surfaceOp:'append'})
@@ -409,7 +408,7 @@ describe('existing native surfaces without changing the App',() => {
     const s = makeSession('choices-restore',{items:[{type:'choices',mode:'multi',title:'Q',items:[{label:'A'},{label:'B'}]}]}),h = await host([s])
     await h.tap(s.id,nodeIds(h.view(s.id))[0]!,{values:['B']})
     const before = h.view(s.id)
-    const restored = Session.create(s.id,s.snapshotEvents())
+    const restored = createStandaloneSession(s.id,s.snapshotEvents())
     await h.plugin.dispose()
     const next = await host([restored])
     expect(next.view(s.id)).toEqual(before)

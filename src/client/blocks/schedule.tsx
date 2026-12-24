@@ -113,7 +113,7 @@ function ScheduleEvent({ entry, group, at, showLabel, onAction }: {
   const { getReferenceProps, getFloatingProps } = useInteractions([hover, focus, click, dismiss, role])
   const time = `${event.start}–${event.end}`
   const visibleTime = <>{event.start}–<wbr />{event.end}</>
-  const eventName = [event.label, group, time].filter(Boolean).join(', ')
+  const extraContext = [!showLabel ? event.label : undefined, group].filter(Boolean).join(', ')
   const style = {
     '--start': `${at(start)}%`,
     '--length': `${at(end) - at(start)}%`,
@@ -127,7 +127,6 @@ function ScheduleEvent({ entry, group, at, showLabel, onAction }: {
     <>
       <button
         {...getReferenceProps({
-          'aria-label': eventName,
           'aria-expanded': canSend ? undefined : open,
           onClick: canSend ? () => {
             setOpen(false)
@@ -150,9 +149,10 @@ function ScheduleEvent({ entry, group, at, showLabel, onAction }: {
       >
         <span className={css.eventContent}>
           <span className={showLabel ? css.eventLabel : css.eventTimeOnly}>{showLabel ? event.label : visibleTime}</span>
-          {showLabel && <span className={css.eventTime}>{visibleTime}</span>}
-          {event.hint && <span className={css.eventHint}>{event.hint}</span>}
+          {showLabel && <>{' '}<span className={css.eventTime}>{visibleTime}</span></>}
+          {event.hint && <>{' '}<span className={css.eventHint}>{event.hint}</span></>}
         </span>
+        {extraContext !== '' && <span className={css.srOnly}>{`, ${extraContext}`}</span>}
       </button>
       {open && (
         <FloatingPortal>

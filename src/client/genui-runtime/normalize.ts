@@ -3,7 +3,7 @@ import { getComponentSchema } from './schema.ts'
 import type { ComponentRecordSchema } from './schema.ts'
 import { isComponentRoot } from '../spec.ts'
 import type { GenuiDiagnostic } from './diagnostics.ts'
-import { isTableDetailReachable } from '../table-details.ts'
+import { isTableRowDetailReachable, tableRowsForDetails } from '../table-details.ts'
 import { GENUI_LIMITS } from './limits.ts'
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -338,9 +338,9 @@ function normalizeNode(value: unknown, path: string, warnings: GenuiDiagnostic[]
       return { ...holder, items: Array.isArray(holder.items) ? holder.items.map((child, childIndex) => normalizeNodeValue(child, `${path}.items[${index}].items[${childIndex}]`)) : holder.items }
     })
   } else if (type === 'table' && Array.isArray(out.details)) {
-    const table = { columns: out.columns, rows: out.rows, types: out.types }
+    const rows = tableRowsForDetails({ columns: out.columns, rows: out.rows, types: out.types })
     out.details = out.details.map((detail, rowIndex) => {
-      if (!Array.isArray(detail) || !isTableDetailReachable(table, rowIndex)) return detail
+      if (!Array.isArray(detail) || !isTableRowDetailReachable(rows, rowIndex, out.types)) return detail
       return detail.map((child, childIndex) => normalizeNodeValue(child, `${path}.details[${rowIndex}][${childIndex}]`))
     })
   }

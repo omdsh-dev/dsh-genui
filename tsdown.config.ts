@@ -364,6 +364,8 @@ const libConfig: UserConfig = {
   target: 'es2024',
   fixedExtension: false,
   dts: false,
+  // Use the browser build’s minifier for the published Node entry, too.
+  minify: true,
   // Keep the output name aligned with the package's root export.
   outputOptions: { entryFileNames: '[name].js' },
   // The native projection (dsh-go) counts X posts with twitter-text too: bundle
@@ -385,6 +387,7 @@ export default [
     entry: { 'genui-usage': 'scripts/genui-usage.mjs' },
     outDir: 'lib', platform: 'node', format: ['esm'], target: 'es2024',
     clean: false, dts: false, fixedExtension: false,
+    minify: true,
     outputOptions: { entryFileNames: '[name].js' },
   } satisfies UserConfig,
   clientConfig,

@@ -15,6 +15,7 @@ export interface EChartsInstance {
   setOption: (opt: unknown, notMerge?: boolean) => void
   resize: () => void
   dispose: () => void
+  getDataURL?: (opts?: { type?: 'png' | 'svg'; pixelRatio?: number; backgroundColor?: string }) => string
 }
 
 /** The engine surface registered by the echarts asset bundle. */

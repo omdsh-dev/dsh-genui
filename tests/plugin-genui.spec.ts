@@ -1,10 +1,40 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+
+const { readFileSpy, fromMarkdownSpy } = vi.hoisted(() => ({
+  readFileSpy: vi.fn(),
+  fromMarkdownSpy: vi.fn(),
+}))
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  readFileSpy.mockImplementation(actual.readFile)
+  const mocked = {
+    ...actual,
+    readFile: readFileSpy,
+  }
+  return {
+    ...mocked,
+    default: mocked,
+  }
+})
+
+vi.mock('mdast-util-from-markdown', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('mdast-util-from-markdown')>()
+  fromMarkdownSpy.mockImplementation(actual.fromMarkdown)
+  return {
+    ...actual,
+    fromMarkdown: fromMarkdownSpy,
+  }
+})
+
 import { Context } from '@deepseek-ai/cordis'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
-import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import { mountSystemPrompt } from './helpers/host-session.ts'
 import * as GenUI from '../src/plugin/index.ts'
+import { GENUI_PROMPT_ORDER } from '../src/plugin/prompt-order.ts'
 import { customPromptCapacity } from '../src/shared/fence-prompt.ts'
 import { MAX_CUSTOM_PROMPT_CHARS, SYSTEM_PROMPT_BUDGET } from '../src/shared/prompt-limits.ts'
 
@@ -15,7 +45,7 @@ async function assemble(config?: GenUI.GenuiPluginConfig, skillTool: boolean | '
   toolListing: 'getAll' | 'schemas' = 'getAll') {
   const ctx = new Context()
   const scope = skillTool === 'scoped' || skillTool === 'incompatible' ? {} : undefined
-  await ctx.plugin(SystemPrompt)
+  await mountSystemPrompt(ctx)
   if (skillTool) {
     await ctx.plugin(SkillRegistry)
     if (userSkill !== undefined) {
@@ -171,6 +201,20 @@ describe('genui:fence section', () => {
     expect(assembly.sections.find(section => section.name === 'genui:fence')?.text).not.toContain('call the skill tool')
   })
 
+  it('degrades gracefully when SKILL.md headings are renamed or missing and ignores whitespace/punctuation drift', () => {
+    expect(() => GenUI.componentReference('# Completely different doc\n\nNo known headings here.', 'Old skill')).not.toThrow()
+    expect(GenUI.componentReference('# Completely different doc\n\nNo known headings here.', 'Old skill')).toBe('')
+
+    const rawSkill = readFileSync('SKILL.md', 'utf8')
+    const currentBody = rawSkill.replace(/^---\n[\s\S]*?\n---\n/, '').trim()
+    // Punctuation & whitespace formatting tweaks in a local skill should not trigger duplicate reference injection.
+    const reformatted = currentBody
+      .replace(/，/g, ', ')
+      .replace(/。/g, '. ')
+      .replace(/  +/g, ' ')
+    expect(GenUI.componentReference(rawSkill, reformatted)).toBe('')
+  })
+
   it('registers the dsh-ui fence language section', async () => {
     const assembly = await assemble()
     const names = assembly.sections.map(s => s.name)
@@ -193,7 +237,16 @@ describe('genui:fence section', () => {
 
   it('omits render_ui guidance from the system prompt when the tool is disabled', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
+    const definitions = new Map<string, { name: string }>()
+    ctx.provide('tools', {
+      register: (tool: { name: string }) => {
+        definitions.set(tool.name, tool)
+        return () => { definitions.delete(tool.name) }
+      },
+      get: (name: string) => definitions.get(name),
+      getAll: () => [...definitions.values()].map(tool => ({ name: tool.name })),
+    } as never)
     const genui = await ctx.plugin(GenUI, { renderUiTool: false })
     const assembly = await ctx.systemPrompt.assemble({})
     const section = assembly.sections.find(item => item.name === 'genui:fence')
@@ -260,11 +313,11 @@ describe('genui:fence section', () => {
         expect(text).toContain('dsh-ui 围栏里的 table 组件')
         expect(text).toContain('用户明确要求 Markdown 表格时除外')
         expect(text).toContain('按主题拆分后逐份校验')
-        expect(text).toContain('逐字复制')
-        expect(text).toContain('validated_json')
+        expect(text.includes('逐字复制')).toBe(skillTool)
+        expect(text.includes('validated_json')).toBe(skillTool)
         expect(text).toContain('生成围栏本身不是仓库视觉改动')
         expect(text).not.toContain('≥3 条')
-        expect(text.includes('Tool channel: render_ui')).toBe(renderUiTool)
+        expect(text.includes('Tool channel: render_ui')).toBe(skillTool && renderUiTool)
         expect(text.includes('call the skill tool')).toBe(skillTool)
       }
     }
@@ -293,18 +346,23 @@ describe('genui:fence section', () => {
     expect(index).toBeGreaterThan(0)
   })
 
-  it('uses the named host order and deterministic tie-break for structured output', async () => {
+  it('keeps the retired structured-output allocation before harness paths without asking for the removed host key', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
-    const order = ctx.systemPrompt.getSectionOrder('STRUCTURED_OUTPUT')
+    await mountSystemPrompt(ctx)
+    // DSH 0.4.0-alpha.1 removed STRUCTURED_OUTPUT from getSectionOrder(); the plugin keeps its numeric placement.
     const getSectionOrder = vi.spyOn(ctx.systemPrompt, 'getSectionOrder')
-    ctx.systemPrompt.section({ name: 'aaa:structured-output', order, text: 'before' })
+    ctx.systemPrompt.section({ name: 'aaa:structured-output', order: GENUI_PROMPT_ORDER - 1, text: 'before' })
+    ctx.systemPrompt.section({ name: 'zzz:local-path', order: GENUI_PROMPT_ORDER + 1, text: 'after' })
 
     await ctx.plugin(GenUI)
     const names = (await ctx.systemPrompt.assemble({})).sections.map(section => section.name)
 
-    expect(getSectionOrder).toHaveBeenCalledWith('STRUCTURED_OUTPUT')
+    expect(GENUI_PROMPT_ORDER).toBe(9900)
+    expect(getSectionOrder).not.toHaveBeenCalledWith('STRUCTURED_OUTPUT')
     expect(names.indexOf('aaa:structured-output')).toBeLessThan(names.indexOf('genui:fence'))
+    expect(names.indexOf('genui:fence')).toBeGreaterThan(-1)
+    expect(names.indexOf('genui:fence')).toBeLessThan(names.indexOf('zzz:local-path'))
+    expect(names.indexOf('genui:reference')).toBeLessThan(names.indexOf('zzz:local-path'))
   })
 
   it.each([
@@ -314,7 +372,7 @@ describe('genui:fence section', () => {
     { name: 'renderUiTool and fenceFeedback disabled', config: { renderUiTool: false, fenceFeedback: false }, expected: ['validate_dsh_ui'] },
   ])('registers the configured model tools with $name', async ({ config, expected }) => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     const registered = new Map<string, unknown>()
     ctx.provide('tools', {
       register: (tool: unknown) => {
@@ -334,7 +392,7 @@ describe('genui:fence section', () => {
 
   it('owns model tools across plugin unload and reload when tools already exists', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     const registered = new Map<string, unknown>()
     ctx.provide('tools', {
       register: (tool: unknown) => {
@@ -359,7 +417,7 @@ describe('genui:fence section', () => {
 
   it('moves model tools when the optional tools service is replaced', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     const genui = await ctx.plugin(GenUI)
     const firstRegistry = new Map<string, unknown>()
     const disposeFirstRegistry = ctx.provide('tools', {
@@ -394,7 +452,7 @@ describe('genui:fence section', () => {
 
   it('registers only validate_dsh_ui when tools becomes available later', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     const genui = await ctx.plugin(GenUI, { renderUiTool: false })
     const registered = new Map<string, unknown>()
     ctx.provide('tools', {
@@ -416,7 +474,7 @@ describe('genui:fence section', () => {
 
   it('keeps only validate_dsh_ui when the tools service is replaced', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     const genui = await ctx.plugin(GenUI, { renderUiTool: false })
     const firstRegistry = new Map<string, unknown>()
     const disposeFirstRegistry = ctx.provide('tools', {
@@ -451,7 +509,7 @@ describe('genui:fence section', () => {
 
   it('applies the current tool config across plugin unload and reloads', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     const registered = new Map<string, unknown>()
     ctx.provide('tools', {
       register: (tool: unknown) => {
@@ -480,7 +538,7 @@ describe('genui:fence section', () => {
 
   it('registers genui through the real skill registry', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     await ctx.plugin(SkillRegistry)
 
     const genui = await ctx.plugin(GenUI)
@@ -530,7 +588,7 @@ describe('genui:fence section', () => {
 
   it('registers genui when the real skill service binds after the plugin', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     await ctx.plugin(GenUI)
     await ctx.plugin(SkillRegistry)
 
@@ -544,7 +602,7 @@ describe('genui:fence section', () => {
 
   it('keeps the fence channel without a tools service', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     await ctx.plugin(GenUI)
     const assembly = await ctx.systemPrompt.assemble({})
     expect(assembly.sections.map(s => s.name)).toContain('genui:fence')
@@ -552,7 +610,7 @@ describe('genui:fence section', () => {
 
   it('enables final fence feedback by default', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     const genui = await ctx.plugin(GenUI)
     const session = { id: 'default-feedback', header: { id: 'default-feedback' }, snapshotEvents: () => [] }
     let steerCalls = 0
@@ -565,7 +623,7 @@ describe('genui:fence section', () => {
 
   it('keeps final fence feedback enabled when render_ui registration is disabled', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     const registered = new Map<string, unknown>()
     ctx.provide('tools', {
       register: (tool: unknown) => {
@@ -589,7 +647,7 @@ describe('genui:fence section', () => {
 
   it('steers a fence-only delivery correction when render_ui is disabled', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     const genui = await ctx.plugin(GenUI, { renderUiTool: false })
     const session = { id: 'render-ui-disabled-delivery', header: { id: 'render-ui-disabled-delivery', version: 4 }, snapshotEvents: () => [] }
     const steered: Array<{ content: Array<{ text: string }> }> = []
@@ -606,7 +664,7 @@ describe('genui:fence section', () => {
 
   it('allows final fence feedback to be disabled explicitly', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     const genui = await ctx.plugin(GenUI, { fenceFeedback: false })
     const session = { id: 'disabled-feedback', header: { id: 'disabled-feedback' }, snapshotEvents: () => [] }
     let steerCalls = 0
@@ -619,7 +677,7 @@ describe('genui:fence section', () => {
 
   it('removes the asset route before a plugin reload', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     const routes = new Map<string, unknown>()
     ctx.provide('webServer', {
       register: (route: unknown) => {
@@ -654,7 +712,7 @@ describe('genui:fence section', () => {
 
   it('moves the asset route when the optional webServer is replaced', async () => {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
+    await mountSystemPrompt(ctx)
     const genui = await ctx.plugin(GenUI)
     const firstRoutes = new Map<string, unknown>()
     const disposeFirstServer = ctx.provide('webServer', {
@@ -685,5 +743,215 @@ describe('genui:fence section', () => {
 
     await genui.dispose()
     expect(replacementRoutes.size).toBe(0)
+  })
+
+  it.each([
+    { label: 'error name', makeError: () => Object.assign(new Error('Tools unavailable'), { name: 'ToolRegistryUnavailableError' }) },
+    { label: 'error code', makeError: () => Object.assign(new Error('Tools unavailable'), { code: 'TOOL_REGISTRY_UNAVAILABLE' }) },
+  ])('degrades safely when tools.get/getAll throws ToolRegistryUnavailableError ($label)', async ({ makeError }) => {
+    const ctx = new Context()
+    await mountSystemPrompt(ctx)
+    ctx.provide('tools', {
+      register: () => () => {},
+      get: () => { throw makeError() },
+      getAll: () => { throw makeError() },
+    } as never)
+    const genui = await ctx.plugin(GenUI)
+    const assembly = await ctx.systemPrompt.assemble({ scope: {} as never })
+    const fence = assembly.sections.find(s => s.name === 'genui:fence')?.text ?? ''
+    const reference = assembly.sections.find(s => s.name === 'genui:reference')?.text ?? ''
+
+    expect(fence).toContain('dsh-ui')
+    expect(fence).not.toContain('render_ui')
+    expect(fence).not.toContain('validate_dsh_ui')
+    expect(fence).not.toContain('validated_json')
+    expect(reference).toContain('## 组件词汇')
+    expect(reference).not.toContain('validate_dsh_ui')
+    expect(renderGenuiPrompt(assembly).length).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
+    await genui.dispose()
+  })
+
+  it('rethrows unexpected tool registry errors instead of swallowing them', async () => {
+    const ctx = new Context()
+    await mountSystemPrompt(ctx)
+    ctx.provide('tools', {
+      register: () => () => {},
+      get: () => { throw new Error('unexpected db failure') },
+      getAll: () => { throw new Error('unexpected db failure') },
+    } as never)
+    const genui = await ctx.plugin(GenUI)
+    await expect(ctx.systemPrompt.assemble({ scope: {} as never })).rejects.toThrow('unexpected db failure')
+    await genui.dispose()
+  })
+
+  it.each(['full', 'strict', 'minimal'] as const)('prunes render_ui and validate_dsh_ui in chat-like whitelist scope (%s)', async fenceSection => {
+    const ctx = new Context()
+    await mountSystemPrompt(ctx)
+    const registered = new Map<string, { name: string }>()
+    const chatWhitelist = new Set(['web_search', 'web_fetch'])
+    ctx.provide('tools', {
+      register: (tool: { name: string }) => {
+        registered.set(tool.name, tool)
+        return () => { registered.delete(tool.name) }
+      },
+      get: (name: string) => chatWhitelist.has(name) ? { name } : undefined,
+      getAll: () => [...chatWhitelist].map(name => ({ name })),
+    } as never)
+    const genui = await ctx.plugin(GenUI, { fenceSection })
+    const assembly = await ctx.systemPrompt.assemble({ scope: {} as never })
+    const fence = assembly.sections.find(s => s.name === 'genui:fence')?.text ?? ''
+    const reference = assembly.sections.find(s => s.name === 'genui:reference')?.text ?? ''
+
+    expect(fence).toContain('dsh-ui')
+    expect(fence).not.toContain('render_ui')
+    expect(fence).not.toContain('validate_dsh_ui')
+    expect(fence).not.toContain('warning=block_markdown')
+    expect(fence).not.toContain('validated_json')
+    expect(reference).toContain('## 组件词汇')
+    expect(reference).not.toContain('validate_dsh_ui')
+    expect(reference).not.toContain('warning=block_markdown')
+    expect(renderGenuiPrompt(assembly).length).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
+    await genui.dispose()
+  })
+
+  it('prunes tool guidance when no tools service is mounted', async () => {
+    const ctx = new Context()
+    await mountSystemPrompt(ctx)
+    const genui = await ctx.plugin(GenUI, { fenceSection: 'full' })
+    const assembly = await ctx.systemPrompt.assemble({})
+    const fence = assembly.sections.find(s => s.name === 'genui:fence')?.text ?? ''
+    const reference = assembly.sections.find(s => s.name === 'genui:reference')?.text ?? ''
+
+    expect(fence).toContain('dsh-ui')
+    expect(fence).not.toContain('render_ui')
+    expect(fence).not.toContain('validate_dsh_ui')
+    expect(reference).toContain('## 组件词汇')
+    expect(reference).not.toContain('validate_dsh_ui')
+    expect(renderGenuiPrompt(assembly).length).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
+    await genui.dispose()
+  })
+
+  it('preserves render_ui and validate_dsh_ui guidance in PTC tools:sdk mode when tools:sdk section exposes them', async () => {
+    const ctx = new Context()
+    await mountSystemPrompt(ctx)
+    ctx.systemPrompt.section({
+      name: 'tools:sdk',
+      order: 100,
+      text: 'Available SDK tools: render_ui, validate_dsh_ui',
+    })
+    const registered = new Map<string, { name: string }>()
+    ctx.provide('tools', {
+      register: (tool: { name: string }) => {
+        registered.set(tool.name, tool)
+        return () => { registered.delete(tool.name) }
+      },
+      // In PTC mode, direct tool listing only exposes code_execution; registered tools are invoked via SDK.
+      get: (name: string) => name === 'code_execution' ? { name: 'code_execution' } : undefined,
+      getAll: () => [{ name: 'code_execution' }],
+    } as never)
+    const genui = await ctx.plugin(GenUI, { fenceSection: 'full', renderUiTool: true })
+    const assembly = await ctx.systemPrompt.assemble({ scope: {} as never })
+    const fence = assembly.sections.find(s => s.name === 'genui:fence')?.text ?? ''
+
+    expect(fence).toContain('Tool channel: render_ui')
+    expect(fence).toContain('validate_dsh_ui')
+    expect(renderGenuiPrompt(assembly).length).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
+    await genui.dispose()
+  })
+
+  it('suppresses host auto-generated settings form via settings.configure({ auto: false }) and cleans up on dispose', async () => {
+    const ctx = new Context()
+    await mountSystemPrompt(ctx)
+    const disposer = vi.fn()
+    const configure = vi.fn(() => disposer)
+    ctx.provide('settings', { configure } as never)
+
+    const genui = await ctx.plugin(GenUI)
+    expect(configure).toHaveBeenCalledTimes(1)
+    expect(configure).toHaveBeenCalledWith({ auto: false }, expect.anything())
+
+    await genui.dispose()
+    expect(disposer).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays inert when settings service lacks configure()', async () => {
+    const ctx = new Context()
+    await mountSystemPrompt(ctx)
+    ctx.provide('settings', {} as never)
+
+    const genui = await ctx.plugin(GenUI)
+    expect((await ctx.systemPrompt.assemble({})).sections.map(s => s.name)).toContain('genui:fence')
+    await genui.dispose()
+  })
+})
+
+describe('bundled skill caching and AST reference reuse', () => {
+  it('skips fromMarkdown and reads disk once across repeated assemblies in full and compact modes', async () => {
+    vi.resetModules()
+    const freshGenUI = await import('../src/plugin/index.ts')
+    readFileSpy.mockClear()
+    fromMarkdownSpy.mockClear()
+
+    for (const skillMode of ['full', 'compact'] as const) {
+      const ctx = new Context()
+      await mountSystemPrompt(ctx)
+      await ctx.plugin(SkillRegistry)
+      const loader = { name: 'skill', parameters: { type: 'object', properties: { name: { type: 'string' } } }, output: { schema: { type: 'object', properties: { content: { type: 'string' } } } } }
+      const definitions = new Map<string, { name: string }>([['skill', loader]])
+      ctx.provide('tools', {
+        register: (tool: { name: string }) => {
+          definitions.set(tool.name, tool)
+          return () => { definitions.delete(tool.name) }
+        },
+        get: (name: string) => definitions.get(name),
+        getAll: () => [...definitions.values()].map(tool => ({ name: tool.name })),
+      } as never)
+      await ctx.plugin(freshGenUI, { skillMode })
+
+      for (let i = 0; i < 4; i++) {
+        const assembly = await ctx.systemPrompt.assemble({})
+        expect(assembly.sections.find(section => section.name === 'genui:reference')?.text).toBe('')
+        expect(assembly.sections.find(section => section.name === 'genui:fence')?.text).toContain('call the skill tool')
+      }
+    }
+
+    expect(fromMarkdownSpy).not.toHaveBeenCalled()
+    expect(readFileSpy.mock.calls.filter(call => String(call[0]).endsWith('SKILL.md'))).toHaveLength(1)
+    expect(readFileSpy.mock.calls.filter(call => String(call[0]).endsWith('SKILL.compact.md'))).toHaveLength(1)
+  })
+
+  it('parses bundled SKILL.md AST at most once when an older custom user skill overrides it across turns', async () => {
+    vi.resetModules()
+    const freshGenUI = await import('../src/plugin/index.ts')
+    fromMarkdownSpy.mockClear()
+
+    const ctx = new Context()
+    await mountSystemPrompt(ctx)
+    await ctx.plugin(SkillRegistry)
+    const candidate = { name: 'genui', description: 'User GenUI guidance', invocation: { modelInvocable: true, userInvocable: true }, source: 'user-dsh', provider: 'test-user', rank: 0, locator: 'user-genui' }
+    ctx.skills.registerProvider(() => ({ name: 'test-user', list: async () => [candidate], get: async () => ({ ...candidate, content: 'Old user skill without computed or map.' }) }))
+    const loader = { name: 'skill', parameters: { type: 'object', properties: { name: { type: 'string' } } }, output: { schema: { type: 'object', properties: { content: { type: 'string' } } } } }
+    const definitions = new Map<string, { name: string }>([['skill', loader]])
+    ctx.provide('tools', {
+      register: (tool: { name: string }) => {
+        definitions.set(tool.name, tool)
+        return () => { definitions.delete(tool.name) }
+      },
+      get: (name: string) => definitions.get(name),
+      getAll: () => [...definitions.values()].map(tool => ({ name: tool.name })),
+    } as never)
+    await ctx.plugin(freshGenUI, { skillMode: 'full' })
+
+    const first = await ctx.systemPrompt.assemble({})
+    const second = await ctx.systemPrompt.assemble({})
+    const third = await ctx.systemPrompt.assemble({})
+
+    const ref1 = first.sections.find(section => section.name === 'genui:reference')?.text
+    const ref2 = second.sections.find(section => section.name === 'genui:reference')?.text
+    const ref3 = third.sections.find(section => section.name === 'genui:reference')?.text
+    expect(ref1).toContain('shownPeople')
+    expect(ref2).toBe(ref1)
+    expect(ref3).toBe(ref1)
+    expect(fromMarkdownSpy).toHaveBeenCalledTimes(1)
   })
 })

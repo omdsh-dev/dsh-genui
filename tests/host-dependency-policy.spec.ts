@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error Dependency-free Node script shared by acceptance setup.
 import { mergeExactVersionExceptions, needsNativeExecutor } from '../scripts/host-dependency-policy.mjs'
@@ -30,7 +31,7 @@ describe('standalone native executor selection', () => {
     expect(needsNativeExecutor(pipeline, version, versions)).toBe(true)
   })
 
-  it.each(['0.2.3-alpha.3', '0.2.3-alpha.4', '0.3.0-rc.2'])('omits the unpublished executor for %s', version => {
+  it.each(['0.2.3-alpha.3', '0.2.3-alpha.4', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5'])('omits the unpublished executor for %s', version => {
     expect(needsNativeExecutor(pipeline, version, versions)).toBe(false)
   })
 
@@ -41,5 +42,29 @@ describe('standalone native executor selection', () => {
 
   it.each(['invalid', '{}', '[]', '[null]'])('rejects invalid registry data %s', data => {
     expect(() => needsNativeExecutor(pipeline, '0.2.2-rc.5', () => data)).toThrow()
+  })
+})
+
+describe('pre-install minimumReleaseAgeExclude and dynamic cordis resolution', () => {
+  it('writes minimumReleaseAgeExclude before pnpm add in check-host-api and prepare-published-host', async () => {
+    const hostApi = await readFile('scripts/check-host-api.mjs', 'utf8')
+    const hostApiExclude = hostApi.indexOf('minimumReleaseAgeExclude')
+    const hostApiInstall = hostApi.indexOf("execFileSync('pnpm', ['add'")
+    expect(hostApiExclude).toBeGreaterThan(0)
+    expect(hostApiInstall).toBeGreaterThan(hostApiExclude)
+
+    const prep = await readFile('scripts/prepare-published-host.mjs', 'utf8')
+    const prepExclude = prep.indexOf('minimumReleaseAgeExclude')
+    const prepInstall = prep.indexOf("execFileSync('pnpm', ['add'")
+    expect(prepExclude).toBeGreaterThan(0)
+    expect(prepInstall).toBeGreaterThan(prepExclude)
+  })
+
+  it('dynamically resolves @deepseek-ai/cordis via semver.minVersion in check-published-host-prompt', async () => {
+    const promptScript = await readFile('scripts/check-published-host-prompt.mjs', 'utf8')
+    expect(promptScript).toContain("from 'semver'")
+    expect(promptScript).toContain('minVersion(')
+    expect(promptScript).not.toContain('4.0.6-alpha.1')
+    expect(promptScript).toContain('minimumReleaseAgeExclude')
   })
 })

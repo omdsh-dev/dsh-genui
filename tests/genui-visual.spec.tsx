@@ -21,6 +21,18 @@ const spec = (source: string, title = 'Ticket'): GenuiSpec => ({ items: [{ type:
 const frameIn = (container: HTMLElement) => container.querySelector<HTMLIFrameElement>('[data-genui-visual] > iframe')!
 
 describe('freeform visual', () => {
+  it('never accepts an unsupported src in place of a renderable inline fragment', () => {
+    const src = '/example.html'
+    const sibling = { type: 'text', content: 'Before' }
+    for (const fields of [{ src }, { src, html: 'x'.repeat(GENUI_LIMITS.maxCode + 1) }]) {
+      const result = processGenuiSpec({ items: [sibling, { type: 'visual', ...fields }] })
+      expect(result.errors.some(message => message.includes('items[1].html'))).toBe(true)
+      expect(result.spec?.items).toEqual([sibling])
+    }
+    const repaired = processGenuiSpec({ items: [{ type: 'visual', src, html }] })
+    expect(repaired.spec?.items).toEqual([{ type: 'visual', html }])
+  })
+
   it('keeps complete source verbatim, and diagnoses an invalid fragment without truncating executable text', () => {
     const exact = html.padEnd(GENUI_LIMITS.maxCode)
     expect(processGenuiSpec(spec(exact)).spec?.items).toEqual(spec(exact).items)
