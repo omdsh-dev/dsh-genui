@@ -1,12 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { GenuiBlock } from '../src/client/GenuiBlock.tsx'
+import { GenuiActionContext } from '../src/client/action-context.ts'
 import { GENUI_LIMITS } from '../src/client/genui-runtime/limits.ts'
 import { processGenuiSpec } from '../src/client/guard.ts'
 import { VISUAL_LOAD_TIMEOUT_MS } from '../src/client/blocks/visual.tsx'
 import { VISUAL_BRIDGE } from '../src/client/blocks/visual-document.ts'
+import { parseGenuiArtifact } from '../src/client/artifact/parse.ts'
+import { loadBlockState } from '../src/client/interaction-store.ts'
+import {
+  VISUAL_MAX_ACTION_PAYLOAD_BYTES,
+  VISUAL_MAX_STATE_BYTES,
+  visualStateSlot,
+} from '../src/client/blocks/visual-state.ts'
 import { createGenuiArtifact } from '../src/client/artifact/create.ts'
 import { createStandaloneHtmlDocument } from '../src/client/artifact/html.ts'
+import { extractSanitizedStateSummary } from '../src/client/state-summary.ts'
 import { artifactFromDocument, cspFromDocument, parseHtml } from './helpers/standalone.ts'
 import { MarkdownText } from './genui-markdown.tsx'
 import type { GenuiSpec } from '../src/client/spec.ts'
@@ -14,6 +23,8 @@ import type { GenuiSpec } from '../src/client/spec.ts'
 afterEach(() => {
   vi.useRealTimers()
   cleanup()
+  localStorage.clear()
+  vi.restoreAllMocks()
 })
 
 const html = '<details><summary>Seat 12</summary><p>South gate</p></details>'
@@ -96,6 +107,294 @@ describe('freeform visual', () => {
     expect(cspFromDocument(doc)['frame-src']).toEqual(['about:'])
     const ordinary = createGenuiArtifact({ items: [{ type: 'text', content: 'Hi' }] })
     expect(cspFromDocument(parseHtml(createStandaloneHtmlDocument(ordinary, bundles)))['frame-src']).toBeUndefined()
+  })
+
+  it('validates visual id and actions (including allowedActions alias) while preserving sandbox and zero-egress CSP', () => {
+    const processed = processGenuiSpec({
+      items: [{
+        type: 'visual',
+        id: 'canvas-1',
+        title: 'Sketch',
+        html,
+        allowedActions: ['apply_filter', 'reset', 'apply_filter'],
+      }],
+    })
+    expect(processed.errors).toEqual([])
+    expect(processed.spec?.items[0]).toEqual({
+      type: 'visual',
+      id: 'canvas-1',
+      title: 'Sketch',
+      html,
+      actions: ['apply_filter', 'reset'],
+    })
+
+    const view = render(<GenuiBlock spec={processed.spec!} />)
+    const outer = frameIn(view.container)
+    const shell = parseHtml(outer.srcdoc)
+    const inner = shell.querySelector('iframe')!
+    expect(outer.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(inner.getAttribute('sandbox')).toBe('allow-scripts')
+    const csp = cspFromDocument(parseHtml(inner.getAttribute('srcdoc')!))
+    expect(csp['connect-src']).toEqual(["'none'"])
+    expect(csp['form-action']).toEqual(["'none'"])
+    expect(csp['frame-src']).toEqual(["'none'"])
+  })
+
+  it('drops invalid identifiers without turning a shared prefix into a state key or action', () => {
+    const tooLong = 'a'.repeat(65)
+    const processed = processGenuiSpec({
+      items: [{ type: 'visual', html, id: tooLong, actions: ['apply', tooLong, ' ', 'save '] }],
+    })
+    expect(processed.errors.some(message => message.includes('items[0].id'))).toBe(true)
+    expect(processed.errors.some(message => message.includes('items[0].actions'))).toBe(true)
+    expect(processed.spec?.items).toEqual([{ type: 'visual', html, actions: ['apply'] }])
+  })
+
+  it('supports opt-in saveState / restoreState keyed by id@htmlFingerprint and rejects oversize or deep state', () => {
+    const visualSpec: GenuiSpec = {
+      items: [{ type: 'visual', id: 'board', title: 'Board', html }],
+    }
+    const snapshots: Array<Record<string, string> | undefined> = []
+    const view = render(
+      <GenuiBlock
+        spec={visualSpec}
+        stateKey="visual-test-key"
+        onStateSnapshot={s => snapshots.push(s.visualStates)}
+      />,
+    )
+    const frame = frameIn(view.container)
+    function send(type: string, value: unknown) {
+      fireEvent(window, new MessageEvent('message', {
+        source: frame.contentWindow,
+        origin: 'null',
+        data: { bridge: VISUAL_BRIDGE, type, value },
+      }))
+    }
+
+    // Valid saveState persists under id@fingerprint
+    send('saveState', { zoom: 1.5, selected: ['a', 'b'] })
+    const slot = visualStateSlot('board', html)
+    // Export, refine and continue use public snapshots. Only the local store
+    // should receive the visual's private data, even when it is visible.
+    expect(snapshots.length).toBeGreaterThan(0)
+    expect(snapshots.every(snapshot => snapshot === undefined)).toBe(true)
+
+    // Over-deep state (> 4) is rejected
+    send('saveState', { a: { b: { c: { d: { e: 1 } } } } })
+    expect(view.getByRole('alert')).toBeTruthy()
+
+    // Oversize state (> 16 KiB) is rejected
+    send('saveState', { big: 'x'.repeat(VISUAL_MAX_STATE_BYTES + 100) })
+    expect(view.getByRole('alert')).toBeTruthy()
+
+    // On remount with same stateKey + same html, ready triggers restoreState
+    view.unmount()
+    expect(loadBlockState('visual-test-key')?.visualStates?.[slot]).toBe(JSON.stringify({ zoom: 1.5, selected: ['a', 'b'] }))
+    const view2 = render(<GenuiBlock spec={visualSpec} stateKey="visual-test-key" />)
+    const frame2 = frameIn(view2.container)
+    const postSpy2 = vi.spyOn(frame2.contentWindow!, 'postMessage')
+    fireEvent(window, new MessageEvent('message', {
+      source: frame2.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'ready' },
+    }))
+    expect(postSpy2).toHaveBeenCalledWith(
+      { bridge: VISUAL_BRIDGE, type: 'restoreState', value: { zoom: 1.5, selected: ['a', 'b'] } },
+      '*',
+    )
+
+    // Changing html invalidates the fingerprint so stale state is NOT restored
+    view2.unmount()
+    const updatedSpec: GenuiSpec = {
+      items: [{ type: 'visual', id: 'board', title: 'Board', html: '<p>Changed</p>' }],
+    }
+    const view3 = render(<GenuiBlock spec={updatedSpec} stateKey="visual-test-key" />)
+    const frame3 = frameIn(view3.container)
+    const postSpy3 = vi.spyOn(frame3.contentWindow!, 'postMessage')
+    fireEvent(window, new MessageEvent('message', {
+      source: frame3.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'ready' },
+    }))
+    expect(postSpy3.mock.calls.some(call => (call[0] as { type?: string })?.type === 'restoreState')).toBe(false)
+  })
+
+  it('enforces emitAction allowlist, user activation, rate limiting, and payload ceiling', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+
+    const onAction = vi.fn()
+    const visualSpec: GenuiSpec = {
+      items: [{ type: 'visual', id: 'sim', title: 'Sim', html, actions: ['apply_params'] }],
+    }
+    const view = render(
+      <GenuiActionContext.Provider value={onAction}>
+        <GenuiBlock spec={visualSpec} />
+      </GenuiActionContext.Provider>,
+    )
+    const frame = frameIn(view.container)
+
+    function emit(value: unknown) {
+      fireEvent(window, new MessageEvent('message', {
+        source: frame.contentWindow,
+        origin: 'null',
+        data: { bridge: VISUAL_BRIDGE, type: 'emitAction', value },
+      }))
+    }
+
+    // 1. Background / non-user-activated call is ignored
+    emit({ action: 'apply_params', payload: { x: 1 }, userActivated: false })
+    expect(onAction).not.toHaveBeenCalled()
+
+    // 2. Undeclared action is ignored
+    emit({ action: 'steal_data', payload: { x: 1 }, userActivated: true })
+    expect(onAction).not.toHaveBeenCalled()
+
+    // Inactive panels cannot stage a request for a later tab visit.
+    frame.parentElement!.setAttribute('inert', '')
+    emit({ action: 'apply_params', payload: { x: 1 }, userActivated: true })
+    expect(view.container.querySelector('[data-genui-visual-request]')).toBeNull()
+    frame.parentElement!.removeAttribute('inert')
+
+    // A valid request can only open a host confirmation. It never sends on its own.
+    emit({ action: 'apply_params', payload: { rate: 3.5 }, userActivated: true })
+    expect(onAction).not.toHaveBeenCalled()
+    const preview = view.container.querySelector('[data-genui-visual-request]')!
+    expect(preview.querySelector('dt')?.textContent).toBe('rate')
+    expect(preview.querySelector('dd')?.textContent).toBe('3.5')
+    fireEvent.click(preview.querySelector('button:last-child')!)
+    expect(onAction).toHaveBeenCalledTimes(1)
+    expect(onAction).toHaveBeenLastCalledWith('apply_params', {
+      type: 'visual',
+      id: 'sim',
+      payload: { rate: 3.5 },
+    })
+
+    // 4. Rapid repeat (< 1500ms) is rate-limited
+    vi.advanceTimersByTime(500)
+    emit({ action: 'apply_params', payload: { rate: 4.0 }, userActivated: true })
+    expect(onAction).toHaveBeenCalledTimes(1)
+    expect(view.getByRole('alert')).toBeTruthy()
+
+    // 5. After 1500ms, oversized payload (> 4 KiB) is rejected
+    vi.advanceTimersByTime(1500)
+    emit({
+      action: 'apply_params',
+      payload: { blob: 'z'.repeat(VISUAL_MAX_ACTION_PAYLOAD_BYTES + 10) },
+      userActivated: true,
+    })
+    expect(onAction).toHaveBeenCalledTimes(1)
+
+    // A subsequent request may be cancelled without sending anything.
+    vi.advanceTimersByTime(1500)
+    emit({ action: 'apply_params', payload: { rates: [5, 6] }, userActivated: true })
+    expect(JSON.parse(view.container.querySelector('pre')!.textContent!)).toEqual({ rates: [5, 6] })
+    fireEvent.click(view.container.querySelector('[data-genui-visual-request] button')!)
+    expect(onAction).toHaveBeenCalledTimes(1)
+    expect(view.container.querySelector('[data-genui-visual-request]')).toBeNull()
+  })
+
+  it('does not restart the load timeout when a parent recreates the same allowlist', () => {
+    vi.useFakeTimers()
+    const card = () => <GenuiBlock spec={{ items: [{ type: 'visual', html, actions: ['apply'] }] }} />
+    const view = render(card())
+    const frame = frameIn(view.container)
+    fireEvent(window, new MessageEvent('message', {
+      source: frame.contentWindow, origin: 'null', data: { bridge: VISUAL_BRIDGE, type: 'ready' },
+    }))
+    view.rerender(card())
+    act(() => { vi.advanceTimersByTime(VISUAL_LOAD_TIMEOUT_MS + 1) })
+    expect(frameIn(view.container)).toBe(frame)
+    expect(view.queryByRole('alert')).toBeNull()
+  })
+
+  it('binds the frame and unsent preview to the visual id, including identical HTML', () => {
+    const onAction = vi.fn()
+    const renderCard = (id: string) => (
+      <GenuiActionContext.Provider value={onAction}>
+        <GenuiBlock spec={{ items: [{ type: 'visual', html, id, actions: ['apply'] }] }} stateKey="same" />
+      </GenuiActionContext.Provider>
+    )
+    const view = render(renderCard('one'))
+    const first = frameIn(view.container)
+    fireEvent(window, new MessageEvent('message', {
+      source: first.contentWindow, origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'emitAction', value: { action: 'apply', payload: { qty: 4 }, userActivated: true } },
+    }))
+    expect(view.container.querySelector('[data-genui-visual-request]')).toBeTruthy()
+    view.rerender(renderCard('two'))
+    expect(frameIn(view.container)).not.toBe(first)
+    expect(view.container.querySelector('[data-genui-visual-request]')).toBeNull()
+    expect(onAction).not.toHaveBeenCalled()
+  })
+
+  it('keeps pending data stable, locks while sending and retries the exact confirmed request', async () => {
+    let finish!: (value: { status: 'failed' }) => void
+    const onAction = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockResolvedValue({ status: 'sent' })
+    const view = render(
+      <GenuiActionContext.Provider value={onAction}>
+        <GenuiBlock spec={{ items: [{ type: 'visual', html, actions: ['choose'] }] }} />
+      </GenuiActionContext.Provider>,
+    )
+    const sendRequest = (qty: number) => fireEvent(window, new MessageEvent('message', {
+      source: frameIn(view.container).contentWindow, origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'emitAction', value: { action: 'choose', payload: { qty }, userActivated: true } },
+    }))
+    sendRequest(4)
+    sendRequest(8)
+    const button = view.container.querySelector<HTMLButtonElement>('[data-genui-visual-request] button:last-child')!
+    fireEvent.click(button)
+    expect(button.disabled).toBe(true)
+    fireEvent.click(button)
+    expect(onAction).toHaveBeenCalledTimes(1)
+    await act(async () => finish({ status: 'failed' }))
+    expect(view.getByRole('alert')).toBeTruthy()
+    await act(async () => { fireEvent.click(view.getByRole('alert').querySelector('button')!) })
+    expect(onAction.mock.calls).toEqual(Array(2).fill(['choose', { type: 'visual', payload: { qty: 4 } }]))
+    expect(view.container.querySelector('[data-genui-visual-request]')).toBeNull()
+    expect(view.queryByRole('alert')).toBeNull()
+  })
+
+  it('never copies local visual JSON into drafts, JSON, imported tools or standalone artifacts', () => {
+    const card: GenuiSpec = { items: [{ type: 'visual', id: 'one', html }] }
+    const slot = visualStateSlot('one', html)
+    const state = { visualStates: { [slot]: '{"private":"mine"}' } }
+    expect(extractSanitizedStateSummary(card, state).count).toBe(0)
+    expect(extractSanitizedStateSummary(spec('other'), state).count).toBe(0)
+    const artifact = createGenuiArtifact(card, state)
+    expect(artifact.state?.visualStates).toBeUndefined()
+    expect(parseGenuiArtifact({ ...artifact, state })?.state?.visualStates).toBeUndefined()
+  })
+
+  it.each(['not JSON', JSON.stringify({ note: '字'.repeat(6200) }), '{"a":{"b":{"c":{"d":{"e":1}}}}}'])(
+    'refuses malformed, oversized UTF-8 or excessively nested snapshots on restore',
+    value => {
+      const slot = visualStateSlot('one', html)
+      const view = render(<GenuiBlock spec={{ items: [{ type: 'visual', id: 'one', html }] }} initialState={{ visualStates: { [slot]: value } }} />)
+      const frame = frameIn(view.container)
+      const post = vi.spyOn(frame.contentWindow!, 'postMessage')
+      fireEvent(window, new MessageEvent('message', {
+        source: frame.contentWindow, origin: 'null', data: { bridge: VISUAL_BRIDGE, type: 'ready' },
+      }))
+      expect(post.mock.calls.some(call => (call[0] as { type?: string })?.type === 'restoreState')).toBe(false)
+    },
+  )
+
+  it('excludes when-hidden visual nodes from state summary', () => {
+    const specWithHiddenVisual: GenuiSpec = {
+      items: [
+        { type: 'choices', group: 'show', title: '显示', items: [{ label: 'no' }, { label: 'yes' }] },
+        { type: 'visual', id: 'secret-vis', title: 'Hidden Visual', html, when: { field: 'show', op: 'eq', value: 'yes' } },
+      ],
+    }
+    const slot = visualStateSlot('secret-vis', html)
+    const summary = extractSanitizedStateSummary(specWithHiddenVisual, {
+      answers: { show: 'no' },
+      visualStates: { [slot]: '{"x":1}' },
+    })
+    expect(summary.text).not.toContain('Hidden Visual')
+    expect(summary.text).not.toContain('"x":1')
   })
 
   it('marks the frame pending before the first height arrives and clears pending state on resize', () => {

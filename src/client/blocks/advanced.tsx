@@ -5,7 +5,7 @@ import { useCardResult } from '../card-result.ts'
  * scene3d, timeline, file-tree, quiz, breadcrumb.
  * @module @changfenhuang/dsh-genui/client/blocks/advanced
  */
-import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { CodeBlock, DiffBlock, JsonTree } from '../primitive-adapter.ts'
 import { writeCopyText } from '../clipboard.ts'
 import { renderInline } from '../inline.ts'
@@ -16,6 +16,7 @@ import { exportSvgElementAsPng, exportSvgElementAsSvg } from './chart-export.ts'
 import { QuizSummaryContext } from '../quiz-summary-context.ts'
 import { GENUI_LIMITS } from '../genui-runtime/index.ts'
 import { renderMermaid } from '../mermaid-lazy.ts'
+import { TabStrip } from '../TabStrip.tsx'
 import { PlotBlock } from '../PlotBlock.tsx'
 import { renderNode } from './render-node.tsx'
 import { codeBlockLabels, diffBlockLabels, jsonTreeLabels } from '../primitive-labels.ts'
@@ -23,7 +24,7 @@ import { useT } from '../i18n/index.ts'
 import { track } from '../usage.ts'
 import { useMermaidSizeConfig } from '../mermaid-config.ts'
 import { CopyPreviewContext } from '../copy-preview-state.ts'
-import { StatusAnnouncer, ViewportControls, useRovingTabIndex, useViewportKeyboard } from '../a11y/index.ts'
+import { StatusAnnouncer, ViewportControls, useViewportKeyboard } from '../a11y/index.ts'
 import type { Scene3DHandle } from '../scene3d-core.ts'
 import type { AnswersState, GenuiBlockProps } from './state.ts'
 import type {
@@ -133,16 +134,6 @@ export const CodeNode = memo(function CodeNode({ node }: { node: GenuiCode }) {
   return <CodeBlock {...codeBlockLabels()} code={node.code.slice(0, GENUI_LIMITS.maxCode)} lang={node.lang} />
 })
 
-/** Only scroll the label strip. Moving focus must not move the conversation. */
-function revealTab(strip: HTMLDivElement, index: number): void {
-  const tab = strip.firstElementChild?.children[index]
-  if (!tab) return
-  const item = tab.getBoundingClientRect()
-  const frame = strip.getBoundingClientRect()
-  if (item.left < frame.left) strip.scrollLeft += item.left - frame.left
-  else if (item.right > frame.right) strip.scrollLeft += item.right - frame.right
-}
-
 export function TabsNode({ tabs, onAction, depth = 0, answers, path = '' }: {
   tabs: GenuiTabs
   onAction?: GenuiBlockProps['onAction']
@@ -150,96 +141,17 @@ export function TabsNode({ tabs, onAction, depth = 0, answers, path = '' }: {
   answers?: AnswersState | undefined
   path?: string
 }) {
-  const t = useT()
-  const strip = useRef<HTMLDivElement>(null)
-  // Zero keeps natural widths. Only page when the entire row won't fit.
-  const [perView, setPerView] = useState(0)
-  const [edges, setEdges] = useState({ start: true, end: true })
-  const updateEdges = useCallback((el: HTMLDivElement) => {
-    const start = el.scrollLeft <= 1
-    const end = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1
-    setEdges(prev => prev.start === start && prev.end === end ? prev : { start, end })
-  }, [])
   const [active, setActive] = useState(0)
   const uid = useId()
   const list = tabs.tabs.slice(0, GENUI_LIMITS.maxTabs)
-  const roving = useRovingTabIndex({
-    count: list.length,
-    activeIndex: active,
-    onSelect: setActive,
-    orientation: 'horizontal',
-    focusItem: index => strip.current?.querySelectorAll('button')[index]?.focus({ preventScroll: true }),
-  })
-  const safeActive = roving.safeIndex
+  const safeActive = Math.min(active, Math.max(0, list.length - 1))
   const current = list[safeActive]
   useEffect(() => {
     if (safeActive !== active) setActive(safeActive)
   }, [active, safeActive])
-  useLayoutEffect(() => {
-    const el = strip.current!
-    const shell = el.parentElement!
-    const labels = Array.from(el.querySelectorAll<HTMLElement>('button > span'))
-    const measure = (): void => {
-      if (!labels.length || !shell.clientWidth) return
-      // Use the text width, independent of paging and the space taken by arrows.
-      const padding = parseFloat(getComputedStyle(labels[0]!.parentElement!).paddingInlineStart)
-      const widths = labels.map(label => Math.max(32, label.scrollWidth + padding * 2))
-      const total = widths.reduce((sum, w) => sum + w + 2, -2)
-      const fits = total <= shell.clientWidth || widths.length === 1
-      setPerView(fits ? 0 : Math.max(1, Math.floor((shell.clientWidth - 56) / Math.max(...widths))))
-      revealTab(el, safeActive)
-      updateEdges(el)
-    }
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(shell)
-    labels.forEach(label => observer.observe(label))
-    return () => observer.disconnect()
-  }, [safeActive, perView, tabs.tabs, updateEdges])
-  const arrow = (back: boolean) => perView > 0 && (
-    <button type="button" className={css.tabScrollBtn}
-      aria-label={t(back ? 'block.tabs.previous' : 'block.tabs.next')}
-      disabled={back ? edges.start : edges.end}
-      onClick={() => {
-        const el = strip.current!
-        el.scrollBy({ left: back ? -el.clientWidth : el.clientWidth })
-      }}>
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-        <path d={back ? 'M10 3.5 5.5 8l4.5 4.5' : 'M6 3.5 10.5 8 6 12.5'} />
-      </svg>
-    </button>
-  )
   return (
     <div className={css.tabs}>
-      <div className={css.tabRow}>
-        {arrow(true)}
-        <div className={css.tabScroll} ref={strip} data-paged={perView || undefined} onScroll={event => updateEdges(event.currentTarget)}>
-          <div className={css.tabBar} role="tablist" aria-orientation="horizontal" onKeyDown={roving.onKeyDown}>
-            {list.map((tab, i) => (
-              <button
-                key={i}
-                id={`${uid}-tab-${i}`}
-                type="button"
-                role="tab"
-                aria-selected={i === safeActive}
-                aria-controls={`${uid}-panel`}
-                tabIndex={roving.getTabIndex(i)}
-                className={`${css.tab} ${i === safeActive ? css.tabActive : ''}`}
-                onClick={() => {
-                  setActive(i)
-                  revealTab(strip.current!, i)
-                }}
-                style={perView ? { flex: `0 0 ${100 / perView}%` } : undefined}
-                title={perView || list.length === 1 ? tab.label : undefined}
-              >
-                <span className={css.tabLabel}>{renderInline(tab.label, false)}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-        {arrow(false)}
-      </div>
+      <TabStrip uid={uid} list={list} active={safeActive} onSelect={setActive} />
       {current !== undefined && (
         <div className={css.col} role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-tab-${safeActive}`}>
           {current.items.map((c, i) => renderNode(c, i, onAction, depth + 1, answers, `${path}.tabs[${safeActive}].items[${i}]`))}

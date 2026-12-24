@@ -75,6 +75,9 @@ export interface AnswersState {
   setAnswer: (group: string, choice: string) => void
   setMultiAnswer: (group: string, choice: string, checked: boolean) => void
   setField: (id: string, value: string) => void
+  /** Bounded local visual state snapshots keyed by `visualId@htmlFingerprint`. */
+  visualStates?: Readonly<Record<string, string>>
+  setVisualState?: (slot: string, serialized: string) => void
   clear: () => void
   setLocked: (locked: boolean) => void
 }
