@@ -4,12 +4,36 @@ import { describe, expect, it } from 'vitest'
 import { createPanelSlashSource, defaultPanelSpec } from '../src/client/panel-command.ts'
 import { getPanelExpandToken, getPanelSpec } from '../src/client/panel-store.ts'
 import { repairGenuiSpec } from '../src/client/guard.ts'
+import { GENUI_NATIVE_TYPES } from '../src/client/genui-runtime/schema.ts'
+import { getLocale, setLocale } from '../src/client/i18n/index.ts'
 
 const SID = 'panel-command-test'
 const RESTORE_SID = 'panel-command-restore-test'
 const ABORT_SID = 'panel-command-abort-test'
 
 describe('defaultPanelSpec()', () => {
+  it('lists every native type once and derives the localized totals from the rendered groups', () => {
+    const locale = getLocale()
+    try {
+      for (const lang of ['en', 'zh'] as const) {
+        setLocale(lang)
+        const panel = repairGenuiSpec(defaultPanelSpec())!
+        const heading = panel.items[0]
+        const list = panel.items.find(item => item.type === 'list')
+        if (heading?.type !== 'text' || !list) throw new Error('missing component overview')
+        expect(heading.content).toContain(String(GENUI_NATIVE_TYPES.size))
+        const names = list.items.flatMap(item => {
+          const group = (item.desc ?? '').split(' ')
+          expect(item.title).toContain(String(group.length))
+          return group
+        })
+        expect(names.sort()).toEqual([...GENUI_NATIVE_TYPES].sort())
+      }
+    } finally {
+      setLocale(locale)
+    }
+  })
+
   it('is a valid repairable spec', () => {
     const repaired = repairGenuiSpec(defaultPanelSpec())
     expect(repaired).not.toBeNull()

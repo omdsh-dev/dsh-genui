@@ -24,8 +24,7 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -105,6 +104,17 @@ export function etagMatches(header: string | string[] | undefined, etag: string)
   })
 }
 
+interface CachedAsset {
+  size: number
+  mtimeMs: number
+  etag: string
+  body: Buffer
+}
+
+const MAX_ASSET_CACHE_ENTRIES = 64
+const assetCache = new Map<string, CachedAsset>()
+const assetLoads = new Map<string, Promise<CachedAsset>>()
+
 /** The handler itself (registered via the optional webServer probe). */
 export async function serveGenuiAsset(
   req: IncomingMessage,
@@ -116,9 +126,11 @@ export async function serveGenuiAsset(
     res.end()
     return
   }
+  let url: URL
   let pathname: string
   try {
-    pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname)
+    url = new URL(req.url ?? '/', 'http://x')
+    pathname = decodeURIComponent(url.pathname)
   } catch {
     res.writeHead(400)
     res.end()
@@ -136,29 +148,68 @@ export async function serveGenuiAsset(
     res.end()
     return
   }
+  // lib/index.js → ./assets/ = <pkg>/lib/assets/ (the tsdown asset outDir).
+  const dir = assetDirectory ?? fileURLToPath(new URL('./assets/', import.meta.url))
+  const fullPath = join(dir, file)
   try {
-    // lib/index.js → ./assets/ = <pkg>/lib/assets/ (the tsdown asset outDir).
-    const dir = assetDirectory ?? fileURLToPath(new URL('./assets/', import.meta.url))
-    const body = await readFile(join(dir, file))
-    const etag = assetEtag(body)
+    const info = await stat(fullPath)
+    if (!info.isFile()) {
+      assetCache.delete(fullPath)
+      res.writeHead(404)
+      res.end()
+      return
+    }
+    const cached = assetCache.get(fullPath)
+    let asset: CachedAsset
+    if (cached !== undefined && cached.size === info.size && cached.mtimeMs === info.mtimeMs) {
+      assetCache.delete(fullPath)
+      assetCache.set(fullPath, cached)
+      asset = cached
+    } else {
+      const loadKey = `${fullPath}\0${info.size}\0${info.mtimeMs}`
+      let loading = assetLoads.get(loadKey)
+      if (!loading) {
+        loading = readFile(fullPath).then((body) => {
+          const entry: CachedAsset = {
+            size: info.size,
+            mtimeMs: info.mtimeMs,
+            etag: assetEtag(body),
+            body,
+          }
+          if (assetCache.has(fullPath)) {
+            assetCache.delete(fullPath)
+          } else if (assetCache.size >= MAX_ASSET_CACHE_ENTRIES) {
+            const oldest = assetCache.keys().next().value
+            if (oldest !== undefined) assetCache.delete(oldest)
+          }
+          assetCache.set(fullPath, entry)
+          return entry
+        }).finally(() => {
+          assetLoads.delete(loadKey)
+        })
+        assetLoads.set(loadKey, loading)
+      }
+      asset = await loading
+    }
     // The client always asks for `?rev=<bundle rev>`, which changes with every rebuild, so a given URL names
     // one content: cache it for a year. Requests without a rev (older clients, hand-typed URLs) still revalidate
     // cheaply through the ETag, so they can never be served stale.
-    const versioned = new URL(req.url ?? '/', 'http://x').searchParams.has('rev')
+    const versioned = url.searchParams.has('rev')
     const headers = {
       'content-type': 'text/javascript; charset=utf-8',
       'cache-control': versioned ? 'public, max-age=31536000, immutable' : 'no-cache',
-      etag,
+      etag: asset.etag,
     }
-    if (etagMatches(req.headers['if-none-match'], etag)) {
+    if (etagMatches(req.headers['if-none-match'], asset.etag)) {
       res.writeHead(304, headers)
       res.end()
       return
     }
     res.writeHead(200, headers)
-    res.end(body)
+    res.end(req.method === 'HEAD' ? undefined : asset.body)
   } catch {
-    // Missing asset (old build) — a loud 404; the client shows its fallback.
+    // Missing asset (old build) — clear any stale cache entry and return a loud 404.
+    assetCache.delete(fullPath)
     res.writeHead(404)
     res.end()
   }
@@ -202,27 +253,111 @@ function bundledSkillPath(mode: SkillMode = DEFAULT_SKILL_MODE): string {
     : resolve(moduleDirectory, '../', filename)
 }
 
-/** 从 Skill 中提取组件字段和结构说明，供没有 Skill 工具的模型使用。 */
-function componentReference(raw: string, loadedSkill?: string): string {
+/** 递归提取 mdast 节点内的纯文本（含 inlineCode 等子节点）。 */
+function mdastText(node: unknown): string {
+  if (node === null || typeof node !== 'object') return ''
+  const record = node as { value?: unknown; children?: unknown[] }
+  if (typeof record.value === 'string') return record.value
+  if (Array.isArray(record.children)) return record.children.map(mdastText).join('')
+  return ''
+}
+
+/** 归一化自然语言空白与标点，用于降低措辞/标点微调导致的旧版 skill 误判。 */
+function normalizeForComparison(text: string): string {
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(/[，。、；：！？“”‘’（）【】《》,.!?;:'"()[\]—–]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+}
+
+const REFERENCE_SECTION_MATCHERS: ReadonlyArray<{
+  readonly id: string
+  readonly matches: (normalizedHeading: string) => boolean
+}> = [
+  { id: '组件词汇', matches: h => h.includes('组件词汇') },
+  { id: '行内富文本', matches: h => h.includes('行内富文本') },
+  { id: 'Computed', matches: h => h.includes('computed') },
+  { id: '地图 map', matches: h => h.includes('地图') && h.includes('map') },
+]
+
+interface BundledSkillData {
+  path: string
+  raw: string
+  content: string
+  description: string
+}
+
+interface ComponentReferenceSection {
+  heading: string
+  parts: readonly string[]
+}
+
+const bundledSkillCache = new Map<SkillMode, Promise<BundledSkillData>>()
+let bundledReferenceSections: Promise<readonly ComponentReferenceSection[]> | undefined
+
+/** 异步读取并按模式缓存随插件发布的 GenUI Skill，并发首读共享同一 Promise，失败时不固化缓存。 */
+function readBundledSkill(mode: SkillMode): Promise<BundledSkillData> {
+  let pending = bundledSkillCache.get(mode)
+  if (!pending) {
+    pending = (async () => {
+      const path = bundledSkillPath(mode)
+      const raw = await readFile(path, 'utf8')
+      const end = raw.indexOf('\n---\n', 4)
+      if (!raw.startsWith('---\n') || end < 0) throw new Error('genui SKILL.md has invalid frontmatter')
+      const description = frontmatterField(raw.slice(4, end), 'description')
+      if (description === undefined) throw new Error('genui SKILL.md frontmatter has no description')
+      return { path, raw, content: raw.slice(end + 5), description }
+    })().catch((error) => {
+      bundledSkillCache.delete(mode)
+      throw error
+    })
+    bundledSkillCache.set(mode, pending)
+  }
+  return pending
+}
+
+/** 解析内置 SKILL.md 的组件参考章节并切分原文片段（仅在首次需要补丁比对时执行一次）。 */
+function extractComponentReferenceSections(raw: string): ComponentReferenceSection[] {
   const nodes = fromMarkdown(raw).children
-  const headings = ['组件词汇（只允许这些 type）', '行内富文本（文字类回答的底座）', 'Computed（输入驱动计算）', '地图 ']
-  return headings.map(title => {
-    const index = nodes.findIndex(node => node.type === 'heading' && node.children[0]?.type === 'text' && node.children[0].value === title)
-    if (index < 0) throw new Error(`genui SKILL.md 缺少组件参考章节：${title}`)
+  const source = (node: ReturnType<typeof fromMarkdown>['children'][number]) => raw.slice(node.position?.start.offset, node.position?.end.offset)
+  return REFERENCE_SECTION_MATCHERS.map(({ id, matches }) => {
+    const index = nodes.findIndex(node => node.type === 'heading' && matches(normalizeForComparison(mdastText(node))))
+    if (index < 0) {
+      console.warn(`[dsh-genui] bundled SKILL.md missing reference section: ${id}`)
+      return { heading: '', parts: [] }
+    }
     const heading = nodes[index]!
-    if (heading.type !== 'heading' || heading.position?.start.offset === undefined) throw new Error(`genui SKILL.md 章节位置无效：${title}`)
+    if (heading.type !== 'heading' || heading.position?.start.offset === undefined) return { heading: '', parts: [] }
     const remaining = nodes.slice(index + 1)
     const nextIndex = remaining.findIndex(node => node.type === 'heading' && node.depth <= heading.depth)
     const section = nextIndex < 0 ? remaining : remaining.slice(0, nextIndex)
     const selected = section.filter(node => node.type !== 'code').flatMap(node => node.type === 'list' ? node.children : [node])
-    const source = (node: typeof heading | (typeof selected)[number]) => {
-      const start = node.position?.start.offset
-      const end = node.position?.end.offset
-      if (start === undefined || end === undefined) throw new Error(`genui SKILL.md 章节内容位置无效：${title}`)
-      return raw.slice(start, end)
-    }
-    const missing = selected.map(source).filter(part => loadedSkill === undefined || !loadedSkill.includes(part))
-    return missing.length === 0 ? '' : [source(heading), ...missing].join('\n\n')
+    return { heading: source(heading), parts: selected.map(source) }
+  })
+}
+
+/** 异步获取并缓存内置 SKILL.md 的组件参考章节切片。 */
+function readBundledReferenceSections(): Promise<readonly ComponentReferenceSection[]> {
+  if (!bundledReferenceSections) {
+    bundledReferenceSections = readBundledSkill(DEFAULT_SKILL_MODE)
+      .then(({ raw }) => extractComponentReferenceSections(raw))
+      .catch((error) => {
+        bundledReferenceSections = undefined
+        throw error
+      })
+  }
+  return bundledReferenceSections
+}
+
+/** 从缓存的组件参考章节中筛选用户 Skill 缺失的字段与结构说明。 */
+export function componentReference(input: string | readonly ComponentReferenceSection[], loadedSkill?: string): string {
+  const sections = typeof input === 'string' ? extractComponentReferenceSections(input) : input
+  const normalizedLoaded = loadedSkill === undefined ? undefined : normalizeForComparison(loadedSkill)
+  return sections.map(({ heading, parts }) => {
+    const missing = parts.filter(part => normalizedLoaded === undefined || !normalizedLoaded.includes(normalizeForComparison(part)))
+    return missing.length === 0 ? '' : [heading, ...missing].join('\n\n')
   }).filter(Boolean).join('\n\n')
 }
 
@@ -279,20 +414,11 @@ function isSkillLoader(tool: ToolDefinition | undefined): boolean {
  * still runs for each loaded skill, so changing skillMode takes effect without a remount.
  */
 function bundledSkillProvider(skillMode: () => SkillMode = () => DEFAULT_SKILL_MODE): SkillProvider {
-  const read = () => {
-    const path = bundledSkillPath(skillMode())
-    const raw = readFileSync(path, 'utf8')
-    const end = raw.indexOf('\n---\n', 4)
-    if (!raw.startsWith('---\n') || end < 0) throw new Error('genui SKILL.md has invalid frontmatter')
-    const description = frontmatterField(raw.slice(4, end), 'description')
-    if (description === undefined) throw new Error('genui SKILL.md frontmatter has no description')
-    return { path, raw, end, description }
-  }
   return {
     name: BUNDLED_SKILL_PROVIDER,
-    list: () => {
-      const { path, description } = read()
-      return Promise.resolve([{
+    list: async () => {
+      const { path, description } = await readBundledSkill(skillMode())
+      return [{
         name: 'genui',
         description,
         invocation: BUNDLED_SKILL_INVOCATION,
@@ -302,11 +428,11 @@ function bundledSkillProvider(skillMode: () => SkillMode = () => DEFAULT_SKILL_M
         resourceBase: { kind: 'directory', path: dirname(path) },
         rank: BUNDLED_SKILL_RANK,
         locator: path,
-      }])
+      }]
     },
-    get: () => {
-      const { path, raw, end, description } = read()
-      return Promise.resolve({
+    get: async () => {
+      const { path, content, description } = await readBundledSkill(skillMode())
+      return {
         name: 'genui',
         description,
         invocation: BUNDLED_SKILL_INVOCATION,
@@ -314,8 +440,8 @@ function bundledSkillProvider(skillMode: () => SkillMode = () => DEFAULT_SKILL_M
         provider: BUNDLED_SKILL_PROVIDER,
         path,
         resourceBase: { kind: 'directory', path: dirname(path) },
-        content: raw.slice(end + 5),
-      })
+        content,
+      }
     },
   }
 }
@@ -355,7 +481,6 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   }
   const qrMintHandler = createQrMintHandler(qrDeps)
   const qrScanHandler = createQrScanHandler(qrDeps)
-  let bundledRaw: string | undefined
   ctx.systemPrompt.section({
     name: 'genui:reference',
     order: GENUI_PROMPT_ORDER,
@@ -400,14 +525,13 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
         const skill = await skills.get('genui', lookup)
         if (skill?.invocation.modelInvocable) {
           skillAvailable = true
-          // Compact is a deliberate bundled variant that points back to the full
-          // reference on demand. Do not treat its shorter catalog as a stale
-          // user skill and re-inject the complete bundled reference every turn.
-          const bundledCompact = cfg.skillMode === 'compact'
-            && skill.source === 'bundled'
+          // Both bundled variants (full and compact) ship with this plugin and
+          // stay aligned with the current reference; skip redundant diffing and
+          // only patch user-overridden skills.
+          const isBundledSkill = skill.source === 'bundled'
             && skill.provider === BUNDLED_SKILL_PROVIDER
-          if (!bundledCompact) {
-            referenceUpdate = componentReference(bundledRaw ??= readFileSync(bundledSkillPath(), 'utf8'), skill.content)
+          if (!isBundledSkill) {
+            referenceUpdate = componentReference(await readBundledReferenceSections(), skill.content)
           }
         }
       }

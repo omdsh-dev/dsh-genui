@@ -52,22 +52,71 @@ export function unwrapRoute(points: readonly [number, number][]): [number, numbe
   }
   return result
 }
+function viewportDataKey(m: GenuiMap): string {
+  return JSON.stringify([
+    m.center ?? null,
+    m.zoom ?? null,
+    m.locations.map(item => item.coordinates),
+    (m.routes ?? []).map(route => route.coordinates),
+  ])
+}
+
+function isNonFatalMapError(event: unknown, starting: boolean): boolean {
+  if (starting || event === undefined || event === null || typeof event !== 'object') return false
+  const record = event as { sourceId?: unknown; error?: unknown }
+  const err = record.error as { status?: unknown; url?: unknown; message?: unknown } | undefined
+  const message = typeof err?.message === 'string' ? err.message : ''
+  if (/\b(webgl|context|shader|gl)\b/i.test(message)) return false
+  if (typeof record.sourceId === 'string' && record.sourceId !== '') return true
+  if (typeof err?.status === 'number') return true
+  if (typeof err?.url === 'string' && err.url !== '') return true
+  return /\b(404|tile|network|fetch|abort|timeout|load failed)\b/i.test(message)
+}
+
 export function mountMap(container: HTMLElement, initial: GenuiMap, initialSelection: string, options: MapMountOptions): MapController {
   if (maplibreWorker === '') throw new Error('MapLibre worker missing: use the packaged maplibre engine asset')
   if (workerPolicyBlocked) throw new Error('Map worker blocked by document policy')
   injectCss()
   const releaseWorker = acquireWorker()
   const startupWorkerUrl = workerUrl
-  let destroyed = false, failed = false, starting = true
+  let destroyed = false, failed = false, starting = true, removed = false
+  let map: maplibre.Map | undefined
+  let canvasEl: HTMLCanvasElement | null = null
+  const markers = new Map<string, { marker: maplibre.Marker; button: HTMLButtonElement; click: () => void }>()
+  function clearMarkers(): void {
+    for (const { marker, button, click } of markers.values()) { button.removeEventListener('click', click); marker.remove() }
+    markers.clear()
+  }
   function stopStartup(): void {
     starting = false
     document.removeEventListener('securitypolicyviolation', workerPolicyViolation)
   }
-  function error(): void {
+  const onContextLost = (event: Event): void => {
+    event.preventDefault()
+    fatalError()
+  }
+  function removeMapAndWorker(): void {
+    if (removed) return
+    removed = true
+    stopStartup()
+    clearMarkers()
+    canvasEl?.removeEventListener('webglcontextlost', onContextLost)
+    try { map?.remove() } finally { releaseWorker() }
+  }
+  function fatalError(): void {
     if (destroyed || failed) return
     failed = true
     stopStartup()
+    if (map !== undefined) removeMapAndWorker()
     options.onError()
+  }
+  function onMapError(event?: unknown): void {
+    if (destroyed || failed) return
+    if (isNonFatalMapError(event, starting)) {
+      console.warn('[dsh-genui] non-fatal map error:', event)
+      return
+    }
+    fatalError()
   }
   function workerPolicyViolation(event: SecurityPolicyViolationEvent): void {
     if (!starting || event.disposition !== 'enforce' || event.effectiveDirective !== 'worker-src') return
@@ -77,13 +126,12 @@ export function mountMap(container: HTMLElement, initial: GenuiMap, initialSelec
     // only policy, another directive, another full URL, or another document.
     if (event.blockedURI === startupWorkerUrl || event.blockedURI === 'blob' || event.blockedURI === 'blob:') {
       workerPolicyBlocked = true
-      error()
+      fatalError()
     }
   }
   // Observe enforced CSP before construction without changing the host policy;
   // browser worker startup failures need not emit a Map error.
   document.addEventListener('securitypolicyviolation', workerPolicyViolation)
-  let map: maplibre.Map
   try {
     map = new maplibre.Map({
       container, style: (options.config?.style as StyleSpecification | undefined) ?? offlineMapStyle(),
@@ -91,28 +139,28 @@ export function mountMap(container: HTMLElement, initial: GenuiMap, initialSelec
       minZoom: 0, maxZoom: 20, scrollZoom: false, dragRotate: false, touchPitch: false, attributionControl: {}, renderWorldCopies: true,
     })
   } catch (failure) { stopStartup(); releaseWorker(); throw failure }
-  let node = initial, selected = initialSelection, styleReady = false
-  const markers = new Map<string, { marker: maplibre.Marker; button: HTMLButtonElement; click: () => void }>()
-  function clearMarkers(): void {
-    for (const { marker, button, click } of markers.values()) { button.removeEventListener('click', click); marker.remove() }
-    markers.clear()
-  }
+  const mapInstance = map
+  canvasEl = typeof mapInstance.getCanvas === 'function' ? mapInstance.getCanvas() : null
+  let node = initial, selected = initialSelection, styleReady = false, userInteracted = false
+  const onUserInteract = (): void => { userInteracted = true }
   function select(id: string): void {
     selected = id
-    for (const [id, entry] of markers) entry.button.setAttribute('aria-pressed', String(id === selected))
+    if (id !== '') userInteracted = true
+    for (const [entryId, entry] of markers) entry.button.setAttribute('aria-pressed', String(entryId === selected))
     const location = node.locations.find(item => item.id === id)
-    if (!destroyed && !failed && location !== undefined && isMapProjectable(location.coordinates)) map.easeTo({ center: location.coordinates, duration: 0 })
+    if (!destroyed && !failed && location !== undefined && isMapProjectable(location.coordinates)) mapInstance.easeTo({ center: location.coordinates, duration: 0 })
   }
   function reset(): void {
     if (destroyed || failed) return
+    userInteracted = false
     if (node.center !== undefined && isMapProjectable(node.center)) {
-      map.jumpTo({ center: node.center, zoom: node.zoom ?? 10, bearing: 0, pitch: 0 })
+      mapInstance.jumpTo({ center: node.center, zoom: node.zoom ?? 10, bearing: 0, pitch: 0 })
       return
     }
     const points = [...node.locations.map(item => item.coordinates), ...(node.routes ?? []).flatMap(route => route.coordinates)].filter(isMapProjectable)
     const bounds = mapBounds(points)
-    if (bounds === undefined) map.jumpTo({ center: [0, 0], zoom: node.zoom ?? 1, bearing: 0, pitch: 0 })
-    else map.fitBounds(bounds, { padding: 40, maxZoom: node.zoom ?? 14, duration: 0, bearing: 0 })
+    if (bounds === undefined) mapInstance.jumpTo({ center: [0, 0], zoom: node.zoom ?? 1, bearing: 0, pitch: 0 })
+    else mapInstance.fitBounds(bounds, { padding: 40, maxZoom: node.zoom ?? 14, duration: 0, bearing: 0 })
   }
   function renderData(): void {
     if (destroyed || failed) return
@@ -132,7 +180,7 @@ export function mountMap(container: HTMLElement, initial: GenuiMap, initialSelec
         button.textContent = '●'
         const click = (): void => options.onSelect(location.id)
         button.addEventListener('click', click)
-        const marker = new maplibre.Marker({ element: button }).setLngLat(location.coordinates).addTo(map)
+        const marker = new maplibre.Marker({ element: button }).setLngLat(location.coordinates).addTo(mapInstance)
         entry = { marker, button, click }
         markers.set(location.id, entry)
       }
@@ -146,11 +194,11 @@ export function mountMap(container: HTMLElement, initial: GenuiMap, initialSelec
         type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: unwrapRoute(route.coordinates) },
       })),
     }
-    const source = map.getSource(ROUTES) as GeoJSONSource | undefined
+    const source = mapInstance.getSource(ROUTES) as GeoJSONSource | undefined
     if (source !== undefined) source.setData(data)
     else {
-      map.addSource(ROUTES, { type: 'geojson', data })
-      map.addLayer({ id: ROUTES, type: 'line', source: ROUTES, paint: { 'line-color': '#315fa8', 'line-width': 4 } })
+      mapInstance.addSource(ROUTES, { type: 'geojson', data })
+      mapInstance.addLayer({ id: ROUTES, type: 'line', source: ROUTES, paint: { 'line-color': '#315fa8', 'line-width': 4 } })
     }
   }
   const styleLoad = (): void => { if (!destroyed && !failed) { styleReady = true; renderData() } }
@@ -158,32 +206,48 @@ export function mountMap(container: HTMLElement, initial: GenuiMap, initialSelec
     if (destroyed || failed) return
     styleLoad(); reset(); stopStartup(); options.onReady()
   }
-  map.on('load', load)
-  map.on('style.load', styleLoad)
-  map.on('error', error)
-  try { renderData(); reset() } catch (failure) {
-    stopStartup()
-    clearMarkers()
-    map.off('load', load)
-    map.off('style.load', styleLoad)
-    map.off('error', error)
-    try { map.remove() } finally { releaseWorker() }
-    throw failure
+  mapInstance.on('load', load)
+  mapInstance.on('style.load', styleLoad)
+  mapInstance.on('error', onMapError)
+  mapInstance.on('dragstart', onUserInteract)
+  if (failed) {
+    removeMapAndWorker()
+  } else {
+    canvasEl?.addEventListener('webglcontextlost', onContextLost)
+    try { renderData(); reset() } catch (failure) {
+      mapInstance.off('load', load)
+      mapInstance.off('style.load', styleLoad)
+      mapInstance.off('error', onMapError)
+      mapInstance.off('dragstart', onUserInteract)
+      removeMapAndWorker()
+      throw failure
+    }
   }
   return {
-    update(next, nextSelected) { node = next; selected = nextSelected; renderData() },
+    update(next, nextSelected) {
+      const prevViewport = viewportDataKey(node)
+      const nextViewport = viewportDataKey(next)
+      node = next
+      selected = nextSelected
+      renderData()
+      if (!userInteracted && prevViewport !== nextViewport) reset()
+    },
     select, reset,
-    zoom(delta) { if (!destroyed && !failed) map.zoomTo(Math.min(20, Math.max(0, map.getZoom() + delta)), { duration: 0 }) },
-    resize() { if (!destroyed && !failed) map.resize() },
+    zoom(delta) {
+      if (!destroyed && !failed) {
+        userInteracted = true
+        mapInstance.zoomTo(Math.min(20, Math.max(0, mapInstance.getZoom() + delta)), { duration: 0 })
+      }
+    },
+    resize() { if (!destroyed && !failed) mapInstance.resize() },
     destroy() {
       if (destroyed) return
       destroyed = true
-      stopStartup()
-      clearMarkers()
-      map.off('load', load)
-      map.off('style.load', styleLoad)
-      map.off('error', error)
-      try { map.remove() } finally { releaseWorker() }
+      mapInstance.off('load', load)
+      mapInstance.off('style.load', styleLoad)
+      mapInstance.off('error', onMapError)
+      mapInstance.off('dragstart', onUserInteract)
+      removeMapAndWorker()
     },
   }
 }

@@ -53,7 +53,10 @@ describe('responsive plot panning', () => {
     drag(plot.svg, 250, 162.8)
     expect(plot.hint()).toBe('x ∈ [-4, 6]')
     fireEvent.click(plot.getByRole('button', { name: '↺ 回到初始区间' }))
-    expect(plot.hint()).toBe('⌘/Ctrl + 滚轮缩放 · 拖拽平移')
+    // CSS selects the appropriate gesture for the primary pointing device.
+    expect(plot.hint()).not.toContain('x ∈')
+    expect(plot.container.querySelector('[class*="mouseHint"]')?.textContent).toBe('⌘/Ctrl + 滚轮缩放 · 拖拽平移')
+    expect(plot.container.querySelector('[class*="touchHint"]')?.textContent).toBe('拖动平移，点「视图」缩放')
     expect(plot.points()).toBe(before)
   })
 

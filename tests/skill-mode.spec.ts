@@ -1,6 +1,22 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+const { readFileSpy } = vi.hoisted(() => ({ readFileSpy: vi.fn() }))
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  readFileSpy.mockImplementation(actual.readFile)
+  const mocked = {
+    ...actual,
+    readFile: readFileSpy,
+  }
+  return {
+    ...mocked,
+    default: mocked,
+  }
+})
+
 import { Context } from '@deepseek-ai/cordis'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import * as GenUI from '../src/plugin/index.ts'
@@ -71,5 +87,49 @@ describe('bundled skill mode', () => {
     expect(compact?.content).toBe(skillBody('SKILL.compact.md'))
     write('full')
     expect((await ctx.skills.get('genui', {}))?.path).toBe(resolve('SKILL.md'))
+  })
+
+  it('caches bundled skill reads asynchronously per mode and coalesces concurrent cold reads', async () => {
+    vi.resetModules()
+    const freshGenUI = await import('../src/plugin/index.ts')
+    readFileSpy.mockClear()
+
+    const ctx = new Context()
+    await mountSystemPrompt(ctx)
+    await ctx.plugin(SkillRegistry)
+    let live: Record<string, { get(): unknown; [key: symbol]: unknown }> | undefined
+    const plugin = {
+      inject: freshGenUI.inject,
+      Config: freshGenUI.Config,
+      apply(inner: Context, config: unknown) {
+        live = config as typeof live
+        freshGenUI.apply(inner, config as GenUI.GenuiPluginConfig)
+      },
+    }
+    await ctx.plugin(plugin, { skillMode: 'full' })
+
+    const fullReads = await Promise.all([
+      ctx.skills.get('genui', {}),
+      ctx.skills.get('genui', {}),
+      ctx.skills.get('genui', {}),
+    ])
+    expect(fullReads.every(s => s?.path === resolve('SKILL.md'))).toBe(true)
+    const fullDiskReads = readFileSpy.mock.calls.filter(call => String(call[0]).endsWith('SKILL.md'))
+    expect(fullDiskReads).toHaveLength(1)
+
+    const ref = live!.skillMode as unknown as Record<symbol, (value: unknown) => void>
+    ref[Symbol.for('cosmokit.volatile.write')]!('compact')
+
+    const compactReads = await Promise.all([
+      ctx.skills.get('genui', {}),
+      ctx.skills.get('genui', {}),
+    ])
+    expect(compactReads.every(s => s?.path === resolve('SKILL.compact.md'))).toBe(true)
+    const compactDiskReads = readFileSpy.mock.calls.filter(call => String(call[0]).endsWith('SKILL.compact.md'))
+    expect(compactDiskReads).toHaveLength(1)
+
+    ref[Symbol.for('cosmokit.volatile.write')]!('full')
+    expect((await ctx.skills.get('genui', {}))?.path).toBe(resolve('SKILL.md'))
+    expect(readFileSpy.mock.calls.filter(call => String(call[0]).endsWith('SKILL.md'))).toHaveLength(1)
   })
 })

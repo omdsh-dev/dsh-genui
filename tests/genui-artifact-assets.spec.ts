@@ -32,4 +32,16 @@ describe('GenUI standalone asset selection', () => {
     expect(report([{ type: 'image', src: '/attachments/foo.png' }, { type: 'video', src: 'media/demo.mp4', poster: 'media/poster.png' }]).externalMedia)
       .toEqual(['/attachments/foo.png', 'media/demo.mp4', 'media/poster.png'])
   })
+
+  it('does not treat native file-tree dir/file records as custom components while still detecting real custom nodes', () => {
+    const fileTree = {
+      type: 'file-tree',
+      items: [
+        { name: 'src', type: 'dir', children: [{ name: 'app.ts', type: 'file' }] },
+        { name: 'README.md', type: 'file' },
+      ],
+    }
+    expect(report([fileTree]).customTypes).toEqual([])
+    expect(report([fileTree, { type: 'card', items: [{ type: 'custom-widget' }] }]).customTypes).toEqual(['custom-widget'])
+  })
 })

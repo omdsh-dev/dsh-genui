@@ -7,6 +7,7 @@ import { createAssistantMessage, createUserMessage, markAgentLoopRequest } from 
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { SessionStore, createStoredSession, mountSessionData } from './helpers/host-session.ts'
+import { sourceFencesOf } from '../src/client/source-fence.ts'
 import {
   createFeedbackMessage,
   extractDshUiFences,
@@ -1280,5 +1281,113 @@ describe('reasoning-only 交付提醒进入下一次模型请求', () => {
     } finally {
       await h.dispose()
     }
+  })
+})
+
+describe('AST fence extraction, unvalidated misplaced fences, JSON diagnostics, and partial-drop self-repair', () => {
+  it('matches client sourceFencesOf across 4-backtick, meta info string, tilde, CRLF, and embedded triple-backtick fences', () => {
+    const samples = [
+      '````dsh-ui\n{"items":[{"type":"code","code":"```js\\nconst a = 1\\n```"}]}\n````',
+      '```dsh-ui title=demo\n{"items":[{"type":"text","content":"ok"}]}\n```',
+      '~~~dsh-ui\n{"items":[{"type":"stat","label":"k","value":"1"}]}\n~~~',
+      '```dsh-ui\r\n{"items":[{"type":"stat"}]}\r\n```\r\n',
+    ]
+    for (const sample of samples) {
+      const extracted = extractDshUiFences(sample)
+      const clientFences = sourceFencesOf(sample).filter(fence => fence.lang === 'dsh-ui')
+      expect(extracted.map(fence => fence.raw)).toEqual(clientFences.map(fence => fence.value))
+      expect(extracted).toHaveLength(1)
+      expect(extracted[0]!.closed).toBe(true)
+    }
+    // CRLF closed broken fence must report schema error rather than unterminated_fence
+    const crlfFailures = fenceFailures('```dsh-ui\r\n{"items":[{"type":"stat"}]}\r\n```\r\n')
+    expect(crlfFailures).toHaveLength(1)
+    expect(crlfFailures[0]!.detail).toContain('node=items[0]')
+    expect(crlfFailures[0]!.detail).not.toContain('error=unterminated_fence')
+  })
+
+  it('detects misplaced dsh-ui fences even when validate_dsh_ui was not called, without false positives on prose', () => {
+    const misplaced = '这里是一段说明```dsh-ui\n{"items":[{"type":"text","content":"hello"}]}\n```'
+    const plan = planFenceFeedback({
+      text: misplaced,
+      turn: 1,
+      correctedSpec: new Set<string>(),
+      validatedThisTurn: false,
+      aborted: false,
+    })
+    expect(plan).not.toBeNull()
+    expect(plan!.kind).toBe('render')
+    expect(plan!.text).toContain('error=misplaced_fence_opening')
+
+    // End-to-end observeEvent -> boundary without validate_dsh_ui
+    const h = harness()
+    h.emitSession(assistantEvent(misplaced))
+    h.boundary({ agent: { session: { id: 'sess-1', header: { id: 'sess-1', version: 4 } }, steer: h.steer }, turn: 1, signal: new AbortController().signal })
+    expect(h.steer).toHaveBeenCalledTimes(1)
+    expect(String(h.steer.mock.calls[0]![0].content[0].text)).toContain('error=misplaced_fence_opening')
+
+    // Ordinary discussion of ```dsh-ui syntax must not trigger self-repair
+    const discussion = '你可以用 ```dsh-ui\n这不是 JSON 只是语法示例\n``` 来渲染组件。'
+    expect(planFenceFeedback({
+      text: discussion,
+      turn: 1,
+      correctedSpec: new Set<string>(),
+      validatedThisTurn: false,
+      aborted: false,
+    })).toBeNull()
+  })
+
+  it('includes describeJsonFailure position, bracket counts/deltas, and likely_causes for unrepairable JSON', () => {
+    const failures = fenceFailures('```dsh-ui\n{"title": "x", garbage\n```')
+    expect(failures).toHaveLength(1)
+    const detail = failures[0]!.detail
+    expect(detail).toContain('error=invalid_json')
+    expect(detail).toContain('detail=')
+    expect(detail).toContain('braces_open=1')
+    expect(detail).toContain('braces_close=0')
+    expect(detail).toContain('brace_delta=1')
+    expect(detail).toContain('brace_action=add:1')
+    expect(detail).toContain('repair=failed')
+    expect(detail).toContain('likely_causes=')
+  })
+
+  it('triggers bounded self-repair when partial repair drops a broken table or empty-data chart, while passing warning-only fences', () => {
+    const droppedTable = JSON.stringify({
+      items: [
+        { type: 'text', content: 'Summary' },
+        { type: 'table', columns: ['Name'] },
+      ],
+    })
+    const tableFailures = fenceFailures(reply(droppedTable))
+    expect(tableFailures).toHaveLength(1)
+    expect(tableFailures[0]!.detail).toContain('declared=2')
+    expect(tableFailures[0]!.detail).toContain('rendered=1')
+    expect(tableFailures[0]!.detail).toContain('dropped=1')
+    expect(tableFailures[0]!.detail).toContain('node=items[1]')
+    expect(tableFailures[0]!.detail).toContain('type=table')
+    expect(tableFailures[0]!.detail).toContain('field=rows')
+
+    const droppedChart = JSON.stringify({
+      items: [
+        { type: 'text', content: 'Summary' },
+        { type: 'chart', data: [] },
+      ],
+    })
+    const chartFailures = fenceFailures(reply(droppedChart))
+    expect(chartFailures).toHaveLength(1)
+    expect(chartFailures[0]!.detail).toContain('declared=2')
+    expect(chartFailures[0]!.detail).toContain('rendered=1')
+    expect(chartFailures[0]!.detail).toContain('dropped=1')
+    expect(chartFailures[0]!.detail).toContain('node=items[1]')
+    expect(chartFailures[0]!.detail).toContain('type=chart')
+    expect(chartFailures[0]!.detail).toContain('data must not be empty')
+
+    // Warning-only fence (unknown field / block markdown) must still pass without triggering self-repair
+    const warningOnly = JSON.stringify({
+      items: [
+        { type: 'text', content: '```ts\nconst x = 1\n```', extraField: true },
+      ],
+    })
+    expect(fenceFailures(reply(warningOnly))).toEqual([])
   })
 })
