@@ -12,7 +12,14 @@ export function MapNode({ node: raw, answers }: { node: GenuiMap; answers?: Answ
   // Direct typed callers receive the same resource and URL boundary as fences.
   const node = useMemo(() => repairMap(raw) ?? { type: 'map' as const, locations: [] }, [raw])
   const config = useGenuiMapConfig()
+  const [trackedId, setTrackedId] = useState(node.id)
   const [localSelection, setLocalSelection] = useState(node.selected ?? '')
+  if (trackedId !== node.id) {
+    setTrackedId(node.id)
+    // Preserve local selection when streaming fills in an initial id (undefined -> id),
+    // but never seed a replacement field when one declared id replaces another.
+    if (trackedId !== undefined) setLocalSelection(node.selected ?? '')
+  }
   const stored = node.id !== undefined && answers !== undefined && Object.hasOwn(answers.fields, node.id) ? answers.fields[node.id] : undefined
   const candidate = stored ?? localSelection
   const selected = node.locations.some(location => location.id === candidate) ? candidate : ''
@@ -43,23 +50,35 @@ export function MapNode({ node: raw, answers }: { node: GenuiMap; answers?: Answ
     let failed = false
     let mounted: MapController | undefined
     let observer: ResizeObserver | undefined
+    const teardown = (): void => {
+      observer?.disconnect()
+      observer = undefined
+      const active = mounted
+      mounted = undefined
+      if (controller.current === active) controller.current = undefined
+      active?.destroy()
+    }
     setStatus('loading')
     void loadMapEngine().then(engine => {
       if (cancelled || canvas.current === null) return
       const current = latest.current
       mounted = engine.mountMap(canvas.current, current.node, current.selected, {
         config, onSelect: choose,
-        onError: () => { failed = true; if (!cancelled) setStatus('failed') },
+        onError: () => { failed = true; teardown(); if (!cancelled) setStatus('failed') },
         onReady: () => { if (!cancelled && !failed) setStatus('ready') },
         markerLabel: label => latest.current.t('map.marker', { label }),
       })
+      if (cancelled || failed) {
+        teardown()
+        return
+      }
       controller.current = mounted
       if (typeof ResizeObserver !== 'undefined') {
         observer = new ResizeObserver(() => mounted?.resize())
         observer.observe(canvas.current)
       }
     }).catch(() => { if (!cancelled) setStatus('failed') })
-    return () => { cancelled = true; observer?.disconnect(); mounted?.destroy(); controller.current = undefined }
+    return () => { cancelled = true; teardown() }
   }, [config])
   useEffect(() => { controller.current?.update(node, selected) }, [node, selected])
   const hasPolarCoordinates = node.locations.some(location => !isMapProjectable(location.coordinates))

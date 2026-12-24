@@ -14,7 +14,8 @@ function validState(value: unknown): boolean {
   if (value.answers !== undefined && (!isRecord(value.answers) || !Object.values(value.answers).every(item => typeof item === 'string'))) return false
   if (value.multiAnswers !== undefined && (!isRecord(value.multiAnswers) || !Object.values(value.multiAnswers).every(item => Array.isArray(item) && item.every(entry => typeof entry === 'string')))) return false
   if (value.locked !== undefined && typeof value.locked !== 'boolean') return false
-  return value.fields === undefined || (isRecord(value.fields) && Object.values(value.fields).every(item => typeof item === 'string'))
+  if (value.fields !== undefined && (!isRecord(value.fields) || !Object.values(value.fields).every(item => typeof item === 'string'))) return false
+  return true
 }
 
 /** 校验 artifact 格式并重新执行当前 GenUI 规范化流程。 */
