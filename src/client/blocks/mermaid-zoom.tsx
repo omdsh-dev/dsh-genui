@@ -307,7 +307,7 @@ export function MermaidZoomDialog({ html, children, title, open, onClose, onExpo
     >
       <div ref={shellRef} className={`${css.shell}${fullscreen ? ` ${css.fullscreen}` : ''}`} data-genui-mermaid-shell>
         <div className={css.head}>
-          <h3 className={css.title} id={`${id}-title`}>{title ?? t('block.mermaidZoom')}</h3>
+          <h3 className={css.title} title={title} id={`${id}-title`}>{title ?? t('block.mermaidZoom')}</h3>
           <div className={css.tools}>
             <ViewportControls
               onPanLeft={() => panBy(48, 0)}
@@ -330,11 +330,14 @@ export function MermaidZoomDialog({ html, children, title, open, onClose, onExpo
               type="button"
               className={css.tool}
               aria-label={fullscreen ? t('block.mermaidFullscreenExit') : t('block.mermaidFullscreenEnter')}
-              title={fullscreenSupported ? undefined : t('block.mermaidFullscreenUnsupported')}
+              title={fullscreenSupported ? t(fullscreen ? 'block.mermaidFullscreenExit' : 'block.mermaidFullscreenEnter') : t('block.mermaidFullscreenUnsupported')}
               disabled={!fullscreenSupported}
               onClick={toggleFullscreen}
             >
-              {fullscreen ? t('block.mermaidFullscreenExit') : t('block.mermaidFullscreen')}
+              <span className={css.fullscreenLabel}>{fullscreen ? t('block.mermaidFullscreenExit') : t('block.mermaidFullscreen')}</span>
+              <svg className={css.fullscreenIcon} aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                <path d={fullscreen ? 'M2 6h4V2M10 2v4h4M14 10h-4v4M6 14v-4H2' : 'M6 2H2v4M10 2h4v4M14 10v4h-4M6 14H2v-4'} />
+              </svg>
             </button>
             <button ref={closeRef} type="button" className={css.close} aria-label={t('block.mermaidClose')} onClick={closeDialog}>
               <span aria-hidden="true">×</span>
@@ -346,7 +349,7 @@ export function MermaidZoomDialog({ html, children, title, open, onClose, onExpo
             ref={stageRef}
             className={css.stage}
             tabIndex={0}
-            aria-label={t('block.mermaidZoom')}
+            aria-label={title ?? t('block.mermaidZoom')}
             data-genui-mermaid-stage
             onKeyDown={onStageKeyDown}
             onPointerDown={onPointerDown}

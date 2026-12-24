@@ -23,6 +23,28 @@ const base: GenuiDiagram = {
 }
 
 describe('DiagramNode', () => {
+  it('keeps the zoomed drawing read-only with separate SVG ids and preserves the inline choice', () => {
+    const { container } = render(<DiagramNode node={base} />)
+    const db = screen.getByRole('button', { name: /Postgres/ })
+    fireEvent.click(db)
+    expect(db.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: t('block.chartZoomOpen') }))
+    const dialog = screen.getByRole('dialog')
+    const preview = dialog.querySelector('svg[role="img"]')!
+    expect(preview.textContent).toContain('Postgres')
+    expect(preview.querySelector('[role="button"], [tabindex]')).toBeNull()
+    const ids = Array.from(document.querySelectorAll('svg [id]'), el => el.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(screen.getByRole('button', { name: t('block.chartExportPng') })).toBeTruthy()
+    expect(screen.getByRole('button', { name: t('block.chartExportSvg') })).toBeTruthy()
+    fireEvent.click(preview.querySelector('text')!)
+    fireEvent.click(screen.getByRole('button', { name: t('block.mermaidClose') }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(container.contains(db)).toBe(true)
+    expect(db.getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('renders an accessible svg with the diagram title', () => {
     const { container } = render(<DiagramNode node={base} />)
     const svg = container.querySelector('svg[role="group"]')
@@ -55,7 +77,7 @@ describe('DiagramNode', () => {
     expect(lines[0]?.textContent).toContain('👩‍💻')
     expect(lines[1]?.textContent).toMatch(/…$/)
     for (const line of lines) expect(Number(line.getAttribute('textLength'))).toBeLessThanOrEqual(68)
-    const svg = container.querySelector('svg')!
+    const svg = container.querySelector('svg[role=group]')!
     expect(Number(svg.getAttribute('width'))).toBe(Number(svg.getAttribute('viewBox')?.split(' ')[2]))
     expect(svg.style.maxWidth).toBe('100%')
     fireEvent.click(button)
@@ -181,7 +203,7 @@ describe('DiagramNode', () => {
 
   it('renders an orthogonal path (elbow, not diagonal) for off-axis edges', () => {
     const { container } = render(<DiagramNode node={base} />)
-    const path = container.querySelector('path')
+    const path = container.querySelector('svg[role="group"] path')
     expect(path).not.toBeNull()
     expect(path?.getAttribute('d')).toContain('M ')
     // Orthogonal paths contain only H/V/Q commands, never L between off-axis points.
@@ -200,7 +222,7 @@ describe('DiagramNode', () => {
   it('renders dark variant with dark paper background', () => {
     const dark: GenuiDiagram = { ...base, variant: 'dark' }
     const { container } = render(<DiagramNode node={dark} />)
-    const svg = container.querySelector('svg') as SVGSVGElement
+    const svg = container.querySelector('svg[role=group]') as SVGSVGElement
     expect(svg.style.background).toContain('45, 49, 66') // jet-black dark paper
   })
 
@@ -222,7 +244,7 @@ describe('DiagramNode', () => {
         edges: [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }],
       }
       const { container } = render(<DiagramNode node={spec} />)
-      expect(container.querySelector('svg')).not.toBeNull()
+      expect(container.querySelector('svg[role=group]')).not.toBeNull()
       cleanup()
     }
   })
@@ -240,7 +262,7 @@ describe('DiagramNode', () => {
         edges: [{ from: 'a', to: 'b' }],
       }
       const { container } = render(<DiagramNode node={spec} />)
-      expect(container.querySelector('svg')).not.toBeNull()
+      expect(container.querySelector('svg[role=group]')).not.toBeNull()
       cleanup()
     }
   })

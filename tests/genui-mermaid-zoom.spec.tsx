@@ -98,15 +98,16 @@ describe('Mermaid click-to-zoom', () => {
   it('点击后在原生对话框显示同一份 SVG，不重跑 Mermaid，打开前不挂载副本', async () => {
     const view = await ready()
     const pane = dialog(view)
-    expect(pane.querySelector('svg')).toBeNull()
+    // 工具栏图标常驻，只有实际图表需要按打开状态挂载。
+    expect(pane.querySelector('[data-genui-mermaid-surface] svg')).toBeNull()
     expect(pane.hasAttribute('open')).toBe(false)
 
     const button = opener(view)
     fireEvent.click(button)
 
     expect(pane.hasAttribute('open')).toBe(true)
-    expect(pane.querySelector('svg')?.outerHTML).toContain('viewBox="0 0 400 200"')
-    expect(pane.querySelector('svg')?.textContent).toContain('A')
+    expect(pane.querySelector('[data-genui-mermaid-surface] svg')?.outerHTML).toContain('viewBox="0 0 400 200"')
+    expect(pane.querySelector('[data-genui-mermaid-surface] svg')?.textContent).toContain('A')
     expect(renderMermaidMock).toHaveBeenCalledTimes(1)
     expect(document.activeElement?.getAttribute('aria-label')).toBe('关闭图表预览')
   })
@@ -273,7 +274,7 @@ describe('Mermaid click-to-zoom', () => {
     const view = await ready()
     const button = opener(view)
     fireEvent.click(button)
-    expect(dialog(view).querySelector('svg')?.textContent).toContain('A')
+    expect(dialog(view).querySelector('[data-genui-mermaid-surface] svg')?.textContent).toContain('A')
 
     renderMermaidMock.mockResolvedValue(SVG_B)
     view.rerender(<MermaidNode node={node('graph TD\nC --> D')} />)
@@ -282,9 +283,9 @@ describe('Mermaid click-to-zoom', () => {
 
     await waitFor(() => expect(view.container.querySelector('button[aria-haspopup="dialog"]')).not.toBeNull())
     expect(dialog(view).hasAttribute('open')).toBe(false)
-    expect(dialog(view).querySelector('svg')).toBeNull()
+    expect(dialog(view).querySelector('[data-genui-mermaid-surface] svg')).toBeNull()
     fireEvent.click(opener(view))
-    expect(dialog(view).querySelector('svg')?.textContent).toContain('B')
+    expect(dialog(view).querySelector('[data-genui-mermaid-surface] svg')?.textContent).toContain('B')
   })
 
   it('工具栏多出全屏按钮；环境不支持全屏时禁用并说明原因', async () => {

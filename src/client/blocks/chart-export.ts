@@ -57,6 +57,10 @@ export function serializeStandaloneSvg(svg: SVGSVGElement, background?: string):
   for (let i = 0; i < origNodes.length && i < cloneNodes.length; i++) {
     const orig = origNodes[i]!
     const target = cloneNodes[i] as SVGElement | HTMLElement
+    // The export is a still drawing. Don't advertise non-functional controls.
+    if (target.getAttribute('role') === 'button') {
+      for (const attribute of ['role', 'tabindex', 'aria-pressed']) target.removeAttribute(attribute)
+    }
     try {
       const computed = getComputedStyle(orig)
       for (const prop of SVG_STYLE_PROPS) {
@@ -139,10 +143,11 @@ export async function exportSvgElementAsPng(svg: SVGSVGElement, baseName: string
   try {
     const bg = resolveChartBackground(svg)
     const { markup, width, height } = serializeStandaloneSvg(svg, bg)
-    const scale = 2
+    // Fit both axes with one scale. Independent caps stretch long diagrams.
+    const scale = Math.min(2, 4096 / width, 4096 / height)
     const canvas = document.createElement('canvas')
-    canvas.width = Math.min(4096, Math.round(width * scale))
-    canvas.height = Math.min(4096, Math.round(height * scale))
+    canvas.width = Math.max(1, Math.round(width * scale))
+    canvas.height = Math.max(1, Math.round(height * scale))
     const ctx = canvas.getContext('2d')
     if (ctx === null) return false
 

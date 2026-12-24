@@ -58,6 +58,8 @@ export function ViewportControls({
   return (
     <details className={css.disclosure} onKeyDown={event => {
       if (event.key !== 'Escape' || !event.currentTarget.open) return
+      // Native <dialog> also handles Escape as a default action.
+      event.preventDefault()
       event.stopPropagation()
       event.currentTarget.open = false
       event.currentTarget.querySelector('summary')?.focus()

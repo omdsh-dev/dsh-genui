@@ -132,7 +132,14 @@
   box-shadow: none;
 }
 
+.shell {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 34px - 2 * var(--dsl-g-gap-md, 12px));
+}
+
 .shell.fullscreen {
+  max-height: none;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -167,6 +174,7 @@
 }
 
 .head {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -177,6 +185,9 @@
 .title {
   margin: 0;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--dsl-g-font-h3, 16px);
   font-weight: 600;
   line-height: 1.4;
@@ -187,8 +198,26 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--dsl-g-gap-xs, 4px);
-  flex-shrink: 0;
+  flex: none;
+  max-width: 100%;
 }
+
+/* Give the optional pan/zoom controls their own space. Opening them must
+   never push the close button off screen or cover the chart. */
+.shell .head:has(details[open]) {
+  padding-bottom: 36px;
+}
+.tools > details[open] { flex: none; }
+.tools [role="toolbar"] {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 4px;
+  justify-content: safe center;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.tools [role="toolbar"] button { flex: none; }
+.fullscreenIcon { display: none; }
 
 .tool,
 .close {
@@ -235,9 +264,21 @@
   font-size: var(--dsl-g-font-h3, 16px);
 }
 
+@media (max-width: 520px) {
+  .head { gap: 4px; }
+  .tool, .close {
+    padding-inline: 4px;
+    border-color: transparent;
+  }
+  .tool:hover, .close:hover { background: var(--dsl-g-hover); }
+  .fullscreenLabel { display: none; }
+  .fullscreenIcon { display: block; }
+}
+
 /* 舞台吃掉指针与滚轮，缩放只作用在 surface 的 transform 上。 */
 .stage {
   position: relative;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
