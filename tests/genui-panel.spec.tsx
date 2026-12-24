@@ -7,6 +7,7 @@ import { GENUI_ACTION_DEBOUNCE_MS, GenuiBlock } from '../src/client/GenuiBlock.t
 import { loadBlockState, saveBlockState } from '../src/client/interaction-store.ts'
 import { renderGenuiFence } from '../src/client/fence-render.tsx'
 import { repairGenuiSpec } from '../src/client/guard.ts'
+import type { GenuiSpec } from '../src/client/spec.ts'
 import { GenuiPanel } from '../src/client/panel.tsx'
 import {
   applyPanelOperation, clearSessionPanel, getPanelExpandToken, getPanelSpec, requestPanelExpand, setLocalPanel, setPanelLimits, subscribePanel,
@@ -239,14 +240,16 @@ describe('GenuiPanel dock', () => {
     expect(detailTab.getAttribute('aria-selected')).toBe('true')
 
     // Switch to templates drawer -> content hidden + inert, drawer visible
-    fireEvent.click(container.querySelector<HTMLButtonElement>('[aria-label="模板中心"]')!)
+    fireEvent.click(container.querySelector('[aria-label="更多面板选项"]')!)
+    fireEvent.click(screen.getByRole('menuitem', { name: '模板中心' }))
     expect(body.hasAttribute('hidden')).toBe(false)
     expect(content.hasAttribute('hidden')).toBe(true)
     expect(content.hasAttribute('inert')).toBe(true)
     expect(content.getAttribute('aria-hidden')).toBe('true')
 
     // Close drawer -> same DOM input, draft, and selected tab preserved
-    fireEvent.click(container.querySelector<HTMLButtonElement>('[aria-label="模板中心"]')!)
+    fireEvent.click(container.querySelector('[aria-label="更多面板选项"]')!)
+    fireEvent.click(screen.getByRole('menuitem', { name: '模板中心' }))
     expect(content.hasAttribute('hidden')).toBe(false)
     expect(content.hasAttribute('inert')).toBe(false)
     expect(container.querySelector('input')).toBe(input)
@@ -739,5 +742,60 @@ describe('GenuiBlock stateKey upgrade and unmount persistence guard', () => {
     saveBlockState(key, { answers: {}, locked: false, fields: { name: 'written later' } })
     view.unmount()
     expect(loadBlockState(key)?.fields?.name).toBe('written later')
+  })
+})
+
+describe('Panel edits with the same form identity', () => {
+  afterEach(() => clearSessionPanel('patch-draft'))
+
+  it('uses the patched options, slider range and step for display, computation and payload', () => {
+    const send = vi.fn()
+    const sid = 'patch-draft'
+    const spec: GenuiSpec = {
+      computed: [{ id: 'total', expr: 'budget * 2' }],
+      items: [
+        { type: 'select', id: 'country', options: ['英国', '日本'] },
+        { type: 'slider', id: 'budget', min: 0, max: 100, value: 80 },
+        { type: 'text', content: '总计 {{total}}' },
+        { type: 'submit', label: '提交申请', action: 'apply' },
+      ],
+    }
+    applyPanelOperation(sid, { sourceId: 'initial', order: [1, 0, 0], mode: 'replace', spec })
+    render(<GenuiPanel sessionId={sid} sendGenuiAction={send} insertTemplate={vi.fn()} />)
+    act(() => { requestPanelExpand(sid) })
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '日本' } })
+    act(() => {
+      applyPanelOperation(sid, { sourceId: 'update', order: [2, 0, 0], mode: 'patch', spec: {
+        panel: true, patch: true, items: [
+          { type: 'select', id: 'country', options: ['英国', '中国'], selected: 0 },
+          { type: 'slider', id: 'budget', min: 0, max: 41, value: 40, step: 5 },
+        ],
+      } })
+    })
+    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('英国')
+    expect((screen.getByRole('slider') as HTMLInputElement).value).toBe('40')
+    expect(screen.getByText('总计 80')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
+    expect(send).toHaveBeenCalledWith('apply', expect.objectContaining({ fields: { country: '英国', budget: '40' } }))
+  })
+
+  it('preserves a slider draft without sending a pending drag after collapse', () => {
+    vi.useFakeTimers()
+    try {
+      const send = vi.fn()
+      const sid = 'patch-draft'
+      setLocalPanel(sid, { items: [{ type: 'slider', action: 'change', id: 'amount', value: 80 }] })
+      const { container } = render(<GenuiPanel sessionId={sid} sendGenuiAction={send} insertTemplate={vi.fn()} />)
+      const toggle = container.querySelector('button[aria-expanded]')!
+      fireEvent.click(toggle)
+      const slider = screen.getByRole('slider') as HTMLInputElement
+      fireEvent.change(slider, { target: { value: '81' } })
+      fireEvent.click(toggle)
+      act(() => { vi.advanceTimersByTime(GENUI_ACTION_DEBOUNCE_MS + 1) })
+      expect(send).not.toHaveBeenCalled()
+      fireEvent.click(toggle)
+      expect(screen.getByRole('slider')).toBe(slider)
+      expect(slider.value).toBe('81')
+    } finally { vi.useRealTimers() }
   })
 })

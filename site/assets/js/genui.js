@@ -320,10 +320,23 @@
 
   function setTileSourceOpen(specimenEl, open) {
     var overlay = specimenEl.querySelector('[data-specimen-source]');
+    var stage = specimenEl.querySelector('[data-specimen-stage]');
     var btn = specimenEl.querySelector('[data-toggle-source]');
+    var ctrl = specimenEl._sourceOverlay;
     specimenEl.classList.toggle('is-source-open', open);
     if (btn) btn.setAttribute('aria-expanded', String(open));
-    if (overlay) overlay.setAttribute('aria-hidden', String(!open));
+    if (stage) {
+      stage.inert = open;
+      if (open) stage.setAttribute('aria-hidden', 'true');
+      else stage.removeAttribute('aria-hidden');
+    }
+    if (ctrl) {
+      if (open) ctrl.open({ trigger: btn });
+      else ctrl.close();
+    } else if (overlay) {
+      overlay.inert = !open;
+      overlay.setAttribute('aria-hidden', String(!open));
+    }
     if (open) {
       ensureData().then(function () {
         fillSourceOverlay(specimenEl, specimenEl.dataset.specId);
@@ -360,6 +373,7 @@
     overlay.className = 'specimen__code';
     overlay.dataset.specimenSource = '';
     overlay.setAttribute('aria-hidden', 'true');
+    overlay.inert = true;
 
     var srcBar = document.createElement('div');
     srcBar.className = 'specimen__code-bar';
@@ -472,6 +486,17 @@
 
     foot.appendChild(actions);
     article.appendChild(foot);
+
+    if (typeof window.__CREATE_OVERLAY_CONTROLLER__ === 'function') {
+      article._sourceOverlay = window.__CREATE_OVERLAY_CONTROLLER__(overlay, {
+        modal: false,
+        initialFocus: copyBtn,
+        returnFocus: srcBtn,
+        onEscape: function () {
+          setTileSourceOpen(article, false);
+        },
+      });
+    }
 
     srcBtn.addEventListener('click', function () {
       setTileSourceOpen(article, !article.classList.contains('is-source-open'));
