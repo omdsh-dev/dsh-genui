@@ -39,6 +39,7 @@ function cssModulesPlugin(): NonNullable<UserConfig['plugins']>[number] {
   return {
     name: 'dsh-css-modules-inline',
     resolveId(source: string, importer: string | undefined) {
+      if (source === 'virtual:genui-register-style') return resolvePath(PROJECT_ROOT, 'src/client/register-style.ts')
       if (!source.endsWith('.module.css')) return null
       // The bundle builds straight from src, so the importer's directory is
       // always the source tree — no lib/types backtracking needed.
@@ -64,17 +65,10 @@ function cssModulesPlugin(): NonNullable<UserConfig['plugins']>[number] {
         .map(([local, exp]) => [local, exp.name] as const)
         .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
       const classMap = Object.fromEntries(entries)
-      const tagId = `${ID}/${basename(fileId)}`
+      // Share the registration code across all styles in each browser bundle.
       return [
-        `const css = ${JSON.stringify(code.toString())};`,
-        `const tagId = ${JSON.stringify(tagId)};`,
-        `if (typeof document !== 'undefined' && document.querySelector('style[data-plugin-css=' + JSON.stringify(tagId) + ']') === null) {`,
-        `  const tag = document.createElement('style');`,
-        `  tag.dataset.plugin = ${JSON.stringify(ID)};`,
-        '  tag.dataset.pluginCss = tagId;',
-        '  tag.textContent = css;',
-        '  document.head.appendChild(tag);',
-        '}',
+        "import { registerStyle } from 'virtual:genui-register-style';",
+        `registerStyle(${JSON.stringify(basename(fileId))}, ${JSON.stringify(code.toString())});`,
         `export default ${JSON.stringify(classMap)};`,
       ].join('\n')
     },

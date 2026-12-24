@@ -275,7 +275,8 @@ function repairNode(value: unknown, ctx: RepairCtx, depth: number): GenuiNode | 
   const node = repairNodeFields(value, ctx, depth)
   if (node === null) return null
   const raw = obj(value)
-  const id = !('id' in node) || node.id === undefined ? str(raw?.id, 80) : undefined
+  // A visual uses its id for persistence. Do not restore one that its validator rejected.
+  const id = node.type !== 'visual' && (!('id' in node) || node.id === undefined) ? str(raw?.id, 80) : undefined
   const span = int(raw?.span, 2, 12)
   const when = repairWhen(raw?.when)
   const enableWhen = repairWhen(raw?.enableWhen)
@@ -412,6 +413,11 @@ function validateWhen(
   if ((when.op === 'in' || when.op === 'not-in') && !Array.isArray(when.value)) {
     errors.push(`${at}.value: '${String(when.op)}' requires an array`)
   }
+}
+
+// Truncating a state id or an allowlisted action can alias a different one.
+function isVisualName(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 64 && value.trim() === value
 }
 
 function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiNode | null {
@@ -1068,7 +1074,17 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
     case 'visual': {
       const html = v.html
       if (typeof html !== 'string' || html.length > GENUI_LIMITS.maxCode || !html.trim()) return null
-      return { type: 'visual', html, ...opt('title', str(v.title, GENUI_LIMITS.maxString)) }
+      const id = isVisualName(v.id) ? v.id : undefined
+      const actions = Array.isArray(v.actions)
+        ? [...new Set(v.actions.slice(0, 16).filter(isVisualName))]
+        : undefined
+      return {
+        type: 'visual',
+        html,
+        ...opt('title', str(v.title, GENUI_LIMITS.maxString)),
+        ...opt('id', id),
+        ...(actions !== undefined && actions.length > 0 ? { actions } : {}),
+      }
     }
     case 'mermaid': {
       const code = str(v.code, GENUI_LIMITS.maxMermaid)
@@ -3027,6 +3043,10 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
     case 'visual':
       if (typeof v.html !== 'string' || !v.html.trim()) errors.push(`${at}.html must be a non-empty HTML fragment`)
       else if (v.html.length > GENUI_LIMITS.maxCode) errors.push(`${at}.html length ${v.html.length} exceeds code limit ${GENUI_LIMITS.maxCode}; simplify the visual`)
+      if (v.id !== undefined && !isVisualName(v.id)) errors.push(`${at}.id must be a trimmed string of 1–64 characters`)
+      if (v.actions !== undefined && (!Array.isArray(v.actions) || v.actions.length > 16 || !v.actions.every(isVisualName))) {
+        errors.push(`${at}.actions must contain at most 16 trimmed action names of 1–64 characters each`)
+      }
       break
     case 'mermaid':
       if (typeof v.code !== 'string') errors.push(`${at}: type 'mermaid' requires code (string)`)

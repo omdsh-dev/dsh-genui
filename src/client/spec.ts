@@ -1076,6 +1076,10 @@ export interface GenuiVisual {
   type: 'visual'
   html: string
   title?: string
+  /** Optional stable id enabling bounded local state persistence (saveState / restoreState). */
+  id?: string
+  /** Actions the visual can request. Only explicit host confirmation sends one. */
+  actions?: string[]
 }
 
 /** Mermaid diagram: flowchart/sequence/class/gantt source rendered lazily. */

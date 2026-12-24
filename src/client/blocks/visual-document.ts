@@ -3,6 +3,7 @@ import type { LocaleId } from '../i18n/runtime.ts'
 /** The outer document owns the child's navigation policy. A fragment can
  * replace its own document, so a policy in the fragment alone is insufficient. */
 export const VISUAL_BRIDGE = 'dsh-genui:visual'
+
 const LOCAL_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
 
 function escapeAttribute(text: string): string {
@@ -14,13 +15,58 @@ function escapeAttribute(text: string): string {
 const contentBridge = `(() => {
   const bridge = '${VISUAL_BRIDGE}';
   const send = (type, value) => parent.postMessage({ bridge, type, value }, '*');
+  let restored = undefined;
+  let hasRestored = false;
+  let lastTrustedGestureAt = 0;
+  const restoreListeners = new Set();
+  const markGesture = event => { if (event && event.isTrusted) lastTrustedGestureAt = Date.now(); };
+  addEventListener('pointerdown', markGesture, true);
+  addEventListener('click', markGesture, true);
+  addEventListener('keydown', markGesture, true);
+  const isUserActivated = () => {
+    const ua = navigator && navigator.userActivation;
+    if (ua && typeof ua.isActive === 'boolean') return ua.isActive;
+    return Date.now() - lastTrustedGestureAt <= 1000;
+  };
+  Object.defineProperty(window, 'dshVisual', {
+    configurable: false,
+    writable: false,
+    value: Object.freeze({
+      saveState(state) {
+        send('saveState', state);
+      },
+      onRestoreState(listener) {
+        if (typeof listener !== 'function') return () => {};
+        restoreListeners.add(listener);
+        if (hasRestored) {
+          try { listener(restored); } catch {}
+        }
+        return () => { restoreListeners.delete(listener); };
+      },
+      emitAction(action, payload) {
+        if (typeof action !== 'string' || !action.trim()) return false;
+        if (!isUserActivated()) return false;
+        send('emitAction', { action: action.trim(), payload: payload === undefined ? {} : payload, userActivated: true });
+        return true;
+      },
+    }),
+  });
   addEventListener('error', event => send('error', String(event.message || 'Error').slice(0, 800)));
   addEventListener('unhandledrejection', event => send('error', String(event.reason).slice(0, 800)));
   addEventListener('message', event => {
     const data = event.data;
-    if (event.source !== parent || data?.bridge !== bridge || data.type !== 'theme') return;
-    const style = document.documentElement.style;
-    for (const [key, value] of Object.entries(data.value)) style.setProperty(key, value);
+    if (event.source !== parent || data?.bridge !== bridge) return;
+    if (data.type === 'theme' && data.value && typeof data.value === 'object') {
+      const style = document.documentElement.style;
+      for (const [key, value] of Object.entries(data.value)) style.setProperty(key, value);
+    } else if (data.type === 'restoreState') {
+      restored = data.value;
+      hasRestored = true;
+      for (const listener of restoreListeners) {
+        try { listener(restored); } catch {}
+      }
+      dispatchEvent(new CustomEvent('dsh-visual:restore-state', { detail: restored }));
+    }
   });
   addEventListener('DOMContentLoaded', () => {
     let lastHeight;
@@ -41,8 +87,10 @@ const relay = `(() => {
     const data = event.data;
     if (data?.bridge !== '${VISUAL_BRIDGE}') return;
     if (event.source === child.contentWindow && event.origin === 'null') {
-      if (data.type === 'ready' || data.type === 'height' || data.type === 'error') parent.postMessage(data, '*');
-    } else if (event.source === parent && data.type === 'theme') {
+      if (data.type === 'ready' || data.type === 'height' || data.type === 'error' || data.type === 'saveState' || data.type === 'emitAction') {
+        parent.postMessage(data, '*');
+      }
+    } else if (event.source === parent && (data.type === 'theme' || data.type === 'restoreState')) {
       child.contentWindow.postMessage(data, '*');
     }
   });

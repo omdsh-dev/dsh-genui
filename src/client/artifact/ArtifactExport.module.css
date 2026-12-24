@@ -38,7 +38,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 auto;
+  flex: none;
   width: 26px;
   height: 26px;
   padding: 0;
@@ -102,8 +102,11 @@
   top: calc(100% + 4px);
   right: 0;
   display: grid;
-  min-width: 140px;
-  max-width: min(260px, calc(100vw - 32px));
+  box-sizing: border-box;
+  min-width: min(140px, 100%);
+  max-width: min(100%, 260px);
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 3px;
   padding: 5px;
   border: 1px solid var(--dsw-alias-border-l1);
@@ -131,11 +134,10 @@
 
 .statusOk,
 .statusError {
-  flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
-  text-align: right;
+  text-align: end;
 }
 
 .statusOk {

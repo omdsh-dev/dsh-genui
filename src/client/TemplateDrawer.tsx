@@ -27,7 +27,8 @@ import {
   subscribeSavedTools,
   type SavedGenuiTool,
 } from './tool-store.ts'
-import { StatusAnnouncer, useLiveStatus, useRovingTabIndex } from './a11y/index.ts'
+import { StatusAnnouncer, useLiveStatus } from './a11y/index.ts'
+import { TabStrip } from './TabStrip.tsx'
 import css from './TemplateDrawer.module.css'
 
 export interface TemplateDrawerProps {
@@ -116,13 +117,10 @@ export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) 
       setSelected(null)
     }
   }, [])
-  const roving = useRovingTabIndex({
-    count: CATEGORIES.length,
-    activeIndex: activeCategoryIndex < 0 ? 0 : activeCategoryIndex,
-    onSelect: selectCategoryIndex,
-    orientation: 'horizontal',
-    getItemId: index => `${uid}-cat-${CATEGORIES[index]}`,
-  })
+  const categories = useMemo(
+    () => CATEGORIES.map(c => ({ label: t(categoryLabelKey(c)) })),
+    [localeRevision, t],
+  )
 
   const copy = async (text: string): Promise<void> => {
     try {
@@ -300,33 +298,17 @@ export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) 
         </div>
       ) : (
         <>
-          <div
-            className={css.cats}
-            role="tablist"
-            aria-orientation="horizontal"
-            aria-label={t('tpl.categories.aria')}
-            onKeyDown={roving.onKeyDown}
-          >
-            {CATEGORIES.map((c, index) => (
-              <button
-                key={c}
-                id={`${uid}-cat-${c}`}
-                type="button"
-                role="tab"
-                tabIndex={roving.getTabIndex(index)}
-                aria-selected={category === c}
-                aria-controls={`${uid}-panel`}
-                className={`${css.cat}${category === c ? ` ${css.catActive}` : ''}`}
-                onClick={() => { setCategory(c); setSelected(null) }}
-              >
-                {t(categoryLabelKey(c))}
-              </button>
-            ))}
-          </div>
+          <TabStrip
+            uid={uid}
+            list={categories}
+            label={t('tpl.categories.aria')}
+            active={activeCategoryIndex}
+            onSelect={selectCategoryIndex}
+          />
           <div
             id={`${uid}-panel`}
             role="tabpanel"
-            aria-labelledby={`${uid}-cat-${category}`}
+            aria-labelledby={`${uid}-tab-${activeCategoryIndex}`}
             className={css.list}
           >
             {items.map(tpl => (

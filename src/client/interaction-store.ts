@@ -25,6 +25,8 @@ export interface BlockInteractionState {
   locked?: boolean
   /** field id → current value (input/textarea with an `id`). */
   fields?: Record<string, string>
+  /** visual id@fingerprint → serialized bounded JSON state (≤ 16 KiB). */
+  visualStates?: Record<string, string>
 }
 
 const STORE_KEY = 'dsh.genui.interaction'
@@ -56,6 +58,7 @@ export function isEmptyBlockState(state: BlockInteractionState | null | undefine
   if (state.answers !== undefined && Object.keys(state.answers).length > 0) return false
   if (state.multiAnswers !== undefined && Object.keys(state.multiAnswers).length > 0) return false
   if (state.fields !== undefined && Object.keys(state.fields).length > 0) return false
+  if (state.visualStates !== undefined && Object.keys(state.visualStates).length > 0) return false
   return true
 }
 
