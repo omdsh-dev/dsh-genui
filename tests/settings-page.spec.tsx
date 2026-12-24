@@ -243,6 +243,22 @@ describe('GenUI settings page', () => {
     expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
+  it('explains loopback addresses inline while still allowing same-device QR use', () => {
+    render(<GenuiSettingsPanel form={createStubForm({})} />)
+    const origin = document.getElementById('genui-settings-qr-origin') as HTMLInputElement
+    const hint = document.getElementById(origin.getAttribute('aria-describedby')!)!
+    for (const value of ['http://localhost:3000', 'http://127.0.0.2', 'https://[::1]', 'http://dev.localhost.']) {
+      fireEvent.change(origin, { target: { value } })
+      expect(hint.textContent).toContain('只在本机有效')
+      expect(origin.getAttribute('aria-invalid')).toBe('false')
+      expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(false)
+    }
+    for (const value of ['https://localhost.example.com', 'http://192.168.0.2:3200', '']) {
+      fireEvent.change(origin, { target: { value } })
+      expect(hint.textContent).not.toContain('只在本机有效')
+    }
+  })
+
   it('edits, validates, saves, and discards QR publicOrigin and qrScanTtlMs', async () => {
     const form = createStubForm({ publicOrigin: 'https://initial.example.com', qrScanTtlMs: 300_000 })
     render(<GenuiSettingsPanel form={form} />)
