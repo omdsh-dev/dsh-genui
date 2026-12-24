@@ -6,7 +6,9 @@
  * colour them. Nothing is fetched except the image URLs the spec provides.
  * @module @changfenhuang/dsh-genui/client/blocks/social-post
  */
-import { useId, useState, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { useCardResult } from '../card-result.ts'
+import { writeCopyText } from '../clipboard.ts'
 import { GENUI_LIMITS } from '../genui-runtime/index.ts'
 import { safeMediaSrc } from '../genui-runtime/value-utils.ts'
 import { useT } from '../i18n/index.ts'
@@ -134,6 +136,41 @@ function CharCounter({ text, limit }: { text: string; limit: number }): ReactEle
   )
 }
 
+function SocialCopyButton({ text, label, copiedLabel, className }: {
+  text: string
+  label: string
+  copiedLabel: string
+  className?: string
+}): ReactElement {
+  const t = useT()
+  const outcome = useCardResult()
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current) }, [])
+  return (
+    <>
+      <button
+        type="button"
+        className={`${css.copyBtn}${copied ? ` ${css.copyBtnDone}` : ''}${className ? ` ${className}` : ''}`}
+        data-genui-social-copy
+        onClick={() => {
+          void writeCopyText(text).then((ok) => {
+            outcome(ok ? 'copy' : 'copy_failed')
+            if (ok) {
+              setCopied(true)
+              if (timer.current !== null) clearTimeout(timer.current)
+              timer.current = setTimeout(() => setCopied(false), 1500)
+            }
+          })
+        }}
+      >
+        {copied ? copiedLabel : label}
+      </button>
+      <span className={css.visuallyHidden} role="status">{copied ? t('label.copiedToClipboard') : ''}</span>
+    </>
+  )
+}
+
 /** One card per post, joined by X's thread line, each with its own counter. */
 export function XPostNode({ node }: { node: GenuiXPost }): ReactElement {
   const t = useT()
@@ -142,6 +179,7 @@ export function XPostNode({ node }: { node: GenuiXPost }): ReactElement {
   const posts = node.posts.slice(0, GENUI_LIMITS.maxXThreadPosts)
   const rejectedCount = posts.filter(post => { const level = xCharStatus(post.text, limit).level; return level === 'over' || level === 'invalid' }).length
   const label = posts.length > 1 ? t('social.xThread', { count: posts.length }) : t('social.xPost')
+  const threadText = posts.map(post => post.text).join('\n\n')
   return (
     <article className={`${css.social} ${css.x}`} data-genui-x-post aria-label={label}>
       {posts.map((post, index) => {
@@ -179,13 +217,29 @@ export function XPostNode({ node }: { node: GenuiXPost }): ReactElement {
                   <PostText text={post.quote.text} className={css.xQuoteText} />
                 </div>
               )}
-              <div className={css.xFooter}><CharCounter text={post.text} limit={limit} /></div>
+              <div className={css.xFooter}>
+                <SocialCopyButton
+                  text={post.text}
+                  label={t('social.copyPost')}
+                  copiedLabel={t('label.copiedShort')}
+                />
+                <CharCounter text={post.text} limit={limit} />
+              </div>
             </div>
           </div>
         )
       })}
-      {posts.length > 1 && rejectedCount > 0 && (
-        <div className={css.summary} data-level="over">{t('social.threadTotal', { count: posts.length, rejected: rejectedCount })}</div>
+      {posts.length > 1 && (
+        <div className={css.threadFooter}>
+          {rejectedCount > 0 && (
+            <span className={css.summary} data-level="over">{t('social.threadTotal', { count: posts.length, rejected: rejectedCount })}</span>
+          )}
+          <SocialCopyButton
+            text={threadText}
+            label={t('social.copyThread')}
+            copiedLabel={t('label.copiedShort')}
+          />
+        </div>
       )}
     </article>
   )
@@ -244,6 +298,11 @@ export function LinkedInPostNode({ node }: { node: GenuiLinkedInPost }): ReactEl
       </article>
       <div className={css.foldBar}>
         <span className={css.foldNote} data-truncated={fold.truncated ? 'true' : undefined}>{note}</span>
+        <SocialCopyButton
+          text={node.text}
+          label={t('social.copyPost')}
+          copiedLabel={t('label.copiedShort')}
+        />
         <span className={css.deviceSwitch} role="group" aria-label={t('social.device')}>
           {(['desktop', 'mobile'] as const).map(option => (
             <button key={option} type="button" aria-pressed={device === option} onClick={() => { setDevice(option); setExpanded(false) }}>

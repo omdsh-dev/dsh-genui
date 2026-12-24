@@ -105,9 +105,19 @@ describe('artifact export entry points', () => {
     }
   })
 
-  it('shows inline media notice when spec contains same-origin media', () => {
+  it('only shows a sharing notice in the menu for an eligible local image', () => {
     render(<ExportableGenuiBlock spec={{ items: [{ type: 'image', src: '/api/file?path=%2Fchart.png' }] }} />)
-    expect(screen.getByText('导出 HTML 会将本地或同源图片嵌入文件，分享前请确认内容。')).toBeTruthy()
+    expect(screen.queryByText(/分享前/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '导出' }))
+    expect(screen.getByText(/分享前/)).toBeTruthy()
+    expect(screen.queryByText(/外部媒体/)).toBeNull()
+  })
+
+  it('keeps same-origin paths outside the file allowlist external', () => {
+    render(<ExportableGenuiBlock spec={{ items: [{ type: 'image', src: '/static/example.png' }] }} />)
+    fireEvent.click(screen.getByRole('button', { name: '导出' }))
+    expect(screen.queryByText(/分享前/)).toBeNull()
+    expect(screen.getByText(/外部媒体/)).toBeTruthy()
   })
 
   it('memoizes portability report across parent rerenders, panel resize, and menu toggles until spec changes', () => {

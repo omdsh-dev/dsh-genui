@@ -163,7 +163,7 @@ describe('copy preview renderer', () => {
   it.each(['tabs', 'accordion'])('isolates and restores copy expansion across %s children', kind => {
     const items = kind === 'tabs'
       ? [{ type: 'tabs', tabs: [{ label: 'A', items: [copy({ expandable: true })] }, { label: 'B', items: [copy({ expandable: true, text: 'second' })] }] }]
-      : [{ type: 'accordion', items: [{ title: 'A', items: [copy({ expandable: true })] }, { title: 'B', items: [copy({ expandable: true, text: 'second' })] }] }]
+      : [{ type: 'accordion', multiple: false, items: [{ title: 'A', items: [copy({ expandable: true })] }, { title: 'B', items: [copy({ expandable: true, text: 'second' })] }] }]
     const out = render(<GenuiBlock spec={specOf(items)} />)
     fireEvent.click(out.getByRole('button', { name: '查看文本' }))
     const role = kind === 'tabs' ? 'tab' : 'button'

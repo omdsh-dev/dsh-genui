@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { MarkdownText } from './genui-markdown.tsx'
 import { GENUI_LIMITS } from '../src/client/genui-runtime/index.ts'
 import { processGenuiSpec } from '../src/client/guard.ts'
+import { GenuiBlock } from '../src/client/GenuiBlock.tsx'
+import type { GenuiAccordion } from '../src/client/spec.ts'
 
 afterEach(cleanup)
 
@@ -173,11 +175,32 @@ describe('a11y wiring', () => {
     render(<MarkdownText text={fenced({ items: [
       { type: 'quiz', question: 'q', options: [{ label: '对', correct: true }, { label: '错' }] },
     ] })} />)
-    expect(document.querySelector('[aria-live="polite"]')).toBeNull()
+    // WCAG 4.1.3: live region is mounted persistently before status changes so AT registers it.
+    const liveBefore = document.querySelector('[aria-live="polite"]')
+    expect(liveBefore).not.toBeNull()
+    expect(liveBefore!.textContent).toBe('')
     fireEvent.click(screen.getByRole('button', { name: '对' }))
     const live = document.querySelector('[aria-live="polite"]')
     expect(live).not.toBeNull()
     expect(live!.textContent).toContain('回答正确')
+  })
+
+  it('keeps open sections by default and keeps only the latest when switched to single-open', () => {
+    const item: GenuiAccordion = {
+      type: 'accordion',
+      items: ['A', 'B'].map(title => ({ title, items: [{ type: 'text', content: title + ' details' }] })),
+    }
+    const view = render(<GenuiBlock spec={{ items: [item] }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'B' }))
+    expect(screen.getByText('A details')).toBeTruthy()
+    expect(screen.getByText('B details')).toBeTruthy()
+    view.rerender(<GenuiBlock spec={{ items: [{ ...item, multiple: false }] }} />)
+    expect(screen.queryByText('A details')).toBeNull()
+    expect(screen.getByText('B details')).toBeTruthy()
+    view.rerender(<GenuiBlock spec={{ items: [item] }} />)
+    expect(screen.queryByText('A details')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'B' }))
+    expect(screen.queryByText('B details')).toBeNull()
   })
 
   it('wires accordion headings to their bodies', () => {

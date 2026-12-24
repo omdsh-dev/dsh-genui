@@ -6,23 +6,37 @@
  * "copy instruction". The user sees the result first and only then decides to
  * send the instruction to the model — the genui capability manual.
  */
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { genuiTemplates, TEMPLATE_CATEGORIES, categoryLabelKey, type GenuiTemplate, type TemplateCategory } from './templates.ts'
 import { useLocaleRevision, useT } from './i18n/index.ts'
 import { GenuiBlock } from './GenuiBlock.tsx'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
-import { panelStateKey } from './interaction-store.ts'
+import { fingerprint, loadBlockState, panelStateKey, savedToolStateKey } from './interaction-store.ts'
 import { buildAchievementsSpec } from './achievements.ts'
 import { getAchievementSnapshot, subscribeAchievements } from './achievement-store.ts'
-import { useSyncExternalStore } from 'react'
 import { UsageControl } from './usage-notice.tsx'
+import { createGenuiArtifact } from './artifact/create.ts'
+import { downloadGenuiArtifactJson } from './artifact/download.ts'
+import { summarizeSpecComponents } from './state-summary.ts'
+import {
+  deleteSavedTool,
+  importToolFromJson,
+  listSavedTools,
+  MAX_SAVED_TOOLS,
+  renameSavedTool,
+  subscribeSavedTools,
+  type SavedGenuiTool,
+} from './tool-store.ts'
+import { StatusAnnouncer, useLiveStatus, useRovingTabIndex } from './a11y/index.ts'
 import css from './TemplateDrawer.module.css'
 
 export interface TemplateDrawerProps {
   /** Try it: insert the template instruction into the composer draft. */
   onUse: (instruction: string) => void
-  /** Which drawer is open (template center / trophies), driven by the header. */
-  tab: 'templates' | 'achievements'
+  /** Open a saved personal tool directly in the panel without calling the LLM. */
+  onOpenTool?: (tool: SavedGenuiTool) => void
+  /** Which drawer is open (template center / my tools / trophies), driven by the header. */
+  tab: 'templates' | 'tools' | 'achievements'
 }
 
 /** Filter ids: `all` plus every template category. Labels are localized. */
@@ -49,19 +63,30 @@ function copyText(text: string): Promise<void> {
   })
 }
 
-export function TemplateDrawer({ onUse, tab }: TemplateDrawerProps) {
+export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) {
   const t = useT()
+  const uid = useId()
   const localeRevision = useLocaleRevision()
   const [category, setCategory] = useState<Category>('all')
   const [selected, setSelected] = useState<GenuiTemplate | null>(null)
   const [copied, setCopied] = useState(false)
   const timer = useRef(0)
+  // My tools tab state
+  const savedTools = useSyncExternalStore(subscribeSavedTools, listSavedTools)
+  const [toolQuery, setToolQuery] = useState('')
+  const [editingToolId, setEditingToolId] = useState<string | null>(null)
+  const [editingName, setEditingName] = useState('')
+  const [toolNotice, setToolNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const copyStatus = useLiveStatus()
   // Achievements tab: live state snapshot.
   const achievements = useSyncExternalStore(subscribeAchievements, () => getAchievementSnapshot())
   const achievementSpec = useMemo(
     () => buildAchievementsSpec(achievements.state, achievements.unlocked),
     [achievements, localeRevision],
   )
+
+  useEffect(() => () => window.clearTimeout(timer.current), [])
 
   // Rebuilt when the locale changes: `t` keeps a stable identity, so the
   // revision — not `t` — is what invalidates this memo.
@@ -73,36 +98,224 @@ export function TemplateDrawer({ onUse, tab }: TemplateDrawerProps) {
     [category, localeRevision],
   )
 
+  const filteredTools = useMemo(() => {
+    const q = toolQuery.trim().toLowerCase()
+    if (q === '') return savedTools
+    return savedTools.filter(tool => {
+      const components = summarizeSpecComponents(tool.artifact.spec).join(' ').toLowerCase()
+      return tool.name.toLowerCase().includes(q)
+        || (tool.artifact.spec.title ?? '').toLowerCase().includes(q)
+        || components.includes(q)
+    })
+  }, [savedTools, toolQuery])
+  const activeCategoryIndex = CATEGORIES.indexOf(category)
+  const selectCategoryIndex = useCallback((index: number) => {
+    const next = CATEGORIES[index]
+    if (next !== undefined) {
+      setCategory(next)
+      setSelected(null)
+    }
+  }, [])
+  const roving = useRovingTabIndex({
+    count: CATEGORIES.length,
+    activeIndex: activeCategoryIndex < 0 ? 0 : activeCategoryIndex,
+    onSelect: selectCategoryIndex,
+    orientation: 'horizontal',
+    getItemId: index => `${uid}-cat-${CATEGORIES[index]}`,
+  })
+
   const copy = async (text: string): Promise<void> => {
     try {
       await copyText(text)
       setCopied(true)
+      copyStatus.announce(t('label.copiedToClipboard'))
       window.clearTimeout(timer.current)
       timer.current = window.setTimeout(() => setCopied(false), 1500)
     } catch {
-      // Clipboard denied: the instruction stays in the drawer; nothing else
-      // to do — the use flow does not depend on it.
+      copyStatus.announce(t('label.copyFailed'))
+    }
+  }
+
+  const handleImportFile = async (event: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    try {
+      const raw = await file.text()
+      const outcome = importToolFromJson(raw)
+      if (outcome.ok) {
+        setToolNotice({ kind: 'ok', text: t('tools.importSuccess', { name: outcome.tool.name }) })
+        onOpenTool?.(outcome.tool)
+        return
+      }
+      if (outcome.code === 'parse') setToolNotice({ kind: 'error', text: t('tools.importParseError') })
+      else if (outcome.code === 'limit') setToolNotice({ kind: 'error', text: t('artifact.saveToolLimit', { max: MAX_SAVED_TOOLS }) })
+      else if (outcome.code === 'too-large') setToolNotice({ kind: 'error', text: t('artifact.saveToolTooLarge') })
+      else if (outcome.code === 'quota') setToolNotice({ kind: 'error', text: t('artifact.saveToolQuota') })
+      else setToolNotice({ kind: 'error', text: t('tools.importInvalidError') })
+    } catch {
+      setToolNotice({ kind: 'error', text: t('tools.importParseError') })
+    }
+  }
+
+  const commitRename = (toolId: string): void => {
+    if (renameSavedTool(toolId, editingName)) {
+      setEditingToolId(null)
+      setEditingName('')
+    }
+  }
+
+  const exportToolJson = (tool: SavedGenuiTool): void => {
+    try {
+      const liveState = loadBlockState(savedToolStateKey(tool.id)) ?? tool.artifact.state
+      const artifact = createGenuiArtifact(tool.artifact.spec, liveState, tool.artifact.presentation)
+      downloadGenuiArtifactJson(artifact)
+    } catch {
+      setToolNotice({ kind: 'error', text: t('artifact.exportFailed') })
     }
   }
 
   return (
-    <div className={css.wrap} data-genui-templates={tab === 'templates' ? undefined : 'achievements'}>
+    <div className={css.wrap} data-genui-templates={tab === 'templates' ? undefined : tab}>
       {tab === 'achievements' ? (
         <div className={css.achievements} data-genui-achievements>
-          <ErrorBoundary label={t('tpl.boundary.achievements')}>
+          <ErrorBoundary resetKey={panelStateKey('genui-achievements', JSON.stringify(achievementSpec))} label={t('tpl.boundary.achievements')}>
             <GenuiBlock spec={achievementSpec} stateKey={panelStateKey('genui-achievements', JSON.stringify(achievementSpec))} />
           </ErrorBoundary>
           <UsageControl disabled={false} drawer />
         </div>
+      ) : tab === 'tools' ? (
+        <div className={css.toolsWrap} data-genui-my-tools>
+          <div className={css.toolsBar}>
+            <input
+              type="search"
+              className={css.toolsSearch}
+              value={toolQuery}
+              placeholder={t('tools.searchPlaceholder')}
+              aria-label={t('tools.searchPlaceholder')}
+              onChange={event => setToolQuery(event.target.value)}
+            />
+            <span className={css.toolsCount}>{t('tools.count', { count: savedTools.length })}</span>
+            <button
+              type="button"
+              className={css.try}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {t('tools.import')}
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,.genui.json,application/json"
+              className={css.hiddenFile}
+              aria-label={t('tools.import')}
+              onChange={event => void handleImportFile(event)}
+            />
+          </div>
+          {toolNotice !== null && (
+            <div
+              role={toolNotice.kind === 'error' ? 'alert' : 'status'}
+              className={toolNotice.kind === 'error' ? css.toolsError : css.toolsNotice}
+            >
+              {toolNotice.text}
+            </div>
+          )}
+          {savedTools.length === 0 ? (
+            <div className={css.toolsEmpty}>{t('tools.empty')}</div>
+          ) : filteredTools.length === 0 ? (
+            <div className={css.toolsEmpty}>{t('tools.noMatch')}</div>
+          ) : (
+            <div className={css.list}>
+              {filteredTools.map(tool => {
+                const components = summarizeSpecComponents(tool.artifact.spec, 4).join(' · ')
+                const isEditing = editingToolId === tool.id
+                return (
+                  <div key={tool.id} className={css.toolCard} data-genui-tool-card={tool.id}>
+                    {isEditing ? (
+                      <div className={css.toolRenameRow}>
+                        <input
+                          type="text"
+                          className={css.toolRenameInput}
+                          value={editingName}
+                          aria-label={t('tools.renameInputAria')}
+                          onChange={event => setEditingName(event.target.value)}
+                          onKeyDown={event => {
+                            if (event.key === 'Enter') commitRename(tool.id)
+                            else if (event.key === 'Escape') setEditingToolId(null)
+                          }}
+                        />
+                        <button type="button" className={css.try} onClick={() => commitRename(tool.id)}>
+                          {t('tools.renameSave')}
+                        </button>
+                        <button type="button" className={css.copy} onClick={() => setEditingToolId(null)}>
+                          {t('tools.renameCancel')}
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <span className={css.cardName}>{tool.name}</span>
+                        {components !== '' && <span className={css.cardMeta}>{components}</span>}
+                      </>
+                    )}
+                    <div className={css.toolActions}>
+                      <button
+                        type="button"
+                        className={css.try}
+                        onClick={() => onOpenTool?.(tool)}
+                      >
+                        {t('tools.open')}
+                      </button>
+                      {!isEditing && (
+                        <button
+                          type="button"
+                          className={css.copy}
+                          onClick={() => {
+                            setEditingToolId(tool.id)
+                            setEditingName(tool.name)
+                          }}
+                        >
+                          {t('tools.rename')}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={css.copy}
+                        onClick={() => exportToolJson(tool)}
+                      >
+                        {t('tools.export')}
+                      </button>
+                      <button
+                        type="button"
+                        className={css.toolDelete}
+                        onClick={() => deleteSavedTool(tool.id)}
+                      >
+                        {t('tools.delete')}
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
       ) : (
         <>
-          <div className={css.cats} role="tablist" aria-label={t('tpl.categories.aria')}>
-            {CATEGORIES.map(c => (
+          <div
+            className={css.cats}
+            role="tablist"
+            aria-orientation="horizontal"
+            aria-label={t('tpl.categories.aria')}
+            onKeyDown={roving.onKeyDown}
+          >
+            {CATEGORIES.map((c, index) => (
               <button
                 key={c}
+                id={`${uid}-cat-${c}`}
                 type="button"
                 role="tab"
+                tabIndex={roving.getTabIndex(index)}
                 aria-selected={category === c}
+                aria-controls={`${uid}-panel`}
                 className={`${css.cat}${category === c ? ` ${css.catActive}` : ''}`}
                 onClick={() => { setCategory(c); setSelected(null) }}
               >
@@ -110,11 +323,17 @@ export function TemplateDrawer({ onUse, tab }: TemplateDrawerProps) {
               </button>
             ))}
           </div>
-          <div className={css.list}>
+          <div
+            id={`${uid}-panel`}
+            role="tabpanel"
+            aria-labelledby={`${uid}-cat-${category}`}
+            className={css.list}
+          >
             {items.map(tpl => (
               <button
                 key={tpl.id}
                 type="button"
+                aria-expanded={selected?.id === tpl.id}
                 className={`${css.card}${selected?.id === tpl.id ? ` ${css.cardActive}` : ''}`}
                 onClick={() => setSelected(prev => (prev?.id === tpl.id ? null : tpl))}
               >
@@ -136,12 +355,13 @@ export function TemplateDrawer({ onUse, tab }: TemplateDrawerProps) {
                 </button>
               </div>
               <div className={css.preview}>
-                <ErrorBoundary label={t('tpl.boundary.preview')}>
+                <ErrorBoundary resetKey={`${panelStateKey('genui-tpl', selected.id)}:${fingerprint(JSON.stringify(selected.demo))}`} label={t('tpl.boundary.preview')}>
                   <GenuiBlock spec={selected.demo} stateKey={panelStateKey('genui-tpl', selected.id)} />
                 </ErrorBoundary>
               </div>
             </div>
           )}
+          <StatusAnnouncer message={copyStatus.message} politeness="polite" />
         </>
       )}
     </div>

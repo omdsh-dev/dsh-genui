@@ -1,4 +1,4 @@
-import { createMermaidRenderDocument, loadAssetScript } from '../asset-script.ts'
+import { createMermaidRenderDocument, loadAssetScript, type MermaidRenderDocument } from '../asset-script.ts'
 
 type StandaloneAssets = { __GenuiAssets__?: Record<string, unknown> }
 
@@ -7,12 +7,12 @@ let mermaid: Promise<unknown> | undefined
 async function loadStandaloneMermaid(element: HTMLScriptElement): Promise<unknown> {
   const bytes = Uint8Array.from(atob(element.textContent.trim()), character => character.charCodeAt(0))
   const url = URL.createObjectURL(new Blob([bytes], { type: 'text/javascript' }))
-  let renderDoc: Document | undefined
+  let frame: MermaidRenderDocument | undefined
   try {
-    renderDoc = createMermaidRenderDocument()
-    return await loadAssetScript(renderDoc, url, 'mermaid.js', 'mermaid')
+    frame = createMermaidRenderDocument()
+    return await loadAssetScript(frame.document, url, 'mermaid.js', 'mermaid')
   } catch (error) {
-    renderDoc?.defaultView?.frameElement?.remove()
+    frame?.remove()
     throw error
   } finally {
     URL.revokeObjectURL(url)
@@ -26,10 +26,13 @@ export function loadGenuiAsset<T>(name: 'mermaid' | 'three' | 'echarts-core' | '
   if (name === 'mermaid' && asset === undefined) {
     const bundle = document.querySelector<HTMLScriptElement>('script[data-genui-bundle="mermaid"]')
     if (bundle !== null) {
-      mermaid ??= loadStandaloneMermaid(bundle).catch(error => {
-        mermaid = undefined
-        throw error
-      })
+      if (mermaid === undefined) {
+        const task = loadStandaloneMermaid(bundle)
+        mermaid = task
+        task.catch(() => {
+          if (mermaid === task) mermaid = undefined
+        })
+      }
       return mermaid as Promise<T>
     }
   }
