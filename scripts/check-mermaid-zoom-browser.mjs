@@ -211,6 +211,9 @@ try {
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
   await send('Page.enable', {}, sessionId)
   await send('Page.bringToFront', {}, sessionId)
+  // Headless Chromium can keep a second target unfocused even after
+  // bringToFront. Keep native fullscreen requests tied to the active test page.
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId)
   await send('Runtime.enable', {}, sessionId)
   await send('LayerTree.enable', {}, sessionId)
   let layers = []
