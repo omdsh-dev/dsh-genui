@@ -203,7 +203,7 @@ body.is-docked .dock-wrap {
   gap: 5px;
   height: 30px;
   padding: 0 11px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-control);
   border-radius: 999px;
   background: var(--surface);
   color: var(--ink-2);

@@ -56,7 +56,16 @@ export function ViewportControls({
   const hasZoom = onZoomOut !== undefined || onZoomIn !== undefined
 
   return (
-    <div
+    <details className={css.disclosure} onKeyDown={event => {
+      if (event.key !== 'Escape' || !event.currentTarget.open) return
+      // Native <dialog> also handles Escape as a default action.
+      event.preventDefault()
+      event.stopPropagation()
+      event.currentTarget.open = false
+      event.currentTarget.querySelector('summary')?.focus()
+    }}>
+      <summary>{t('viewport.view')}</summary>
+      <div
       className={className ? `${css.toolbar} ${className}` : css.toolbar}
       role="toolbar"
       aria-label={ariaLabel ?? t('viewport.controls')}
@@ -112,6 +121,7 @@ export function ViewportControls({
         </button>
       )}
       <StatusAnnouncer message={message} politeness="polite" />
-    </div>
+      </div>
+    </details>
   )
 }

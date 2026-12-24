@@ -5,12 +5,15 @@ import { useCardResult } from '../card-result.ts'
  * scene3d, timeline, file-tree, quiz, breadcrumb.
  * @module @changfenhuang/dsh-genui/client/blocks/advanced
  */
-import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
-import { CodeBlock, DiffBlock, JsonTree, writeClipboard } from '../primitive-adapter.ts'
+import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { CodeBlock, DiffBlock, JsonTree } from '../primitive-adapter.ts'
+import { writeCopyText } from '../clipboard.ts'
 import { renderInline } from '../inline.ts'
 import css from '../GenuiBlock.module.css'
 import zoomCss from './mermaid-zoom.module.css'
 import { MermaidZoomDialog } from './mermaid-zoom.tsx'
+import { exportSvgElementAsPng, exportSvgElementAsSvg } from './chart-export.ts'
+import { QuizSummaryContext } from '../quiz-summary-context.ts'
 import { GENUI_LIMITS } from '../genui-runtime/index.ts'
 import { renderMermaid } from '../mermaid-lazy.ts'
 import { PlotBlock } from '../PlotBlock.tsx'
@@ -88,7 +91,16 @@ export const KeyValueNode = memo(function KeyValueNode({ node }: { node: GenuiKe
 export const PlotNode = memo(function PlotNode({ plot }: { plot: GenuiPlot }) {
   const series = useMemo(
     () => plot.series.slice(0, GENUI_LIMITS.maxPlotSeries)
-      .map(s => ({ expr: s.expr, label: s.label, color: s.color, kind: s.kind, params: s.params })),
+      .map(s => ({
+        expr: s.expr,
+        label: s.label,
+        color: s.color,
+        kind: s.kind,
+        params: s.params?.map(p => ({
+          ...p,
+          value: typeof p.value === 'number' && Number.isFinite(p.value) ? p.value : 0,
+        })),
+      })),
     [plot],
   )
   return (
@@ -121,12 +133,16 @@ export const CodeNode = memo(function CodeNode({ node }: { node: GenuiCode }) {
   return <CodeBlock {...codeBlockLabels()} code={node.code.slice(0, GENUI_LIMITS.maxCode)} lang={node.lang} />
 })
 
-/**
- * Table: LOCAL sorting (v2.9) — click a header to sort ascending, click
- * again for descending, a third click restores the spec order. Zero model
- * round trip. Numeric cells (numbers or numeric strings) compare numerically;
- * everything else compares as text.
- */
+/** Only scroll the label strip. Moving focus must not move the conversation. */
+function revealTab(strip: HTMLDivElement, index: number): void {
+  const tab = strip.firstElementChild?.children[index]
+  if (!tab) return
+  const item = tab.getBoundingClientRect()
+  const frame = strip.getBoundingClientRect()
+  if (item.left < frame.left) strip.scrollLeft += item.left - frame.left
+  else if (item.right > frame.right) strip.scrollLeft += item.right - frame.right
+}
+
 export function TabsNode({ tabs, onAction, depth = 0, answers, path = '' }: {
   tabs: GenuiTabs
   onAction?: GenuiBlockProps['onAction']
@@ -134,6 +150,16 @@ export function TabsNode({ tabs, onAction, depth = 0, answers, path = '' }: {
   answers?: AnswersState | undefined
   path?: string
 }) {
+  const t = useT()
+  const strip = useRef<HTMLDivElement>(null)
+  // Zero keeps natural widths. Only page when the entire row won't fit.
+  const [perView, setPerView] = useState(0)
+  const [edges, setEdges] = useState({ start: true, end: true })
+  const updateEdges = useCallback((el: HTMLDivElement) => {
+    const start = el.scrollLeft <= 1
+    const end = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1
+    setEdges(prev => prev.start === start && prev.end === end ? prev : { start, end })
+  }, [])
   const [active, setActive] = useState(0)
   const uid = useId()
   const list = tabs.tabs.slice(0, GENUI_LIMITS.maxTabs)
@@ -142,39 +168,80 @@ export function TabsNode({ tabs, onAction, depth = 0, answers, path = '' }: {
     activeIndex: active,
     onSelect: setActive,
     orientation: 'horizontal',
-    getItemId: index => `${uid}-tab-${index}`,
+    focusItem: index => strip.current?.querySelectorAll('button')[index]?.focus({ preventScroll: true }),
   })
   const safeActive = roving.safeIndex
   const current = list[safeActive]
   useEffect(() => {
     if (safeActive !== active) setActive(safeActive)
   }, [active, safeActive])
+  useLayoutEffect(() => {
+    const el = strip.current!
+    const shell = el.parentElement!
+    const labels = Array.from(el.querySelectorAll<HTMLElement>('button > span'))
+    const measure = (): void => {
+      if (!labels.length || !shell.clientWidth) return
+      // Use the text width, independent of paging and the space taken by arrows.
+      const padding = parseFloat(getComputedStyle(labels[0]!.parentElement!).paddingInlineStart)
+      const widths = labels.map(label => Math.max(32, label.scrollWidth + padding * 2))
+      const total = widths.reduce((sum, w) => sum + w + 2, -2)
+      const fits = total <= shell.clientWidth || widths.length === 1
+      setPerView(fits ? 0 : Math.max(1, Math.floor((shell.clientWidth - 56) / Math.max(...widths))))
+      revealTab(el, safeActive)
+      updateEdges(el)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(shell)
+    labels.forEach(label => observer.observe(label))
+    return () => observer.disconnect()
+  }, [safeActive, perView, tabs.tabs, updateEdges])
+  const arrow = (back: boolean) => perView > 0 && (
+    <button type="button" className={css.tabScrollBtn}
+      aria-label={t(back ? 'block.tabs.previous' : 'block.tabs.next')}
+      disabled={back ? edges.start : edges.end}
+      onClick={() => {
+        const el = strip.current!
+        el.scrollBy({ left: back ? -el.clientWidth : el.clientWidth })
+      }}>
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d={back ? 'M10 3.5 5.5 8l4.5 4.5' : 'M6 3.5 10.5 8 6 12.5'} />
+      </svg>
+    </button>
+  )
   return (
     <div className={css.tabs}>
-      <div
-        className={css.tabBar}
-        role="tablist"
-        aria-orientation="horizontal"
-        onKeyDown={roving.onKeyDown}
-      >
-        {list.map((tab, i) => (
-          <button
-            key={i}
-            id={`${uid}-tab-${i}`}
-            type="button"
-            role="tab"
-            aria-selected={i === safeActive}
-            aria-controls={`${uid}-panel-${i}`}
-            tabIndex={roving.getTabIndex(i)}
-            className={`${css.tab} ${i === safeActive ? css.tabActive : ''}`}
-            onClick={() => setActive(i)}
-          >
-            {renderInline(tab.label, false)}
-          </button>
-        ))}
+      <div className={css.tabRow}>
+        {arrow(true)}
+        <div className={css.tabScroll} ref={strip} data-paged={perView || undefined} onScroll={event => updateEdges(event.currentTarget)}>
+          <div className={css.tabBar} role="tablist" aria-orientation="horizontal" onKeyDown={roving.onKeyDown}>
+            {list.map((tab, i) => (
+              <button
+                key={i}
+                id={`${uid}-tab-${i}`}
+                type="button"
+                role="tab"
+                aria-selected={i === safeActive}
+                aria-controls={`${uid}-panel`}
+                tabIndex={roving.getTabIndex(i)}
+                className={`${css.tab} ${i === safeActive ? css.tabActive : ''}`}
+                onClick={() => {
+                  setActive(i)
+                  revealTab(strip.current!, i)
+                }}
+                style={perView ? { flex: `0 0 ${100 / perView}%` } : undefined}
+                title={perView || list.length === 1 ? tab.label : undefined}
+              >
+                <span className={css.tabLabel}>{renderInline(tab.label, false)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        {arrow(false)}
       </div>
       {current !== undefined && (
-        <div className={css.col} role="tabpanel" id={`${uid}-panel-${safeActive}`} aria-labelledby={`${uid}-tab-${safeActive}`}>
+        <div className={css.col} role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-tab-${safeActive}`}>
           {current.items.map((c, i) => renderNode(c, i, onAction, depth + 1, answers, `${path}.tabs[${safeActive}].items[${i}]`))}
         </div>
       )}
@@ -182,15 +249,8 @@ export function TabsNode({ tabs, onAction, depth = 0, answers, path = '' }: {
   )
 }
 
-/** Radio: one option from a group; local selection state. The group name is
- * useId-based so sibling groups never collide (deterministic per mount).
- *
- * v2.5 aggregation: when `group` is set, the selection is recorded into the
- * block-wide answers registry instead of firing a per-click action — a
- * sibling `submit` node then grades the paper IN PLACE (v2.6, questions
- * carry `answer` data) or collects all groups in ONE action. Without
- * `group`, the legacy per-click action fires. After a local grading the
- * group locks until 重新作答 resets it. */
+// Keep the most recently opened section when a streaming update switches
+// the accordion from multi-open to single-open.
 export function AccordionNode({ node, onAction, depth = 0, answers, path = '' }: {
   node: GenuiAccordion
   onAction?: GenuiBlockProps['onAction']
@@ -198,9 +258,22 @@ export function AccordionNode({ node, onAction, depth = 0, answers, path = '' }:
   answers?: AnswersState | undefined
   path?: string
 }) {
-  const [open, setOpen] = useState<number | null>(0)
+  const [open, setOpen] = useState([0])
   const uid = useId()
   const items = node.items.slice(0, GENUI_LIMITS.maxAccordionItems)
+  const single = node.multiple === false
+  const visible = single ? open.slice(-1) : open
+  useEffect(() => {
+    setOpen(prev => {
+      const valid = prev.filter(i => i < items.length)
+      if (single && valid.length > 1) return valid.slice(-1)
+      return valid.length === prev.length ? prev : valid
+    })
+  }, [single, items.length])
+
+  function toggle(i: number): void {
+    setOpen(prev => prev.includes(i) ? prev.filter(j => j !== i) : single ? [i] : [...prev, i])
+  }
   return (
     <div className={css.accordion}>
       {items.map((item, i) => (
@@ -209,14 +282,14 @@ export function AccordionNode({ node, onAction, depth = 0, answers, path = '' }:
             type="button"
             className={css.accHead}
             id={`${uid}-head-${i}`}
-            aria-expanded={open === i}
+            aria-expanded={visible.includes(i)}
             aria-controls={`${uid}-body-${i}`}
-            onClick={() => setOpen(open === i ? null : i)}
+            onClick={() => toggle(i)}
           >
             <span className={css.accTitle}>{renderInline(item.title, false)}</span>
-            <span className={css.accChevron} data-open={open === i} aria-hidden>▸</span>
+            <span className={css.accChevron} data-open={visible.includes(i)} aria-hidden>▸</span>
           </button>
-          {open === i && (
+          {visible.includes(i) && (
             <div className={css.accBody} id={`${uid}-body-${i}`} aria-labelledby={`${uid}-head-${i}`}>
               {item.items.map((c, ci) => renderNode(c, ci, onAction, depth + 1, answers, `${path}.items[${i}].items[${ci}]`))}
             </div>
@@ -225,35 +298,6 @@ export function AccordionNode({ node, onAction, depth = 0, answers, path = '' }:
       ))}
     </div>
   )
-}
-
-async function writeCopyText(text: string): Promise<boolean> {
-  /* oxlint-disable-next-line typescript/no-unnecessary-condition */
-  const hasAsyncClipboard = typeof navigator.clipboard?.writeText === 'function'
-  const accepted = await writeClipboard(text)
-  if (accepted || !hasAsyncClipboard) return accepted
-
-  // ponytail: remove this retry once the host helper falls back after Clipboard API rejection.
-  /* oxlint-disable typescript/no-deprecated */
-  const exec = typeof document.execCommand === 'function'
-    ? document.execCommand.bind(document)
-    : undefined
-  if (exec === undefined) return false
-  const el = document.createElement('textarea')
-  el.value = text
-  el.setAttribute('readonly', '')
-  el.style.position = 'fixed'
-  el.style.left = '-9999px'
-  document.body.appendChild(el)
-  el.select()
-  try {
-    return exec('copy')
-  } catch {
-    return false
-  } finally {
-    el.remove()
-  }
-  /* oxlint-enable typescript/no-deprecated */
 }
 
 /** Keep the first N logical preview lines without normalizing line endings. */
@@ -335,6 +379,7 @@ type MermaidRenderState =
 /** Mermaid: lazily loaded diagram renderer. */
 export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMermaid }) {
   const t = useT()
+  const outcome = useCardResult()
   const size = useMermaidSizeConfig()
   const [state, setState] = useState<MermaidRenderState>({ status: 'loading' })
   const [zoomed, setZoomed] = useState(false)
@@ -355,6 +400,16 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
     openerRef.current = opener
     setZoomed(true)
   }, [])
+  const exportSvg = useCallback(() => {
+    const svg = ref.current?.querySelector('svg')
+    const ok = svg !== null && svg !== undefined && exportSvgElementAsSvg(svg, 'mermaid-diagram')
+    if (ok) outcome('export')
+  }, [outcome])
+  const exportPng = useCallback(async () => {
+    const svg = ref.current?.querySelector('svg')
+    const ok = svg !== null && svg !== undefined && await exportSvgElementAsPng(svg, 'mermaid-diagram')
+    if (ok) outcome('export')
+  }, [outcome])
   // 图里的 <a> 是 Mermaid 的 click 链接，选中的文字要能复制；两者都不该触发放大。
   const onDiagramClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
     const target = event.target
@@ -497,7 +552,15 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
             ? <><pre>{code}</pre><div className={css.mermaidErr}>{t('block.mermaidError')}</div></>
             : <><pre>{code}</pre><div className={css.mermaidHint}>{t('block.mermaidLoading')}</div></>}
       </div>
-      {state.status === 'ready' && <MermaidZoomDialog html={state.html} open={zoomed} onClose={closeZoom} />}
+      {state.status === 'ready' && (
+        <MermaidZoomDialog
+          html={state.html}
+          open={zoomed}
+          onClose={closeZoom}
+          onExportSvg={exportSvg}
+          onExportPng={exportPng}
+        />
+      )}
     </>
   )
 })
@@ -553,12 +616,17 @@ export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScen
     disabled: status !== 'ready',
   })
   useEffect(() => {
+    setStatus('loading')
     let alive = true
     let handle: Scene3DHandle | undefined
     void import('../scene3d-lazy.ts').then(async m => {
       if (!alive || ref.current === null) return
       try {
-        handle = await m.mountScene(ref.current, scene, { ariaLabel: sceneAriaLabel })
+        handle = await m.mountScene(ref.current, scene, {
+          ariaLabel: sceneAriaLabel,
+          onContextLost: () => { if (alive) setStatus('error') },
+          onContextRestored: () => { if (alive) setStatus('ready') },
+        })
         if (alive) {
           handleRef.current = handle
           setStatus('ready')
@@ -568,6 +636,8 @@ export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScen
       } catch {
         if (alive) setStatus('error')
       }
+    }).catch(() => {
+      if (alive) setStatus('error')
     })
     return () => {
       alive = false
@@ -614,7 +684,7 @@ export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScen
       />
     </div>
   )
-})
+}, (prev, next) => prev.node === next.node || JSON.stringify(prev.node) === JSON.stringify(next.node))
 
 /** Timeline: vertical event list with time markers. */
 export const TimelineNode = memo(function TimelineNode({ node }: { node: GenuiTimeline }) {
@@ -735,6 +805,9 @@ export const QuizNode = memo(function QuizNode({ node, onAction }: {
 }) {
   const t = useT()
   const outcome = useCardResult()
+  const quizSummary = useContext(QuizSummaryContext)
+  const fallbackKey = useId()
+  const quizKey = node.id ?? fallbackKey
   const [selected, setSelected] = useState<number | null>(null)
   // `id` is the documented reset signal: when the model swaps the quiz in
   // place (same tree position, new question), the component instance is
@@ -748,10 +821,31 @@ export const QuizNode = memo(function QuizNode({ node, onAction }: {
   const answered = selected !== null
   const chosen = selected === null ? undefined : options[selected]
   const correct = chosen?.correct === true
+  const correctOption = options.find(opt => opt.correct === true)
   const action = node.action
   const statusAnnouncement = answered
     ? [correct ? t('block.quizCorrect') : t('block.quizWrong'), chosen?.feedback, node.explanation].filter(Boolean).join(' ')
     : ''
+
+  useEffect(() => {
+    if (quizSummary === undefined) return
+    return quizSummary.register(quizKey)
+  }, [quizSummary, quizKey])
+
+  useEffect(() => {
+    if (quizSummary === undefined) return
+    if (chosen === undefined) {
+      quizSummary.report(quizKey, null)
+      return
+    }
+    quizSummary.report(quizKey, {
+      question: node.question,
+      answer: chosen.label,
+      ...(correctOption !== undefined ? { correctAnswer: correctOption.label } : {}),
+      correct: chosen.correct === true,
+    })
+  }, [quizSummary, quizKey, chosen, node.question, correctOption])
+
   return (
     <div className={css.quiz} data-genui-quiz>
       <div className={css.quizQuestion}>{renderInline(node.question)}</div>
@@ -803,7 +897,28 @@ export const QuizNode = memo(function QuizNode({ node, onAction }: {
             {chosen?.feedback !== undefined && <div className={css.quizFeedback}>{renderInline(chosen.feedback)}</div>}
           </div>
           {node.explanation !== undefined && <div className={css.quizExplanation}>{renderInline(node.explanation)}</div>}
-          <button type="button" className={css.quizRetry} onClick={() => setSelected(null)}>{t('block.quizRetry')}</button>
+          <div className={css.quizResultActions}>
+            <button type="button" className={css.quizRetry} onClick={() => setSelected(null)}>{t('block.quizRetry')}</button>
+            {!correct && onAction !== undefined && (
+              <button
+                type="button"
+                className={css.quizExplain}
+                data-genui-quiz-explain
+                onClick={() => {
+                  onAction('explain_wrong_answers', {
+                    type: 'quiz-explain',
+                    wrong: [{
+                      question: node.question,
+                      answer: chosen?.label ?? '',
+                      ...(correctOption !== undefined ? { correctAnswer: correctOption.label } : {}),
+                    }],
+                  })
+                }}
+              >
+                {t('block.quizExplainWrong')}
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

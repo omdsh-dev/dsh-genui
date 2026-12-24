@@ -1,3 +1,4 @@
+import { ErrorNotice } from '../ErrorNotice.tsx'
 import { useCardResult } from '../card-result.ts'
 /**
  * Form family: radio aggregation + submit grading, switch, slider, IME-safe
@@ -11,11 +12,13 @@ import { GENUI_LIMITS } from '../genui-runtime/index.ts'
 import { useT } from '../i18n/index.ts'
 import { parseDecimalNumber } from '../safe-math.ts'
 import { isDatePickerValueValid } from '../date-picker.ts'
-import { StatusAnnouncer, useAccessibleField } from '../a11y/index.ts'
+import { useAccessibleField } from '../a11y/index.ts'
 import { resolveSubmitState } from '../submission-registry.ts'
 import type { RadioSubmissionMember } from '../submission-registry.ts'
 import type { AnswersState, GenuiBlockProps } from './state.ts'
 import type { GenuiInput, GenuiRadio, GenuiSelect, GenuiSlider, GenuiSubmit, GenuiSwitch, GenuiTextarea } from '../spec.ts'
+import { normalizeSlider } from '../slider.ts'
+import { useActionDelivery } from './use-action-delivery.ts'
 
 export function RadioNode({ node, onAction, answers }: {
   node: GenuiRadio
@@ -35,7 +38,8 @@ export function RadioNode({ node, onAction, answers }: {
   const restoredIndex = group !== undefined && answers?.answers[group] !== undefined
     ? options.indexOf(answers!.answers[group]!)
     : -1
-  const [selected, setSelected] = useState<number | null>(restoredIndex >= 0 ? restoredIndex : (node.selected ?? null))
+  const [localSelected, setSelected] = useState<number | null>(node.selected ?? null)
+  const selected = grouped && answers ? (restoredIndex >= 0 ? restoredIndex : node.selected ?? null) : localSelected
   const uid = useId()
   const locked = grouped && answers?.locked === true
   useEffect(() => {
@@ -91,6 +95,7 @@ export function SubmitNode({ node, onAction, answers }: {
 }) {
   const outcome = useCardResult()
   const t = useT()
+  const delivery = useActionDelivery()
   // Values under a false `when` condition are invisible to the reader, so they
   // are invisible to the submit too: excluded from the payload and from the
   // required set (a hidden field must not look unanswered).
@@ -142,41 +147,45 @@ export function SubmitNode({ node, onAction, answers }: {
   const submitBtnRef = useRef<HTMLButtonElement>(null)
   const prevSubmitted = useRef(submitted)
 
+  // Editing form values after a previous send/failure clears the stale receipt
+  // so the user can submit the updated draft cleanly.
+  const payloadSignature = JSON.stringify([node.action, expected, collectedAnswers, filledFields])
+  const lastSignatureRef = useRef(payloadSignature)
+  useEffect(() => {
+    if (lastSignatureRef.current !== payloadSignature) {
+      lastSignatureRef.current = payloadSignature
+      delivery.reset()
+    }
+  }, [payloadSignature, delivery])
+
   useEffect(() => {
     if (submitted && !prevSubmitted.current) {
       gradeRef.current?.focus()
     } else if (!submitted && prevSubmitted.current) {
-      submitBtnRef.current?.focus()
+      const root = submitBtnRef.current?.closest('[data-genui]')
+      root?.querySelector<HTMLElement>('input[type="radio"]:enabled, input[type="checkbox"]:enabled, [role="radio"]:not([aria-disabled="true"])')?.focus()
     }
     prevSubmitted.current = submitted
   }, [submitted])
 
-  const graded = submitted
-    ? scope.filter((member): member is RadioSubmissionMember => member.kind === 'radio' && recorded[member.key] !== undefined && member.answer !== undefined)
-    : []
-  const score = submitted
-    ? graded.filter(member => recorded[member.key] === correctLabelOf(member)).length
-    : 0
-  const scoreAnnouncement = submitted
-    ? `${score} / ${graded.length}${graded.length < scope.length ? t('block.scoreUngraded', { count: scope.length - graded.length }) : ''}`
-    : ''
+  if (submitted) {
+    // ── local grading result ──
+    const graded = scope.filter((member): member is RadioSubmissionMember => member.kind === 'radio' && recorded[member.key] !== undefined && member.answer !== undefined)
+    const score = graded.filter(member => recorded[member.key] === correctLabelOf(member)).length
+    return (
+      <div ref={gradeRef} tabIndex={-1} className={css.gradeWrap} data-genui-grade>
+        <div className={css.gradeScore} role="status">
+          <span className={css.gradeScoreValue}>{score} / {graded.length}</span>
+          <span className={css.gradeScoreLabel}>{t('block.score')}{graded.length < scope.length ? t('block.scoreUngraded', { count: scope.length - graded.length }) : ''}</span>
+        </div>
+        <div className={css.gradeList}>
+          {scope.map(m => {
+            if (m.kind !== 'radio') return null
+            const entry = recorded[m.key]
+            if (entry === undefined) return null
+            const correct = correctLabelOf(m)
+            if (correct === undefined) {
 
-  return (
-    <>
-      {shouldGradeLocally && <StatusAnnouncer message={scoreAnnouncement} politeness="polite" />}
-      {submitted ? (
-        <div ref={gradeRef} tabIndex={-1} className={css.gradeWrap} data-genui-grade>
-          <div className={css.gradeScore}>
-            <span className={css.gradeScoreValue}>{score} / {graded.length}</span>
-            <span className={css.gradeScoreLabel}>{t('block.score')}{graded.length < scope.length ? t('block.scoreUngraded', { count: scope.length - graded.length }) : ''}</span>
-          </div>
-          <div className={css.gradeList}>
-            {scope.map(m => {
-              if (m.kind !== 'radio') return null
-              const entry = recorded[m.key]
-              if (entry === undefined) return null
-              const correct = correctLabelOf(m)
-              if (correct === undefined) {
                 return (
                   <div key={m.key} className={css.gradeItem}>
                     <span className={css.gradeQ}>{renderInline(m.label)}</span>
@@ -211,44 +220,85 @@ export function SubmitNode({ node, onAction, answers }: {
             {t('block.quizRetry')}
           </button>
         </div>
-      ) : (
-        <div className={css.submitRow}>
-          <button
-            ref={submitBtnRef}
-            type="button"
-            className={`${css.button} ${css.primary} ${css.submit}`}
-            disabled={!ready}
-            onClick={ready ? () => {
-              if (shouldGradeLocally) {
-                // Local grading: immediate in-place result, no model round trip.
-                answers?.setLocked(true)
-                if (answers) outcome('graded')
-              } else if (node.action !== undefined && onAction !== undefined) {
-                // `ready` already guarantees this branch, but the narrow keeps
-                // the optional-action type honest.
-                onAction(node.action, {
-                  type: 'submit',
-                  answers: collectedAnswers,
-                  ...(Object.keys(filledFields).length > 0 ? { fields: filledFields } : {}),
-                  total,
-                  answered,
-                })
+    )
+  }
+
+  const errorMessage = delivery.phase === 'unavailable'
+    ? t('block.action.unavailable')
+    : delivery.phase === 'failed'
+      ? (delivery.error !== undefined
+        ? t('block.action.failedWithReason', { reason: delivery.error })
+        : t('block.action.failed'))
+      : null
+
+  return (
+    <div className={css.submitBlock}>
+      <div className={css.submitRow}>
+        <button ref={submitBtnRef}
+          type="button"
+          className={`${css.button} ${css.primary} ${css.submit}`}
+          disabled={!ready || delivery.sending}
+          aria-busy={delivery.sending || undefined}
+          onClick={ready && !delivery.sending ? () => {
+            if (shouldGradeLocally) {
+              // Local grading: immediate in-place result, no model round trip.
+              answers?.setLocked(true)
+              if (answers) outcome('graded')
+            } else if (node.action !== undefined && onAction !== undefined) {
+              // `ready` already guarantees this branch, but the narrow keeps
+              // the optional-action type honest.
+              const action = node.action
+              const payload = {
+                type: 'submit',
+                answers: collectedAnswers,
+                ...(Object.keys(filledFields).length > 0 ? { fields: filledFields } : {}),
+                total,
+                answered,
               }
-            } : undefined}
-          >
-            {renderInline(node.label, false)}
-          </button>
-          {total > 0 && <span className={css.submitHint} aria-live="polite">{t('block.selectedCount', { answered, total })}</span>}
-        </div>
+              delivery.dispatch(() => onAction(action, payload))
+            }
+          } : undefined}
+        >
+          {renderInline(node.label, false)}
+        </button>
+        {delivery.sending ? (
+          <span className={css.submitStatus} role="status" aria-live="polite">{t('block.action.sending')}</span>
+        ) : delivery.phase === 'sent' ? (
+          <span className={css.submitSent} role="status" aria-live="polite">{t('block.action.submitted')}</span>
+        ) : total > 0 ? (
+          <span className={css.submitHint} aria-live="polite">{t('block.selectedCount', { answered, total })}</span>
+        ) : null}
+      </div>
+      {errorMessage !== null && (
+        <ErrorNotice message={errorMessage} retry={delivery.canRetry ? delivery.retry : undefined} />
       )}
-    </>
+    </div>
   )
 }
 
-/** Switch: toggle with local state. */
-export function SwitchNode({ node, onAction }: { node: GenuiSwitch; onAction?: GenuiBlockProps['onAction'] }) {
-  const [on, setOn] = useState(node.checked === true)
+/** Switch: toggle with local state; when `id` is set, syncs `'true'`/`'false'` into shared block fields. */
+export function SwitchNode({ node, onAction, answers }: {
+  node: GenuiSwitch
+  onAction?: GenuiBlockProps['onAction']
+  answers?: AnswersState | undefined
+}) {
+  const id = node.id
+  const restored = id !== undefined && answers?.fields !== undefined && Object.hasOwn(answers.fields, id)
+    ? answers.fields[id]
+    : undefined
+  const initial = restored === 'true' ? true : restored === 'false' ? false : node.checked === true
+  const [localOn, setLocalOn] = useState(initial)
+  const on = id !== undefined && answers !== undefined && Object.hasOwn(answers.fields, id)
+    ? answers.fields[id] === 'true'
+    : localOn
   const action = node.action
+  const mounted = useRef(false)
+  useEffect(() => {
+    if (mounted.current) return
+    mounted.current = true
+    if (id !== undefined && restored === undefined) answers?.setField(id, initial ? 'true' : 'false')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   return (
     <label className={css.switchRow}>
       <span className={css.switchLabel}>{renderInline(node.label, false)}</span>
@@ -259,8 +309,11 @@ export function SwitchNode({ node, onAction }: { node: GenuiSwitch; onAction?: G
         className={`${css.switch} ${on ? css.switchOn : ''}`}
         onClick={() => {
           const next = !on
-          setOn(next)
-          if (action !== undefined && onAction !== undefined) onAction(action, { type: 'switch', checked: next })
+          setLocalOn(next)
+          if (id !== undefined) answers?.setField(id, next ? 'true' : 'false')
+          if (action !== undefined && onAction !== undefined) {
+            onAction(action, { type: 'switch', checked: next, ...(id !== undefined ? { id } : {}) })
+          }
         }}
       >
         <span className={css.switchKnob} />
@@ -286,8 +339,9 @@ export function SliderNode({ node, onAction, answers }: {
   const restored = id !== undefined && answers?.fields !== undefined && Object.hasOwn(answers.fields, id)
     ? Number(answers!.fields[id]!)
     : NaN
-  const initial = Number.isFinite(restored) ? restored : node.value ?? node.min ?? 0
-  const [value, setValue] = useState<number>(initial)
+  const initial = normalizeSlider(node, restored)
+  const [local, setValue] = useState<number>(initial)
+  const value = id !== undefined && answers ? initial : normalizeSlider(node, local)
   const mounted = useRef(false)
   useEffect(() => {
     if (mounted.current) return
@@ -388,7 +442,8 @@ export function SelectNode({ node, onAction, answers }: {
     : node.selected !== undefined && options[node.selected] !== undefined
       ? options[node.selected]!
       : null
-  const [value, setValue] = useState<string | null>(defaultValue)
+  const [local, setValue] = useState<string | null>(defaultValue)
+  const value = id !== undefined && answers ? defaultValue : local !== null && options.includes(local) ? local : defaultValue
   // Field invariant: a spec-provided default registers at mount.
   const mounted = useRef(false)
   useEffect(() => {

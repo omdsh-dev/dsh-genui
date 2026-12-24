@@ -10,7 +10,8 @@ import type { GenuiPortabilityReport, GenuiStandaloneAsset } from './types.ts'
 const ASSET_ORDER: GenuiStandaloneAsset[] = ['mermaid', 'three', 'echarts-core', 'echarts-full', 'icons', 'maplibre']
 
 /** 递归收集当前节点树依赖的引擎和媒体信息。 */
-function scan(items: unknown[], report: GenuiPortabilityReport, assets: Set<GenuiStandaloneAsset>): void {
+function scan(items: unknown[], report: GenuiPortabilityReport, assets: Set<GenuiStandaloneAsset>, depth = 0): void {
+  if (depth > GENUI_LIMITS.maxDepth) return
   for (const item of items) {
     if (typeof item !== 'object' || item === null || !('type' in item) || typeof item.type !== 'string') continue
     const node = item as GenuiNode & Record<string, unknown>
@@ -26,15 +27,46 @@ function scan(items: unknown[], report: GenuiPortabilityReport, assets: Set<Genu
     if (node.type === 'icon' && typeof node.name === 'string' && ICONS[node.name] === undefined) assets.add('icons')
     if (typeof node.action === 'string' || node.type === 'entity-card' && Array.isArray(node.actions) && node.actions.some(action => typeof action.action === 'string')
       || node.type === 'submit' && (typeof node.action === 'string' || typeof node.resetAction === 'string')) report.hasModelActions = true
-    if (Array.isArray(node.items) && node.type !== 'image-group') {
-      if (node.type === 'carousel') scan(node.items.slice(0, GENUI_LIMITS.maxCarouselItems), report, assets)
-      else if (node.type === 'list') scan(node.items.filter(child => typeof child === 'object' && child !== null && 'type' in child) as unknown[], report, assets)
-      else if (node.type === 'accordion') {
-        for (const section of node.items) if (typeof section === 'object' && section !== null && 'items' in section && Array.isArray(section.items)) scan(section.items, report, assets)
-      } else scan(node.items, report, assets)
+    if (depth >= GENUI_LIMITS.maxDepth) continue
+    switch (node.type) {
+      case 'row':
+      case 'col':
+      case 'grid':
+      case 'card':
+        if (Array.isArray(node.items)) scan(node.items, report, assets, depth + 1)
+        break
+      case 'carousel':
+        if (Array.isArray(node.items)) scan(node.items.slice(0, GENUI_LIMITS.maxCarouselItems), report, assets, depth + 1)
+        break
+      case 'list':
+        if (Array.isArray(node.items)) {
+          scan(node.items.filter(child => typeof child === 'object' && child !== null && 'type' in child) as unknown[], report, assets, depth + 1)
+        }
+        break
+      case 'accordion':
+        if (Array.isArray(node.items)) {
+          for (const section of node.items) {
+            if (typeof section === 'object' && section !== null && 'items' in section && Array.isArray(section.items)) {
+              scan(section.items, report, assets, depth + 1)
+            }
+          }
+        }
+        break
+      case 'tabs':
+        if (Array.isArray(node.tabs)) {
+          for (const tab of node.tabs) {
+            if (typeof tab === 'object' && tab !== null && 'items' in tab && Array.isArray(tab.items)) {
+              scan(tab.items, report, assets, depth + 1)
+            }
+          }
+        }
+        break
+      case 'table':
+        if (Array.isArray(node.details)) {
+          for (const row of node.details) if (Array.isArray(row)) scan(row, report, assets, depth + 1)
+        }
+        break
     }
-    if (Array.isArray(node.tabs)) for (const tab of node.tabs) if (typeof tab === 'object' && tab !== null && 'items' in tab && Array.isArray(tab.items)) scan(tab.items, report, assets)
-    if (node.type === 'table' && Array.isArray(node.details)) for (const row of node.details) if (Array.isArray(row)) scan(row, report, assets)
   }
 }
 

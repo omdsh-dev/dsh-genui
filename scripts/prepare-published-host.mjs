@@ -41,14 +41,25 @@ const manifestOverrides = Object.fromEntries(Object.entries(manifest.dependencie
 // Known pre-release hosts additionally pin their full Cordis/Cordis-adjacent
 // family, including packages the manifest prefix filter above does not match.
 const overrides = { ...manifestOverrides, ...HOST_DEPENDENCY_OVERRIDES[version] }
+const hostPackages = ['dsh', 'dsh-agent', 'dsh-subagent', 'dsh-llm', 'dsh-llm-replay'].map(name => `@deepseek-ai/${name}@${version}`)
+const manifestDshExceptions = Object.entries(manifest.dependencies ?? {})
+  .filter(([name]) => name.startsWith('@deepseek-ai/dsh'))
+  .map(([name]) => `${name}@${version}`)
+const overrideExceptions = Object.entries(overrides).map(([name, ver]) => `${name}@${ver}`)
+const preExceptions = mergeExactVersionExceptions([
+  ...overrideExceptions,
+  ...hostPackages,
+  ...manifestDshExceptions,
+  'playwright@1.61.1',
+])
 const root = await mkdtemp(join(tmpdir(), 'dsh-genui-published-host-'))
 await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'genui-published-host-acceptance', version: '0.0.0', private: true, type: 'module', packageManager: 'pnpm@11.7.0' }))
 await writeFile(join(root, 'pnpm-workspace.yaml'), stringify({ overrides, allowBuilds: {
   esbuild: true,
   [`@deepseek-ai/dsh-subprocess-local@${version}`]: true,
   '@google/genai': false, koffi: false, 'node-pty': false, protobufjs: false,
-} }))
-execFileSync('pnpm', ['add', '--save-exact', ...['dsh', 'dsh-agent', 'dsh-subagent', 'dsh-llm', 'dsh-llm-replay'].map(name => `@deepseek-ai/${name}@${version}`), 'playwright@1.61.1'], { cwd: root, stdio: 'inherit' })
+}, minimumReleaseAgeExclude: preExceptions }))
+execFileSync('pnpm', ['add', '--save-exact', ...hostPackages, 'playwright@1.61.1'], { cwd: root, stdio: 'inherit' })
 const policyFile = join(root, 'pnpm-workspace.yaml')
 const policy = parse(await readFile(policyFile, 'utf8'))
 policy.minimumReleaseAgeExclude = mergeExactVersionExceptions(policy.minimumReleaseAgeExclude ?? [])

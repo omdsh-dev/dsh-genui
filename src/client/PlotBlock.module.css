@@ -1,28 +1,11 @@
-/* PlotBlock: SVG function plot inside a genui block. Design system v2
-   (0.5.0): same token vocabulary as GenuiBlock.module.css — this root
-   carries its own copy because the plot can also mount standalone. */
+/* PlotBlock: SVG function plot inside a genui block. Inherits shared --dsl-g-*
+   tokens from the global tokens.module.css layer. */
 
 .block {
-  --dsl-g-radius-surface: 12px;
-  --dsl-g-radius-control: 8px;
-
-  --dsl-g-font-title: max(13px, calc(var(--dsh-content-font-size, 14px) * 0.764705882));
-  --dsl-g-font-meta: max(12px, calc(var(--dsh-content-font-size, 14px) * 0.705882353));
-  --dsl-g-font-data: max(11px, calc(var(--dsh-content-font-size, 14px) * 0.647058824));
-
-  --dsl-g-gap-md: 12px;
-  --dsl-g-gap-sm: 8px;
-  --dsl-g-gap-xs: 4px;
-
-  --dsl-g-border: var(--dsw-alias-border-l1, var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.12)));
-  --dsl-g-accent: var(--dsw-alias-state-business-primary, #4f8ef7);
-  --dsl-g-accent-soft: color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint), transparent);
-  --dsl-g-tint: 8%;
-  --dsl-g-tint-strong: 14%;
-  --dsl-g-font-mono: var(--ds-font-family-code, ui-monospace, 'SF Mono', monospace);
-
   padding: 14px 16px;
-  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-markdown-code-block));
+  container-type: inline-size;
+  min-width: 0;
+  background: var(--dsl-g-canvas);
   border: 1px solid var(--dsl-g-border);
   border-radius: var(--dsl-g-radius-surface);
   display: flex;
@@ -59,6 +42,7 @@
   stroke-width: 2;
   stroke-linejoin: round;
   stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
 }
 
 /* v2.9 draw shapes */
@@ -71,21 +55,28 @@
   stroke-width: 1;
 }
 
-.legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--dsl-g-gap-md);
-}
-
+/* The legend owns each series' readout. Reserve the numeric column so a
+   crosshair never moves the plot, the controls or the following message. */
+.footer { display: grid; gap: var(--dsl-g-gap-xs); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .legendItem {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
-  gap: var(--dsl-g-gap-xs);
   font-size: var(--dsl-g-font-meta);
   color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+.value {
+  flex: 0 0 10ch;
+  font: var(--dsl-g-font-data) var(--dsl-g-font-mono);
+  white-space: nowrap;
+  color: var(--dsw-alias-label-primary);
 }
 
 .legendSwatch {
+  margin-right: 6px;
+  flex: none;
   width: 10px;
   height: 3px;
   border-radius: 2px;
@@ -110,25 +101,37 @@
 /* The current x-domain only shows when it differs from the initial one, next
    to the way back. Without this, an accidental zoom left the reader with a
    domain nobody asked for and no visible affordance to restore it. */
-.plotTools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 0 0 4px; }
-.plotHint { font-size: max(12.5px, calc(var(--dsh-content-font-size, 14px) * 0.735294118)); color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+.plotTools { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.plotInfo {
+  display: grid;
+  align-items: center;
+  min-width: 0;
+  flex: 1 0 min(136px, 100%);
+  overflow-wrap: anywhere;
+}
+.plotHint, .readout { grid-area: 1 / 1; font-variant-numeric: tabular-nums; }
+.plotHint { font-size: var(--dsl-g-font-meta); line-height: 1.5; color: var(--dsl-g-ink-muted); }
+.touchHint { display: none; }
+@media (hover: none) and (pointer: coarse) {
+  .touchHint { display: inline; }
+  .mouseHint { display: none; }
+}
 .plotReset {
-  padding: 2px 9px;
-  border: 1px solid var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.12));
-  border-radius: 999px;
+  padding: 3px 0;
+  border: 0;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font-family: inherit;
-  font-size: max(12.5px, calc(var(--dsh-content-font-size, 14px) * 0.735294118));
+  font-size: var(--dsl-g-font-meta);
   cursor: pointer;
 }
-.plotReset:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-state-business-primary, #4f8ef7); }
+.plotReset:hover { color: var(--dsw-alias-label-primary); }
 .surface:active { cursor: grabbing; }
 
-.sliders { display: flex; flex-direction: column; gap: var(--dsl-g-gap-sm); }
+.sliders { border-top: 1px solid var(--dsl-g-border); padding-top: var(--dsl-g-gap-sm); display: flex; flex-direction: column; gap: var(--dsl-g-gap-sm); }
 .sliderRow { display: flex; align-items: center; gap: var(--dsl-g-gap-sm); font-size: var(--dsl-g-font-meta); }
-.sliderName { color: var(--dsw-alias-label-secondary); min-width: 90px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.slider { flex: 1; accent-color: var(--dsl-g-accent); height: 4px; cursor: pointer; }
+.sliderName { color: var(--dsw-alias-label-secondary); max-width: 38%; min-width: min(26%, 90px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.slider { flex: 1; min-width: 0; accent-color: var(--dsl-g-accent); height: 4px; cursor: pointer; }
 .sliderValue { color: var(--dsw-alias-label-primary); font-family: var(--dsl-g-font-mono); min-width: 34px; text-align: right; }
 
 /* ---------- animation bar ---------- */
@@ -157,16 +160,49 @@
 }
 .animFill { height: 100%; border-radius: 999px; background: var(--dsl-g-accent); }
 .resetBtn {
-  width: fit-content;
-  background: transparent;
-  border: 1px solid var(--dsl-g-border);
-  color: var(--dsw-alias-label-secondary);
-  border-radius: var(--dsl-g-radius-control);
-  padding: 6px 14px;
-  font-size: var(--dsl-g-font-title);
-  font-family: inherit;
+  font: inherit;
+  font-size: var(--dsl-g-font-meta);
+  padding: 3px 0;
+  background: none;
+  border: 0;
+  color: var(--dsl-g-ink-muted);
   cursor: pointer;
 }
-.resetBtn:hover { border-color: var(--dsl-g-accent); color: var(--dsl-g-accent); }
+.resetBtn:hover { color: var(--dsl-g-accent); }
 .slidersHead { display: flex; align-items: center; justify-content: space-between; }
-.slidersTitle { font-size: var(--dsl-g-font-meta); color: var(--dsw-alias-label-tertiary); }
+.slidersTitle { font-size: var(--dsl-g-font-meta); color: var(--dsl-g-ink-muted); }
+
+/* ---------- hover crosshair & coordinate readout ---------- */
+
+.crosshair {
+  stroke: var(--dsw-alias-label-tertiary);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+}
+
+.hoverDot {
+  stroke: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base, #17171a));
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.readout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-family: var(--dsl-g-font-mono);
+  font-size: var(--dsl-g-font-data);
+  color: var(--dsw-alias-label-primary);
+}
+
+/* A fixed SVG viewBox would scale the text below 8px in a message column. */
+@container (max-width: 400px) {
+  .surface .tick { font-size: calc(var(--dsl-g-font-data) * 1.35); }
+}
+@container (max-width: 310px) {
+  .surface .tick { font-size: calc(var(--dsl-g-font-data) * 1.55); }
+}
+
+[data-genui-card] .block { border: 0; background: transparent; padding: 0; }
+.surface:focus-visible { outline: 2px solid var(--dsl-g-ring); outline-offset: 2px; }

@@ -9,22 +9,26 @@
 import { loadGenuiAsset } from './asset-loader.ts'
 import type { Scene3DHandle } from './scene3d-core.ts'
 import type { GenuiScene3D } from './spec.ts'
+import type { Scene3DMountOptions } from './scene3d-core.ts'
+
+export type { Scene3DMountOptions }
 
 /** The engine surface registered by the three asset bundle. */
 interface ThreeAssetApi {
-  mountScene: (container: HTMLElement, scene: GenuiScene3D, options?: { ariaLabel?: string }) => Promise<Scene3DHandle>
+  mountScene: (container: HTMLElement, scene: GenuiScene3D, options?: Scene3DMountOptions) => Promise<Scene3DHandle>
 }
 
 /**
  * Mount a GenUI 3D scene into `container` (engine loaded on demand).
  * @param container - the DOM node to host the WebGL canvas.
  * @param scene - the declarative scene spec.
- * @returns a callable disposer handle with imperative camera controls.
+ * @param options - optional WebGL context loss/restore callbacks.
+ * @returns a disposer that removes the renderer and its context.
  */
 export async function mountScene(
   container: HTMLElement,
   scene: GenuiScene3D,
-  options?: { ariaLabel?: string },
+  options?: Scene3DMountOptions,
 ): Promise<Scene3DHandle> {
   const api = await loadGenuiAsset<ThreeAssetApi>('three')
   return api.mountScene(container, scene, options)

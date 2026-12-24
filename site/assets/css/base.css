@@ -58,12 +58,14 @@
 
   --ink: #0a0b0e;
   --ink-2: #505766;
-  --ink-3: #838c99;
+  --ink-3: #616a78;
   --line: rgba(15, 17, 21, 0.08);
   --line-strong: rgba(15, 17, 21, 0.16);
+  --line-control: rgba(15, 17, 21, 0.46);
 
   /* Brand & Ambient Studio Lighting */
   --accent: #4d6bfe;
+  --accent-text: #3451e6;
   --accent-soft: rgba(77, 107, 254, 0.09);
   --accent-line: rgba(77, 107, 254, 0.36);
   --accent-glow: rgba(77, 107, 254, 0.14);
@@ -85,7 +87,7 @@
   --hl-str: #0f6e61;
   --hl-num: #a14a06;
   --hl-bool: #6d28d9;
-  --hl-punc: #838c99;
+  --hl-punc: #616a78;
 
   /* transitions.dev motion tokens */
   --dur-micro: 80ms;
@@ -102,12 +104,15 @@
   --wrap: 1320px;
   --gutter: 24px;
 
-  --genui-bridge-line: var(--line-strong);
+  --genui-bridge-line: var(--line-control);
   --genui-bridge-surface: var(--bg-subtle);
   --genui-bridge-text: var(--ink-2);
   --genui-bridge-strong: var(--ink);
   --genui-bridge-text-3: var(--ink-3);
-  --genui-bridge-accent: var(--accent);
+  --genui-bridge-accent: var(--accent-text);
+  --genui-bridge-error-ink: #9a5b00;
+  --genui-bridge-error-bg: rgba(154, 91, 0, 0.08);
+  --genui-bridge-error-line: rgba(154, 91, 0, 0.35);
 }
 
 body[data-ds-dark-theme] {
@@ -123,11 +128,13 @@ body[data-ds-dark-theme] {
 
   --ink: #f5f7fa;
   --ink-2: #9aa2b0;
-  --ink-3: #5e6674;
+  --ink-3: #8b94a5;
   --line: rgba(255, 255, 255, 0.075);
   --line-strong: rgba(255, 255, 255, 0.15);
+  --line-control: rgba(255, 255, 255, 0.42);
 
   --accent: #7aaaff;
+  --accent-text: #7aaaff;
   --accent-soft: rgba(122, 170, 255, 0.14);
   --accent-line: rgba(122, 170, 255, 0.44);
   --accent-glow: rgba(122, 170, 255, 0.18);
@@ -147,7 +154,17 @@ body[data-ds-dark-theme] {
   --hl-str: #5eead4;
   --hl-num: #fdba74;
   --hl-bool: #c4b5fd;
-  --hl-punc: #5e6674;
+  --hl-punc: #8b94a5;
+
+  --genui-bridge-line: var(--line-control);
+  --genui-bridge-surface: var(--bg-subtle);
+  --genui-bridge-text: var(--ink-2);
+  --genui-bridge-strong: var(--ink);
+  --genui-bridge-text-3: var(--ink-3);
+  --genui-bridge-accent: var(--accent-text);
+  --genui-bridge-error-ink: #f0b866;
+  --genui-bridge-error-bg: rgba(240, 184, 102, 0.12);
+  --genui-bridge-error-line: rgba(240, 184, 102, 0.38);
 }
 
 *,
@@ -214,7 +231,7 @@ code {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-text);
   outline-offset: 2px;
 }
 
@@ -308,7 +325,7 @@ code {
   gap: 6px;
   height: 34px;
   padding: 0 14px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-control);
   border-radius: 999px;
   background: var(--surface);
   color: var(--ink);
@@ -376,7 +393,8 @@ code {
 }
 
 .t-tab:hover,
-.t-tab[aria-selected='true'] {
+.t-tab[aria-selected='true'],
+.t-tab[aria-current='location'] {
   color: var(--ink);
 }
 

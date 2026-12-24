@@ -8,8 +8,11 @@
  * value is sanitized by the guard before this component ever sees it.
  * @module @changfenhuang/dsh-genui/client/blocks/diagram
  */
+import { useCardResult } from '../../card-result.ts'
+import { ChartZoomButton, MermaidZoomDialog } from '../mermaid-zoom.tsx'
+import { exportSvgElementAsPng, exportSvgElementAsSvg } from '../chart-export.ts'
 import { renderInline } from '../../inline.ts'
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import css from '../../GenuiBlock.module.css'
 import type { GenuiDiagram } from '../../spec.ts'
 import type { AnswersState } from '../state.ts'
@@ -239,11 +242,12 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
   const palette = useMemo(() => resolvePalette(node.variant, node.theme), [node.variant, node.theme])
   const layout = useMemo(() => resolveLayout(node, buildParentMap(node.edges ?? [])), [node])
 
-  // figcaption gets its own id so aria-labelledby can point at the SVG <title>
-  // alone — sharing one id between the two renders duplicates ids in the DOM.
-  const titleId = `${uid}-title`
-  const captionId = `${uid}-caption`
-  const descId = `${uid}-desc`
+  const [zoomed, setZoomed] = useState(false)
+  const svgRef = useRef<SVGSVGElement>(null)
+  const outcome = useCardResult()
+  const exportDrawing = async (save: typeof exportSvgElementAsPng | typeof exportSvgElementAsSvg) => {
+    if (svgRef.current && await save(svgRef.current, node.title ?? node.kind)) outcome('export')
+  }
 
   // Complexity budget is enforced by the guard; belt-and-suspenders here.
   const nodes = layout.nodes.slice(0, GENUI_LIMITS.maxDiagramNodes)
@@ -283,7 +287,6 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
   }
 
   // Focal budget: accent on 1–2 nodes max; extra focal nodes downgrade to backend.
-  let focalSeen = 0
   const focalBudget = GENUI_LIMITS.maxDiagramFocal
 
   // Canvas: content bounds + editorial chrome (bottom legend strip).
@@ -300,15 +303,16 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
   const legendH = 24 + legendRows * LEGEND_ROW_H
   const canvasH = contentH + legendH + 12
 
-  return (
-    <figure className="genui-diagram" data-genui-diagram>
-      {node.title !== undefined && (
-        <figcaption id={captionId} style={{ fontFamily: 'inherit', fontSize: 'var(--dsl-g-font-h3)', fontWeight: 600, lineHeight: 1.4, marginBottom: 10, color: palette.ink }}>
-          {renderInline(node.title)}
-        </figcaption>
-      )}
+  // The preview has its own marker and label IDs. Only the inline drawing
+  // participates in form selection, so dragging the preview never edits it.
+  function draw(uid: string, preview: boolean) {
+    let focalSeen = 0
+    const titleId = `${uid}-title`
+    const descId = `${uid}-desc`
+    return (
       <svg
-        role="group"
+        ref={preview ? undefined : svgRef}
+        role={preview ? 'img' : 'group'}
         aria-labelledby={titleId}
         aria-describedby={descId}
         width={layout.width}
@@ -316,14 +320,15 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
         style={{
           display: 'block',
           margin: '0 auto',
+          boxSizing: 'border-box',
           maxWidth: '100%',
-          height: 'auto',
+          height: preview ? '100%' : 'auto',
           background: palette.paper,
           /* Match the card surface the diagram sits next to: same radius, same
              hairline. A full-bleed square slab read as an image pasted into the
              answer rather than a component of it. */
-          borderRadius: 'var(--dsl-g-radius-surface)',
-          border: '1px solid var(--dsl-g-border)',
+          borderRadius: preview ? undefined : 'var(--dsl-g-radius-surface)',
+          border: preview ? undefined : '1px solid var(--dsl-g-border)',
         }}
       >
         <title id={titleId}>{node.title ?? node.kind}</title>
@@ -354,6 +359,7 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
             const { content, truncated } = renderNodeBox(
               l.box, l.node.label, l.node.sub, effectiveType, l.node.tag, selected === l.node.id, palette, nodeDescId,
             )
+            if (preview) return <g key={l.node.id}>{content}</g>
             return (
               <g
                 key={l.node.id}
@@ -376,6 +382,31 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
           {renderLegend(palette, legendItems, layout.width, legendCols)}
         </g>
       </svg>
+    )
+  }
+
+  const zoom = <ChartZoomButton onClick={() => setZoomed(true)} />
+  return (
+    <figure className="genui-diagram" data-genui-diagram style={{ margin: 0, minWidth: 0 }}>
+      {node.title !== undefined && (
+        <figcaption className={css.echartTitle} style={{ fontSize: 'var(--dsl-g-font-h3)', lineHeight: 1.4, marginBottom: 10, color: palette.ink }}>
+          <span>{renderInline(node.title)}</span>
+          {zoom}
+        </figcaption>
+      )}
+      {draw(uid, false)}
+      {node.title === undefined && <div style={{ textAlign: 'end' }}>{zoom}</div>}
+      {zoomed && (
+        <MermaidZoomDialog
+          open
+          title={node.title ?? t('block.chartZoomTitle')}
+          onClose={() => setZoomed(false)}
+          onExportSvg={() => exportDrawing(exportSvgElementAsSvg)}
+          onExportPng={() => exportDrawing(exportSvgElementAsPng)}
+        >
+          {draw(`${uid}-preview`, true)}
+        </MermaidZoomDialog>
+      )}
       {selectedNode !== undefined && (
         <section className={css.diagramDetails} aria-live="polite">
           <span className={css.diagramDetailsHeading}>{t('dgm.details')}</span>

@@ -85,6 +85,21 @@ try {
   await command('Page.navigate', { url: `http://127.0.0.1:${address.port}/tests/browser/interaction-state.html` })
   await waitFor('Boolean(window.genuiInteraction)', 'fixture load')
 
+  // Inactive when branches must not add vertical space between visible rows.
+  const choice = { type: 'choices', group: 'rollout', items: [{ label: 'A' }, { label: 'B' }] }
+  const details = ['A', 'B'].map(value => ({ type: 'text', content: value, when: { field: 'rollout', op: 'eq', value } }))
+  await mount([choice, ...details])
+  const rowHeight = () => evaluate("document.querySelector('[data-genui]').getBoundingClientRect().height")
+  const initial = await rowHeight()
+  await mount([choice])
+  assert.equal(initial, await rowHeight(), 'Unselected alternatives leave no blank rows')
+  await mount([choice, ...details])
+  await evaluate("document.querySelectorAll('input[type=radio]')[0].click()")
+  const first = await rowHeight()
+  await evaluate("document.querySelectorAll('input[type=radio]')[1].click()")
+  assert.ok(first > initial)
+  assert.equal(first, await rowHeight(), 'Switching equivalent alternatives keeps the same height')
+
   await mount([
     { type: 'input', id: 'name', label: 'Name', action: 'saveName' },
     { type: 'popover', label: 'Hover info', content: 'Details', trigger: 'hover' },
@@ -137,12 +152,50 @@ try {
   await send()
   assert.deepEqual(await evaluate('window.genuiInteraction.events[0].payload.fields'), { date: '2026-10-30' })
 
+  await evaluate("document.getElementById('root').style.width = '320px'")
+  const tabs = labels => ({ type: 'tabs', tabs: labels.map(label => ({ label, items: [{ type: 'text', content: label }] })) })
+  const visibleTabs = `(() => {
+    const list = document.querySelector('[role=tablist]')
+    const frame = list.parentElement.getBoundingClientRect()
+    const rects = [...list.children].map(tab => tab.getBoundingClientRect())
+    const visible = rects.filter(r => r.right > frame.left + 1 && r.left < frame.right - 1)
+    return rects.every(r => r.top === rects[0].top) && visible.every(r => r.left >= frame.left - 1 && r.right <= frame.right + 1)
+      ? visible.length : 0
+  })()`
+  await mount([tabs(['Info', 'Plans', 'Files', 'Fees', 'Next'])])
+  assert.equal(await evaluate(visibleTabs), 5, 'Five short tabs must be reachable in one row')
+  await mount([tabs(['Project overview', 'Growth forecast', 'Pending reviews', 'New applications', 'Monthly income', 'Recent changes'])])
+  const count = await evaluate(visibleTabs)
+  assert.ok(count > 0 && count < 6, 'Overflow must show whole tabs')
+  await evaluate("document.querySelector('[role=tab]').focus()")
+  for (const type of ['keyDown', 'keyUp']) await command('Input.dispatchKeyEvent', { type, key: 'End', code: 'End', windowsVirtualKeyCode: 35 })
+  await waitFor(`document.activeElement.matches('[role=tab]:last-child[aria-selected=true]') &&
+    document.activeElement.getBoundingClientRect().right <= document.querySelector('[role=tablist]').parentElement.getBoundingClientRect().right + 1`, 'last tab visible after End')
+  assert.equal(await evaluate(visibleTabs), count, 'Paging must not cut labels at either edge')
+
+  await mount([{ type: 'plot', xMin: -6, xMax: 6, yMin: -2, yMax: 2, series: [
+    { expr: 'a*sin(x)', params: [{ name: 'a', min: 0, max: 2, step: 0.1, value: 1 }] }, { expr: 'cos(x)' },
+  ] }])
+  const curve = await evaluate(`(() => {
+    const svg = document.querySelector('[data-genui-plot] > svg')
+    const r = svg.getBoundingClientRect()
+    const hint = document.getElementById(svg.getAttribute('aria-describedby'))
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2, below: hint.getBoundingClientRect().top >= r.bottom }
+  })()`)
+  assert.ok(curve.below, 'Zoom instructions must sit below the drawing')
+  const sliderY = () => evaluate("document.querySelector('[data-genui-plot] input[type=range]').getBoundingClientRect().top")
+  const beforeHover = await sliderY()
+  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', x: curve.x, y: curve.y })
+  await waitFor("Boolean(document.querySelector('[data-genui-plot-readout]'))", 'plot readout')
+  assert.equal(await sliderY(), beforeHover, 'Reading a curve must not move the parameter controls')
+  await evaluate("document.getElementById('root').style.width = ''")
+
   // A sandboxed drawing must execute its own script and deliver its height
   // through both frames, independently of any host's Markdown renderer.
   await mount([{ type: 'visual', html: '<div id="drawing"></div><script>document.getElementById("drawing").style.height = "74px"</script>' }])
   await waitFor(`document.querySelector('[data-genui-visual] > iframe')?.style.height === '74px'`, 'sandboxed drawing signaled its rendered height')
   assert.deepEqual(errors, [], 'Browser runtime errors')
-  await writeFile(join(out, 'result.json'), JSON.stringify({ passed: true, cases: ['hover focus and no action', 'click focus', 'Escape and close', 'disabled portal removal', 'editor and date prototype keys', 'year zero', 'expanded date bounds', 'sandboxed drawing height'] }, null, 2) + '\n')
+  await writeFile(join(out, 'result.json'), JSON.stringify({ passed: true, cases: ['hover focus and no action', 'click focus', 'Escape and close', 'disabled portal removal', 'editor and date prototype keys', 'year zero', 'expanded date bounds', 'single-row tabs', 'keyboard paging', 'plot hints and stable readout', 'sandboxed drawing height'] }, null, 2) + '\n')
   console.log('Chromium interaction state checks passed')
 } finally {
   socket?.close()

@@ -59,12 +59,13 @@ interface Case {
 
 const cases: Case[] = [
   {
-    name: 'issue326 data table, default',
+    name: 'issue326 data table, nowrap',
     width: 818,
     node: {
       type: 'table',
       columns: ['店铺', '商品', '编码', '单价', '库存', '备注'],
       rows: ISSUE_326_ROWS,
+      wrap: false,
     },
   },
   {
@@ -74,16 +75,16 @@ const cases: Case[] = [
       type: 'table',
       columns: ['店铺', '商品', '编码', '单价', '库存', '备注'],
       rows: ISSUE_326_ROWS,
-      wrap: true,
     },
   },
   {
-    name: 'prose table, default',
+    name: 'prose table, nowrap',
     width: 640,
     node: {
       type: 'table',
       columns: ['实测样本', 'A 级（机械改）', 'B 级（结构改）'],
       rows: PROSE_ROWS,
+      wrap: false,
     },
   },
   {
@@ -93,7 +94,6 @@ const cases: Case[] = [
       type: 'table',
       columns: ['实测样本', 'A 级（机械改）', 'B 级（结构改）'],
       rows: PROSE_ROWS,
-      wrap: true,
     },
   },
   { name: 'long token, wrap', width: 400, node: {

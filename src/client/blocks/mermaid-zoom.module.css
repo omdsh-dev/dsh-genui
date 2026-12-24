@@ -75,12 +75,13 @@
 }
 
 .opener:focus-visible {
-  outline: 2px solid var(--dsl-g-accent);
-  outline-offset: 3px;
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+  outline-offset: var(--dsl-g-ring-offset, 2px);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff);
 }
 
 .expand {
-  font-size: 15px;
+  font-size: var(--dsl-g-font-body, 14.5px);
   line-height: 1;
   pointer-events: none;
 }
@@ -101,7 +102,7 @@
   border-radius: var(--dsl-g-radius-surface, 12px);
   background: var(--dsw-alias-bg-layer-2, var(--dsl-g-surface));
   color: var(--dsw-alias-label-primary, inherit);
-  box-shadow: var(--dsl-g-shadow-card);
+  box-shadow: var(--dsl-g-shadow-overlay, var(--dsl-g-shadow-card));
 }
 
 /* showModal() 让页面 inert，但滚动链仍会穿过对话框；contain 封住这一侧。
@@ -131,7 +132,14 @@
   box-shadow: none;
 }
 
+.shell {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 34px - 2 * var(--dsl-g-gap-md, 12px));
+}
+
 .shell.fullscreen {
+  max-height: none;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -166,6 +174,7 @@
 }
 
 .head {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -176,6 +185,9 @@
 .title {
   margin: 0;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--dsl-g-font-h3, 16px);
   font-weight: 600;
   line-height: 1.4;
@@ -186,8 +198,26 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--dsl-g-gap-xs, 4px);
-  flex-shrink: 0;
+  flex: none;
+  max-width: 100%;
 }
+
+/* Give the optional pan/zoom controls their own space. Opening them must
+   never push the close button off screen or cover the chart. */
+.shell .head:has(details[open]) {
+  padding-bottom: 36px;
+}
+.tools > details[open] { flex: none; }
+.tools [role="toolbar"] {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 4px;
+  justify-content: safe center;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.tools [role="toolbar"] button { flex: none; }
+.fullscreenIcon { display: none; }
 
 .tool,
 .close {
@@ -202,7 +232,7 @@
   background: transparent;
   color: var(--dsw-alias-label-secondary, inherit);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--dsl-g-font-title, 13.5px);
   line-height: 1;
   cursor: pointer;
 }
@@ -213,6 +243,11 @@
   color: var(--dsw-alias-label-primary);
 }
 
+.tool:not(:disabled):active,
+.close:active {
+  transform: var(--dsl-g-active-press, translateY(1px));
+}
+
 .tool:disabled {
   opacity: .45;
   cursor: not-allowed;
@@ -220,17 +255,30 @@
 
 .tool:focus-visible,
 .close:focus-visible {
-  outline: 2px solid var(--dsl-g-accent);
-  outline-offset: 2px;
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+  outline-offset: var(--dsl-g-ring-offset, 2px);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff);
 }
 
 .close {
-  font-size: 16px;
+  font-size: var(--dsl-g-font-h3, 16px);
+}
+
+@media (max-width: 520px) {
+  .head { gap: 4px; }
+  .tool, .close {
+    padding-inline: 4px;
+    border-color: transparent;
+  }
+  .tool:hover, .close:hover { background: var(--dsl-g-hover); }
+  .fullscreenLabel { display: none; }
+  .fullscreenIcon { display: block; }
 }
 
 /* 舞台吃掉指针与滚轮，缩放只作用在 surface 的 transform 上。 */
 .stage {
   position: relative;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -284,4 +332,67 @@
   color: var(--dsw-alias-label-tertiary, inherit);
   font-size: var(--dsl-g-font-meta, 12.5px);
   text-align: center;
+}
+
+.chartBox {
+  position: relative;
+}
+
+.chartActions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.chartActionBtn {
+  align-self: flex-end;
+  flex: none;
+  padding: 0;
+  border-radius: 6px;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, CanvasText);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.chartActionBtn:hover {
+  background: var(--dsl-g-hover);
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+.chartActionBtn:focus-visible {
+  outline: 2px solid var(--dsl-g-accent);
+  outline-offset: 2px;
+}
+
+.surface :global(img) {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+/* Percentage-width charts have no intrinsic width for a shrink-to-fit stage. */
+.surface:has(> [data-genui-chart]),
+.surface:has(> img) {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 16px;
+}
+
+.surface > [data-genui-chart] {
+  width: 100%;
+  min-width: 0;
+}
+
+.surface [data-genui-line] > svg {
+  width: 100%;
+  height: auto;
 }

@@ -33,7 +33,7 @@ describe('WAI-ARIA keyboard primitives, form labeling & native chart a11y', () =
     fireEvent.keyDown(trigger, { key: 'ArrowDown' })
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     const items = screen.getAllByRole('menuitem')
-    expect(items).toHaveLength(2)
+    expect(items.map(item => item.textContent)).toEqual([t('artifact.saveTool'), t('artifact.exportHtml'), t('artifact.exportJson')])
     expect(document.activeElement).toBe(items[0])
 
     const menu = screen.getByRole('menu')
@@ -44,7 +44,7 @@ describe('WAI-ARIA keyboard primitives, form labeling & native chart a11y', () =
     expect(document.activeElement).toBe(items[0])
 
     fireEvent.keyDown(menu, { key: 'End' })
-    expect(document.activeElement).toBe(items[1])
+    expect(document.activeElement).toBe(items.at(-1))
 
     fireEvent.keyDown(menu, { key: 'Escape' })
     expect(screen.queryByRole('menu')).toBeNull()
@@ -245,7 +245,7 @@ describe('Persistent live status, controllable toast stack & focus retention', (
 })
 
 describe('Accessible panel splitter and shared ViewportControls', () => {
-  it('supports keyboard stepping and single-pointer height step buttons on GenuiPanel', () => {
+  it('supports keyboard stepping on the single resize handle on GenuiPanel', () => {
     setLocalPanel('a11y-panel-test', { items: [{ type: 'text', content: 'Body' }] }, 'Demo Panel')
     requestPanelExpand('a11y-panel-test')
     render(<GenuiPanel sessionId="a11y-panel-test" />)
@@ -264,9 +264,9 @@ describe('Accessible panel splitter and shared ViewportControls', () => {
     fireEvent.keyDown(sep, { key: 'End' })
     expect(Number(sep.getAttribute('aria-valuenow'))).toBe(Number(sep.getAttribute('aria-valuemax')))
 
-    const decrease = screen.getByRole('button', { name: t('panel.resize.decrease') })
+    expect(screen.queryByRole('button', { name: t('panel.resize.decrease') })).toBeNull()
     const beforeDec = Number(sep.getAttribute('aria-valuenow'))
-    fireEvent.click(decrease)
+    fireEvent.keyDown(sep, { key: 'ArrowDown' })
     expect(Number(sep.getAttribute('aria-valuenow'))).toBeLessThan(beforeDec)
   })
 

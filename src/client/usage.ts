@@ -1,4 +1,5 @@
 /** Active only in the DSH browser entry. Only owner sessions can submit counts. */
+import { extractActionError, type GenuiActionResult } from './action-context.ts'
 import { CLIENT_METRICS, USAGE_PATH, type UsageStatus } from '../shared/usage.ts'
 import { fingerprint } from './interaction-store.ts'
 import type { GenuiSpec } from './spec.ts'
@@ -34,8 +35,11 @@ export function trackCard(surface: 'inline' | 'tool' | 'sidechat', key: string, 
 }
 
 const controls = 'button,a[href],input:not([type=hidden]),select,textarea,summary,[contenteditable=true],[role=button],[role=checkbox],[role=slider],[role=tab],[role=switch],[role=radio],[role=option]'
-const usable = (el: Element) => !el.closest('[data-genui-export],[hidden],[inert],[aria-hidden=true],[aria-disabled=true],:disabled') &&
-  !['hidden', 'collapse'].includes(getComputedStyle(el).visibility) && getComputedStyle(el).pointerEvents !== 'none'
+const usable = (el: Element) => {
+  if (el.closest('[data-genui-export],[hidden],[inert],[aria-hidden=true],[aria-disabled=true],:disabled')) return false
+  const style = getComputedStyle(el)
+  return !['hidden', 'collapse'].includes(style.visibility) && style.pointerEvents !== 'none'
+}
 
 // Only a hashed card key is retained in page memory. Each observation is
 // matched on the same card and UTC day, not by joining unrelated daily totals.
@@ -70,12 +74,28 @@ export function observeCard(node: Element, key: string, streamed = false) {
   const visible = new Set<Element>()
   const watched = new Set<Element>()
   let done = false
+  let recordedVisible = false
+  const stop = () => {
+    if (done) return
+    done = true
+    observer.disconnect()
+    changes.disconnect()
+    document.removeEventListener('visibilitychange', check)
+    visible.clear()
+    watched.clear()
+  }
   const check = () => {
     if (done || !record || document.hidden) return
-    if (visible.has(node) && getComputedStyle(node).visibility === 'visible') effect(key, streamed, 'visible')
+    if (!recordedVisible && visible.has(node) && getComputedStyle(node).visibility === 'visible') {
+      effect(key, streamed, 'visible')
+      recordedVisible = true
+      observer.unobserve(node)
+      visible.delete(node)
+    }
     for (const el of visible) {
       if (el !== node && node.contains(el) && usable(el)) {
         effect(key, streamed, 'actionable')
+        stop()
         break
       }
     }
@@ -105,33 +125,40 @@ export function observeCard(node: Element, key: string, streamed = false) {
   const changes = new MutationObserver(refresh)
   observer.observe(node)
   refresh()
-  changes.observe(node, { childList: true, subtree: true, attributes: true,
-    attributeFilter: ['disabled', 'hidden', 'aria-disabled', 'aria-hidden', 'inert', 'role', 'href', 'type'] })
-  document.addEventListener('visibilitychange', check)
-  return () => {
-    done = true
-    observer.disconnect()
-    changes.disconnect()
-    document.removeEventListener('visibilitychange', check)
+  if (!done) {
+    changes.observe(node, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ['disabled', 'hidden', 'aria-disabled', 'aria-hidden', 'inert', 'role', 'href', 'type'] })
+    document.addEventListener('visibilitychange', check)
   }
+  return stop
 }
 
-export function trackSend(surface: 'inline' | 'sidechat' | 'panel', send?: () => Promise<void>, form = false): void {
+export function trackSend(surface: 'inline' | 'sidechat' | 'panel', send?: () => Promise<void>, form = false): Promise<GenuiActionResult> {
   track('action.' + surface)
-  const result = (kind: 'sent' | 'failed' | 'unavailable') => {
+  const recordOutcome = (kind: 'sent' | 'failed' | 'unavailable') => {
     track('action.' + kind)
     if (form) track('outcome.form_' + kind)
   }
-  if (!send) return result('unavailable')
+  if (!send) {
+    recordOutcome('unavailable')
+    return Promise.resolve({ status: 'unavailable' })
+  }
   const start = Date.now()
-  const failed = () => result('failed')
+  const onFailed = (err: unknown): GenuiActionResult => {
+    recordOutcome('failed')
+    const error = extractActionError(err)
+    return error === undefined ? { status: 'failed' } : { status: 'failed', error }
+  }
   try {
-    void send().then(() => {
-      result('sent')
+    return Promise.resolve(send()).then((): GenuiActionResult => {
+      recordOutcome('sent')
       const ms = Date.now() - start
       track(ms < 250 ? 'action.lt250ms' : ms < 1000 ? 'action.lt1s' : ms < 5000 ? 'action.lt5s' : 'action.gte5s')
-    }, failed)
-  } catch { failed() }
+      return { status: 'sent' }
+    }, onFailed)
+  } catch (err) {
+    return Promise.resolve(onFailed(err))
+  }
 }
 
 function makeId(): string {
