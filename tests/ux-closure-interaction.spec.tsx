@@ -30,7 +30,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('Solution 1: social post one-click copy', () => {
+describe('social post one-click copy', () => {
   it('copies individual X post and full X thread cleanly', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
@@ -82,23 +82,13 @@ describe('Solution 1: social post one-click copy', () => {
   })
 })
 
-describe('Solution 1: unified zoom and SVG/PNG export across diagram & chart', () => {
-  it('renders zoom trigger and export buttons for diagram and chart nodes', () => {
+describe('chart zoom and SVG/PNG export', () => {
+  it('offers SVG/PNG inside the chart dialog, outside the data area', () => {
     const spec: GenuiSpec = {
       items: [
         {
-          type: 'diagram',
-          kind: 'flowchart',
-          title: 'Service Flow',
-          nodes: [
-            { id: 'a', label: 'Client', x: 10, y: 10, w: 100, h: 40 },
-            { id: 'b', label: 'Server', x: 160, y: 10, w: 100, h: 40 },
-          ],
-          edges: [{ from: 'a', to: 'b' }],
-        },
-        {
           type: 'chart',
-          kind: 'bar',
+          kind: 'line',
           title: 'Monthly Revenue',
           data: [
             { label: 'Jan', value: 120 },
@@ -110,7 +100,8 @@ describe('Solution 1: unified zoom and SVG/PNG export across diagram & chart', (
 
     const { container } = render(<GenuiBlock spec={spec} />)
     const zoomButtons = container.querySelectorAll('button[aria-label="放大查看图表"]')
-    expect(zoomButtons.length).toBe(2)
+    expect(zoomButtons.length).toBe(1)
+    expect(screen.queryByRole('button', { name: '导出 SVG' })).toBeNull()
 
     fireEvent.click(zoomButtons[0]!)
     expect(screen.getAllByRole('button', { name: '导出 SVG' }).length).toBeGreaterThanOrEqual(1)
@@ -135,7 +126,7 @@ describe('Solution 1: unified zoom and SVG/PNG export across diagram & chart', (
   })
 })
 
-describe('Solution 1: multi-quiz wrong-answer summary & AI explain', () => {
+describe('multi-quiz wrong-answer summary & AI explain', () => {
   const twoQuizSpec: GenuiSpec = {
     title: 'System Design Check',
     items: [
@@ -168,12 +159,10 @@ describe('Solution 1: multi-quiz wrong-answer summary & AI explain', () => {
       </GenuiActionContext.Provider>,
     )
 
-    // Answer Q1 wrong (403) and Q2 right (Hash Table)
     fireEvent.click(screen.getByText('403'))
-    fireEvent.click(screen.getByText('Hash Table'))
-
-    // Multi-quiz summary bar appears with explain-all button
-    const explainAll = screen.getByRole('button', { name: '让 AI 讲解 1 道错题' })
+    expect(screen.getAllByRole('button', { name: /让 AI 讲解/ })).toHaveLength(1)
+    fireEvent.click(screen.getByText('Linked List'))
+    const explainAll = screen.getByRole('button', { name: '让 AI 讲解 2 道错题' })
     fireEvent.click(explainAll)
     expect(onAction).toHaveBeenCalledTimes(1)
     expect(onAction).toHaveBeenCalledWith('explain_wrong_answers', expect.objectContaining({
@@ -184,6 +173,7 @@ describe('Solution 1: multi-quiz wrong-answer summary & AI explain', () => {
           answer: '403',
           correctAnswer: '429',
         }),
+        expect.objectContaining({ answer: 'Linked List', correctAnswer: 'Hash Table' }),
       ],
     }))
 
@@ -238,7 +228,7 @@ describe('Solution 1: file-based visual offline HTML inlining', () => {
     expect(fetchMock).toHaveBeenCalledWith('http://localhost:3000/ok.html', expect.objectContaining({ credentials: 'same-origin' }))
 
     // Verify standalone HTML escapes </script> inside #genui-visuals
-    const artifact = createGenuiArtifact(spec)
+    const artifact = createGenuiArtifact({ items: [{ type: 'visual', title: 'Local OK', html: '<p>Inline</p>' }] })
     const bundles = new Map<string, Uint8Array>([
       ['standalone-runtime.js', new TextEncoder().encode('/* stub */')],
       ['standalone-runtime.css', new TextEncoder().encode('')],

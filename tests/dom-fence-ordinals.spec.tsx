@@ -177,7 +177,9 @@ it('keeps global ordinals and row order correct after history insertion, removal
   } finally { dispose() }
 })
 
-it('recomputes settled membership and preserves identity-less streaming renders', async () => {
+it('counts streaming dsh-ui fences in DOM order while preserving identity-less streaming renders', async () => {
+  // 新规则：流式 dsh-ui 围栏按 DOM 顺序计入文档序号，确保流式结束时不发生序号跳变与子树重挂；
+  // 同时流式期渲染仍保持无 source（不提前发布面板、不写入持久化状态）。
   const first = fixture(1, true)
   const active = fixture(2)
   document.body.append(first.row, active.row)
@@ -185,14 +187,35 @@ it('recomputes settled membership and preserves identity-less streaming renders'
   const render = vi.spyOn(fenceRender, 'renderResolvedFenceNode')
   const dispose = installDomFenceRenderer(context().ctx, () => {})
   try {
-    await until(() => source()?.id === 'dom:unknown:1')
+    await until(() => source()?.id === 'dom:unknown:2')
     expect(render.mock.calls.find(([raw]) => raw === first.code.textContent)?.[2]?.source).toBeUndefined()
     first.row.removeAttribute('data-streaming')
     active.code.firstChild!.textContent += ' '
     await until(() => source()?.id === 'dom:unknown:2')
-    first.row.dataset.streaming = ''
-    active.code.firstChild!.textContent += ' '
-    await until(() => source()?.id === 'dom:unknown:1')
+    expect(render.mock.calls.findLast(([raw]) => raw === first.code.textContent)?.[2]?.source?.id).toBe('dom:unknown:1')
+  } finally { dispose() }
+})
+
+it('preserves input DOM node and draft across streaming settle for anchorless multi-fence rows', async () => {
+  const form = JSON.stringify({ items: [{ type: 'input', id: 'draft', label: 'Draft' }] })
+  const first = fixture(1, true)
+  const second = fixture(2, true)
+  second.code.textContent = form
+  document.body.append(first.row, second.row)
+  const dispose = installDomFenceRenderer(context().ctx, () => {})
+  try {
+    await until(() => second.block.nextElementSibling?.querySelector('input') != null)
+    const input = second.block.nextElementSibling!.querySelector('input')!
+    fireEvent.change(input, { target: { value: 'anchorless streaming draft' } })
+    expect(localStorage.getItem('dsh.genui.interaction')).toBeNull()
+
+    first.row.removeAttribute('data-streaming')
+    second.row.removeAttribute('data-streaming')
+    await until(() => Object.values(localStorage).some(value => value.includes('anchorless streaming draft')))
+
+    expect(input.isConnected).toBe(true)
+    expect(second.block.nextElementSibling?.querySelector('input')).toBe(input)
+    expect(input.value).toBe('anchorless streaming draft')
   } finally { dispose() }
 })
 

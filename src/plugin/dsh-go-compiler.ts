@@ -236,8 +236,9 @@ export function compileDshGo(spec: GenuiSpec, surface: NativeSurface, state: Nat
       case 'callout': return {type:'callout',text:[item.title,item.content].filter(Boolean).join('\n'),tone:tone(item.tone) ?? 'info'}
       case 'progress': {
         // A model card has no progress bar; the number still matters.
-        if (surface === 'fence') return text([item.label,`${item.value}${item.valueLabel ? ` ${item.valueLabel}`:''}`].filter(Boolean).join(' · '))
-        const p: NativeView = {type:'progress',value:item.value,...(item.label ? {label:item.label}:{}),...(item.valueLabel ? {caption:item.valueLabel}:{})}
+        const val = typeof item.value === 'number' && Number.isFinite(item.value) ? item.value : 0
+        if (surface === 'fence') return text([item.label,`${val}${item.valueLabel ? ` ${item.valueLabel}`:''}`].filter(Boolean).join(' · '))
+        const p: NativeView = {type:'progress',value:val,...(item.label ? {label:item.label}:{}),...(item.valueLabel ? {caption:item.valueLabel}:{})}
         return item.target === undefined ? p:stack([p,text(`${en ? 'Target':'目标'}: ${item.target}%`)])
       }
       case 'steps': return {type:'steps',items:item.steps.map((step,i) => ({label:step.title,status:item.current !== undefined && i < item.current ? 'done':i === item.current ? 'current':'todo',...(step.desc ? {detail:step.desc}:{})}))}

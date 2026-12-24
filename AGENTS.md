@@ -24,6 +24,7 @@
 - 视觉/布局/交互改动必须在真实浏览器里看过再声称完成。本地有固定管线：
   `.e2e-artifacts/pw/`（`playwright-core`）+ `.e2e-artifacts/.browsers/`（chromium），`PLAYWRIGHT_BROWSERS_PATH` 指过去即可截图。
 - 导出页（standalone artifact）没有宿主 `--dsw-*` token：判断颜色/表面/字体时必须把宿主 token 一起注入，否则看到的是兜底色（过去因此误判过 `diagram` 是"白板"）。
+- 动手前找一个用途最接近的现有组件。提交 PR 时在同一条对话里用相同数据对照主线和改动版，覆盖浅色、深色、窄栏和操作后的状态。具体例子见 [GenUI 视觉验收](docs/visual-review.md)。
 - 断言要随行为变化说明**新规则是什么**，不要只把期望值改成实际值。
 
 ## 新增节点：一份清单

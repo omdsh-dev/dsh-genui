@@ -5,7 +5,7 @@ import { useCardResult } from '../card-result.ts'
  * scene3d, timeline, file-tree, quiz, breadcrumb.
  * @module @changfenhuang/dsh-genui/client/blocks/advanced
  */
-import { memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { CodeBlock, DiffBlock, JsonTree } from '../primitive-adapter.ts'
 import { writeCopyText } from '../clipboard.ts'
 import { renderInline } from '../inline.ts'
@@ -23,6 +23,8 @@ import { useT } from '../i18n/index.ts'
 import { track } from '../usage.ts'
 import { useMermaidSizeConfig } from '../mermaid-config.ts'
 import { CopyPreviewContext } from '../copy-preview-state.ts'
+import { StatusAnnouncer, ViewportControls, useRovingTabIndex, useViewportKeyboard } from '../a11y/index.ts'
+import type { Scene3DHandle } from '../scene3d-core.ts'
 import type { AnswersState, GenuiBlockProps } from './state.ts'
 import type {
   GenuiAccordion, GenuiBreadcrumb, GenuiCallout, GenuiCode, GenuiCopy, GenuiDiff, GenuiFileTree, GenuiFileTreeNode,
@@ -89,7 +91,16 @@ export const KeyValueNode = memo(function KeyValueNode({ node }: { node: GenuiKe
 export const PlotNode = memo(function PlotNode({ plot }: { plot: GenuiPlot }) {
   const series = useMemo(
     () => plot.series.slice(0, GENUI_LIMITS.maxPlotSeries)
-      .map(s => ({ expr: s.expr, label: s.label, color: s.color, kind: s.kind, params: s.params })),
+      .map(s => ({
+        expr: s.expr,
+        label: s.label,
+        color: s.color,
+        kind: s.kind,
+        params: s.params?.map(p => ({
+          ...p,
+          value: typeof p.value === 'number' && Number.isFinite(p.value) ? p.value : 0,
+        })),
+      })),
     [plot],
   )
   return (
@@ -122,12 +133,16 @@ export const CodeNode = memo(function CodeNode({ node }: { node: GenuiCode }) {
   return <CodeBlock {...codeBlockLabels()} code={node.code.slice(0, GENUI_LIMITS.maxCode)} lang={node.lang} />
 })
 
-/**
- * Table: LOCAL sorting (v2.9) — click a header to sort ascending, click
- * again for descending, a third click restores the spec order. Zero model
- * round trip. Numeric cells (numbers or numeric strings) compare numerically;
- * everything else compares as text.
- */
+/** Only scroll the label strip. Moving focus must not move the conversation. */
+function revealTab(strip: HTMLDivElement, index: number): void {
+  const tab = strip.firstElementChild?.children[index]
+  if (!tab) return
+  const item = tab.getBoundingClientRect()
+  const frame = strip.getBoundingClientRect()
+  if (item.left < frame.left) strip.scrollLeft += item.left - frame.left
+  else if (item.right > frame.right) strip.scrollLeft += item.right - frame.right
+}
+
 export function TabsNode({ tabs, onAction, depth = 0, answers, path = '' }: {
   tabs: GenuiTabs
   onAction?: GenuiBlockProps['onAction']
@@ -135,51 +150,98 @@ export function TabsNode({ tabs, onAction, depth = 0, answers, path = '' }: {
   answers?: AnswersState | undefined
   path?: string
 }) {
+  const t = useT()
+  const strip = useRef<HTMLDivElement>(null)
+  // Zero keeps natural widths. Only page when the entire row won't fit.
+  const [perView, setPerView] = useState(0)
+  const [edges, setEdges] = useState({ start: true, end: true })
+  const updateEdges = useCallback((el: HTMLDivElement) => {
+    const start = el.scrollLeft <= 1
+    const end = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1
+    setEdges(prev => prev.start === start && prev.end === end ? prev : { start, end })
+  }, [])
   const [active, setActive] = useState(0)
   const uid = useId()
   const list = tabs.tabs.slice(0, GENUI_LIMITS.maxTabs)
-  const safeActive = list.length === 0 ? 0 : Math.min(active, list.length - 1)
+  const roving = useRovingTabIndex({
+    count: list.length,
+    activeIndex: active,
+    onSelect: setActive,
+    orientation: 'horizontal',
+    focusItem: index => strip.current?.querySelectorAll('button')[index]?.focus({ preventScroll: true }),
+  })
+  const safeActive = roving.safeIndex
   const current = list[safeActive]
   useEffect(() => {
     if (safeActive !== active) setActive(safeActive)
   }, [active, safeActive])
-  const move = (next: number): void => {
-    if (list.length === 0) return
-    const n = (next + list.length) % list.length
-    setActive(n)
-    document.getElementById(`${uid}-tab-${n}`)?.focus()
-  }
+  useLayoutEffect(() => {
+    const el = strip.current!
+    const shell = el.parentElement!
+    const labels = Array.from(el.querySelectorAll<HTMLElement>('button > span'))
+    const measure = (): void => {
+      if (!labels.length || !shell.clientWidth) return
+      // Use the text width, independent of paging and the space taken by arrows.
+      const padding = parseFloat(getComputedStyle(labels[0]!.parentElement!).paddingInlineStart)
+      const widths = labels.map(label => Math.max(32, label.scrollWidth + padding * 2))
+      const total = widths.reduce((sum, w) => sum + w + 2, -2)
+      const fits = total <= shell.clientWidth || widths.length === 1
+      setPerView(fits ? 0 : Math.max(1, Math.floor((shell.clientWidth - 56) / Math.max(...widths))))
+      revealTab(el, safeActive)
+      updateEdges(el)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(shell)
+    labels.forEach(label => observer.observe(label))
+    return () => observer.disconnect()
+  }, [safeActive, perView, tabs.tabs, updateEdges])
+  const arrow = (back: boolean) => perView > 0 && (
+    <button type="button" className={css.tabScrollBtn}
+      aria-label={t(back ? 'block.tabs.previous' : 'block.tabs.next')}
+      disabled={back ? edges.start : edges.end}
+      onClick={() => {
+        const el = strip.current!
+        el.scrollBy({ left: back ? -el.clientWidth : el.clientWidth })
+      }}>
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d={back ? 'M10 3.5 5.5 8l4.5 4.5' : 'M6 3.5 10.5 8 6 12.5'} />
+      </svg>
+    </button>
+  )
   return (
     <div className={css.tabs}>
-      <div
-        className={css.tabBar}
-        role="tablist"
-        aria-orientation="horizontal"
-        onKeyDown={e => {
-          if (e.key === 'ArrowRight') { e.preventDefault(); move(safeActive + 1) }
-          else if (e.key === 'ArrowLeft') { e.preventDefault(); move(safeActive - 1) }
-          else if (e.key === 'Home') { e.preventDefault(); move(0) }
-          else if (e.key === 'End') { e.preventDefault(); move(list.length - 1) }
-        }}
-      >
-        {list.map((tab, i) => (
-          <button
-            key={i}
-            id={`${uid}-tab-${i}`}
-            type="button"
-            role="tab"
-            aria-selected={i === safeActive}
-            aria-controls={`${uid}-panel-${i}`}
-            tabIndex={i === safeActive ? 0 : -1}
-            className={`${css.tab} ${i === safeActive ? css.tabActive : ''}`}
-            onClick={() => setActive(i)}
-          >
-            {renderInline(tab.label, false)}
-          </button>
-        ))}
+      <div className={css.tabRow}>
+        {arrow(true)}
+        <div className={css.tabScroll} ref={strip} data-paged={perView || undefined} onScroll={event => updateEdges(event.currentTarget)}>
+          <div className={css.tabBar} role="tablist" aria-orientation="horizontal" onKeyDown={roving.onKeyDown}>
+            {list.map((tab, i) => (
+              <button
+                key={i}
+                id={`${uid}-tab-${i}`}
+                type="button"
+                role="tab"
+                aria-selected={i === safeActive}
+                aria-controls={`${uid}-panel`}
+                tabIndex={roving.getTabIndex(i)}
+                className={`${css.tab} ${i === safeActive ? css.tabActive : ''}`}
+                onClick={() => {
+                  setActive(i)
+                  revealTab(strip.current!, i)
+                }}
+                style={perView ? { flex: `0 0 ${100 / perView}%` } : undefined}
+                title={perView || list.length === 1 ? tab.label : undefined}
+              >
+                <span className={css.tabLabel}>{renderInline(tab.label, false)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        {arrow(false)}
       </div>
       {current !== undefined && (
-        <div className={css.col} role="tabpanel" id={`${uid}-panel-${safeActive}`} aria-labelledby={`${uid}-tab-${safeActive}`}>
+        <div className={css.col} role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-tab-${safeActive}`}>
           {current.items.map((c, i) => renderNode(c, i, onAction, depth + 1, answers, `${path}.tabs[${safeActive}].items[${i}]`))}
         </div>
       )}
@@ -187,15 +249,8 @@ export function TabsNode({ tabs, onAction, depth = 0, answers, path = '' }: {
   )
 }
 
-/** Radio: one option from a group; local selection state. The group name is
- * useId-based so sibling groups never collide (deterministic per mount).
- *
- * v2.5 aggregation: when `group` is set, the selection is recorded into the
- * block-wide answers registry instead of firing a per-click action — a
- * sibling `submit` node then grades the paper IN PLACE (v2.6, questions
- * carry `answer` data) or collects all groups in ONE action. Without
- * `group`, the legacy per-click action fires. After a local grading the
- * group locks until 重新作答 resets it. */
+// Keep the most recently opened section when a streaming update switches
+// the accordion from multi-open to single-open.
 export function AccordionNode({ node, onAction, depth = 0, answers, path = '' }: {
   node: GenuiAccordion
   onAction?: GenuiBlockProps['onAction']
@@ -203,9 +258,22 @@ export function AccordionNode({ node, onAction, depth = 0, answers, path = '' }:
   answers?: AnswersState | undefined
   path?: string
 }) {
-  const [open, setOpen] = useState<number | null>(0)
+  const [open, setOpen] = useState([0])
   const uid = useId()
   const items = node.items.slice(0, GENUI_LIMITS.maxAccordionItems)
+  const single = node.multiple === false
+  const visible = single ? open.slice(-1) : open
+  useEffect(() => {
+    setOpen(prev => {
+      const valid = prev.filter(i => i < items.length)
+      if (single && valid.length > 1) return valid.slice(-1)
+      return valid.length === prev.length ? prev : valid
+    })
+  }, [single, items.length])
+
+  function toggle(i: number): void {
+    setOpen(prev => prev.includes(i) ? prev.filter(j => j !== i) : single ? [i] : [...prev, i])
+  }
   return (
     <div className={css.accordion}>
       {items.map((item, i) => (
@@ -214,14 +282,14 @@ export function AccordionNode({ node, onAction, depth = 0, answers, path = '' }:
             type="button"
             className={css.accHead}
             id={`${uid}-head-${i}`}
-            aria-expanded={open === i}
+            aria-expanded={visible.includes(i)}
             aria-controls={`${uid}-body-${i}`}
-            onClick={() => setOpen(open === i ? null : i)}
+            onClick={() => toggle(i)}
           >
             <span className={css.accTitle}>{renderInline(item.title, false)}</span>
-            <span className={css.accChevron} data-open={open === i} aria-hidden>▸</span>
+            <span className={css.accChevron} data-open={visible.includes(i)} aria-hidden>▸</span>
           </button>
-          {open === i && (
+          {visible.includes(i) && (
             <div className={css.accBody} id={`${uid}-body-${i}`} aria-labelledby={`${uid}-head-${i}`}>
               {item.items.map((c, ci) => renderNode(c, ci, onAction, depth + 1, answers, `${path}.items[${i}].items[${ci}]`))}
             </div>
@@ -504,33 +572,122 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
 export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScene3D }) {
   const t = useT()
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [viewAnnouncement, setViewAnnouncement] = useState('')
+  const announcementSeq = useRef(0)
   const ref = useRef<HTMLDivElement | null>(null)
+  const handleRef = useRef<Scene3DHandle | null>(null)
   // Mesh cap mirrored from the guard: a pathological scene never reaches
   // three.js (per-frame cost scales with mesh count).
-  const scene = node.meshes.length > GENUI_LIMITS.maxMeshes ? { ...node, meshes: node.meshes.slice(0, GENUI_LIMITS.maxMeshes) } : node
+  const scene = useMemo(
+    () => (node.meshes.length > GENUI_LIMITS.maxMeshes ? { ...node, meshes: node.meshes.slice(0, GENUI_LIMITS.maxMeshes) } : node),
+    [node],
+  )
+  const sceneAriaLabel = t('block.scene3d.aria', {
+    title: node.title ?? t('block.scene3d.defaultTitle'),
+    count: scene.meshes.length,
+  })
+  const announceView = useCallback((label: string) => {
+    announcementSeq.current += 1
+    setViewAnnouncement(`${label} (${announcementSeq.current})`)
+  }, [])
+  const rotateHorizontal = useCallback((dir: -1 | 1) => {
+    handleRef.current?.rotateBy(dir * 0.25, 0)
+    announceView(t(dir < 0 ? 'viewport.rotateLeft' : 'viewport.rotateRight'))
+  }, [announceView, t])
+  const rotateVertical = useCallback((dir: -1 | 1) => {
+    handleRef.current?.rotateBy(0, dir * 0.2)
+    announceView(t(dir < 0 ? 'viewport.rotateUp' : 'viewport.rotateDown'))
+  }, [announceView, t])
+  const zoomIn = useCallback(() => {
+    handleRef.current?.zoomBy(-0.8)
+    announceView(t('viewport.zoomIn'))
+  }, [announceView, t])
+  const zoomOut = useCallback(() => {
+    handleRef.current?.zoomBy(0.8)
+    announceView(t('viewport.zoomOut'))
+  }, [announceView, t])
+  const resetView = useCallback(() => {
+    handleRef.current?.resetView()
+    announceView(t('viewport.reset'))
+  }, [announceView, t])
+  const onViewportKeyDown = useViewportKeyboard({
+    onPanX: rotateHorizontal,
+    onPanY: rotateVertical,
+    onZoomIn: zoomIn,
+    onZoomOut: zoomOut,
+    onReset: resetView,
+    disabled: status !== 'ready',
+  })
   useEffect(() => {
+    setStatus('loading')
     let alive = true
-    let dispose: (() => void) | undefined
+    let handle: Scene3DHandle | undefined
     void import('../scene3d-lazy.ts').then(async m => {
       if (!alive || ref.current === null) return
       try {
-        dispose = await m.mountScene(ref.current, scene)
-        if (alive) setStatus('ready')
+        handle = await m.mountScene(ref.current, scene, {
+          ariaLabel: sceneAriaLabel,
+          onContextLost: () => { if (alive) setStatus('error') },
+          onContextRestored: () => { if (alive) setStatus('ready') },
+        })
+        if (alive) {
+          handleRef.current = handle
+          setStatus('ready')
+        } else {
+          handle()
+        }
       } catch {
         if (alive) setStatus('error')
       }
+    }).catch(() => {
+      if (alive) setStatus('error')
     })
-    return () => { alive = false; dispose?.() }
-  }, [scene])
+    return () => {
+      alive = false
+      handleRef.current = null
+      handle?.()
+    }
+  }, [scene, sceneAriaLabel])
   return (
     <div className={css.scene3dWrap} data-genui-scene3d>
-      {node.title !== undefined && <div className={css.scene3dTitle}>{renderInline(node.title)}</div>}
-      <div ref={ref} className={css.scene3dCanvas} />
-      {status === 'loading' && <div className={css.scene3dHint}>{t('block.scene3dLoading')}</div>}
-      {status === 'error' && <div className={css.scene3dHint}>{t('block.scene3dError')}</div>}
+      <div className={css.scene3dHead}>
+        {node.title !== undefined && <div className={css.scene3dTitle}>{renderInline(node.title)}</div>}
+        {status === 'ready' && (
+          <ViewportControls
+            mode="rotate"
+            onPanLeft={() => rotateHorizontal(-1)}
+            onPanRight={() => rotateHorizontal(1)}
+            onPanUp={() => rotateVertical(-1)}
+            onPanDown={() => rotateVertical(1)}
+            onZoomOut={zoomOut}
+            onZoomIn={zoomIn}
+            onReset={resetView}
+            statusMessage={viewAnnouncement}
+          />
+        )}
+      </div>
+      <div
+        ref={ref}
+        className={css.scene3dCanvas}
+        tabIndex={status === 'ready' ? 0 : undefined}
+        aria-label={sceneAriaLabel}
+        onKeyDown={onViewportKeyDown}
+      />
+      <StatusAnnouncer
+        message={status === 'loading' ? t('block.scene3dLoading') : ''}
+        politeness="polite"
+        visuallyHidden={status !== 'loading'}
+        className={status === 'loading' ? css.scene3dHint : undefined}
+      />
+      <StatusAnnouncer
+        message={status === 'error' ? t('block.scene3dError') : ''}
+        politeness="assertive"
+        visuallyHidden={status !== 'error'}
+        className={status === 'error' ? css.scene3dHint : undefined}
+      />
     </div>
   )
-})
+}, (prev, next) => prev.node === next.node || JSON.stringify(prev.node) === JSON.stringify(next.node))
 
 /** Timeline: vertical event list with time markers. */
 export const TimelineNode = memo(function TimelineNode({ node }: { node: GenuiTimeline }) {
@@ -600,24 +757,34 @@ export const FileTreeNode = memo(function FileTreeNode({ node }: { node: GenuiFi
           {Array.from({ length: depth }, (_v, i) => (
             <span key={i} className={css.ftGuide} style={{ left: `${4 + i * 14 + 6}px` }} aria-hidden />
           ))}
-          <button
-            type="button"
-            className={css.ftNameBtn}
-            aria-expanded={isDir ? !folded : undefined}
-            onClick={isDir ? () => toggle(path) : undefined}
-          >
-            <span
-              className={css.ftChevron}
-              data-open={isDir ? String(!folded) : undefined}
-              aria-hidden
+          {isDir ? (
+            <button
+              type="button"
+              className={css.ftNameBtn}
+              aria-expanded={!folded}
+              onClick={() => toggle(path)}
             >
-              {isDir ? '▸' : ''}
+              <span
+                className={css.ftChevron}
+                data-open={String(!folded)}
+                aria-hidden
+              >
+                ▸
+              </span>
+              <span className={`${css.ftGlyph} ${css.ftGlyphDir}`} aria-hidden>
+                <FolderGlyph />
+              </span>
+              <span className={`${css.ftName} ${css.ftDir}`}>{n.name}</span>
+            </button>
+          ) : (
+            <span className={`${css.ftNameBtn} ${css.ftNameLeaf}`}>
+              <span className={css.ftChevron} aria-hidden />
+              <span className={css.ftGlyph} aria-hidden>
+                <FileGlyph />
+              </span>
+              <span className={css.ftName}>{n.name}</span>
             </span>
-            <span className={`${css.ftGlyph} ${isDir ? css.ftGlyphDir : ''}`} aria-hidden>
-              {isDir ? <FolderGlyph /> : <FileGlyph />}
-            </span>
-            <span className={`${css.ftName} ${isDir ? css.ftDir : ''}`}>{n.name}</span>
-          </button>
+          )}
         </div>
         {isDir && !folded && (
           <div className={css.ftChildren}>
@@ -659,6 +826,9 @@ export const QuizNode = memo(function QuizNode({ node, onAction }: {
   const correct = chosen?.correct === true
   const correctOption = options.find(opt => opt.correct === true)
   const action = node.action
+  const statusAnnouncement = answered
+    ? [correct ? t('block.quizCorrect') : t('block.quizWrong'), chosen?.feedback, node.explanation].filter(Boolean).join(' ')
+    : ''
 
   useEffect(() => {
     if (quizSummary === undefined) return
@@ -695,8 +865,9 @@ export const QuizNode = memo(function QuizNode({ node, onAction }: {
               key={i}
               type="button"
               className={cls}
-              disabled={answered}
+              aria-disabled={answered || undefined}
               onClick={() => {
+                if (answered) return
                 setSelected(i)
                 outcome('quiz')
                 if (action !== undefined && onAction !== undefined) {
@@ -721,8 +892,9 @@ export const QuizNode = memo(function QuizNode({ node, onAction }: {
           )
         })}
       </div>
+      <StatusAnnouncer message={statusAnnouncement} politeness="polite" />
       {answered && (
-        <div className={css.quizResult} aria-live="polite">
+        <div className={css.quizResult}>
           <div className={correct ? css.quizCorrectMsg : css.quizWrongMsg}>
             {correct ? t('block.quizCorrect') : t('block.quizWrong')}
             {chosen?.feedback !== undefined && <div className={css.quizFeedback}>{renderInline(chosen.feedback)}</div>}

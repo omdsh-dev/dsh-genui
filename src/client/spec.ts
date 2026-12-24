@@ -25,15 +25,25 @@ export type GenuiWhenOp = typeof WHEN_OPS[number]
  * `submit` payload — a hidden field must never submit a stale value the reader
  * cannot see.
  */
-export interface GenuiWhen {
-  /** 要读取的字段 ID 或答案组名。 */
+export interface GenuiWhenAtom {
+  /** 要读取的字段 ID、答案组名或计算字段 ID。 */
   field: string
   op: GenuiWhenOp
   /** Comparison target: a scalar for eq/neq/gt/…, a list for in/not-in. */
   value?: string | number | boolean | (string | number)[]
 }
 
+export type GenuiWhen =
+  | GenuiWhenAtom
+  | { and: GenuiWhen[] }
+  | { or: GenuiWhen[] }
+  | { not: GenuiWhen }
+  | { all: GenuiWhen[] }
+  | { any: GenuiWhen[] }
+
 export interface GenuiLayoutHints {
+  /** Optional stable node identifier for in-place panel `patch` updates. */
+  id?: string
   span?: number
   /** Render this node only while the condition holds (see {@link GenuiWhen}). */
   when?: GenuiWhen
@@ -148,6 +158,10 @@ export interface GenuiMap {
 export interface GenuiSpec {
   /** Short title shown as the card banner. */
   title?: string
+  /** Optional stable draft identity within a session: cards sharing the same
+   *  `stateId` in the same session carry over uncommitted field drafts and valid
+   *  selections across multi-turn edits. Absent = content-fingerprint isolation. */
+  stateId?: string
   /** Vertical gap between root items in px. */
   gap?: number
   /** Panel-only flag: `true` routes the fence to the session panel dock
@@ -162,6 +176,13 @@ export interface GenuiSpec {
    * Applies only when the fence body is fully complete, so a streaming
    * partial parse never double-merges. */
   append?: boolean
+  /** Panel PATCH flag (meaningful only with `panel: true`): update matching
+   * nodes in place by `id`, append unmatched items to the tail, remove nodes
+   * listed in `removeIds`, and upsert `computed` fields while preserving the
+   * panel's interaction state identity. */
+  patch?: boolean
+  /** Node IDs to remove from the existing panel when `patch: true`. */
+  removeIds?: string[]
   /** 根据输入字段及其他 Computed 字段计算的公式列表。 */
   computed?: GenuiComputed[]
   /** Root component list. */
@@ -369,6 +390,8 @@ export interface GenuiSegmentedControl {
   value?: string
   id?: string
   action?: string
+  /** 可选：将选项文本映射为有限数值，供 `computed` 公式读取。 */
+  numericValues?: Record<string, number>
 }
 
 /** 保存计算后复选框显示文案对应的运行时身份。 */
@@ -506,6 +529,8 @@ export interface GenuiChoices {
   answer?: number | string
   /** Per-question explanation shown after local grading. */
   explanation?: string
+  /** 可选：将选项标签映射为有限数值，供单选模式下 `computed` 公式读取。 */
+  numericValues?: Record<string, number>
 }
 
 /**
@@ -594,7 +619,7 @@ export interface GenuiStat {
 
 export interface GenuiProgress {
   type: 'progress'
-  value: number
+  value: number | GenuiComputedRef
   label?: string
   valueLabel?: string
   /** `bar` (default) draws a track; `ring` draws a circular gauge. */
@@ -777,12 +802,11 @@ export interface GenuiTable {
   filterColumn?: number
   /** Field id of a select whose value is a column header: sorts by it locally. */
   sortField?: string
-  /** Lay a long-text table out like prose instead of a data grid: the table
-   *  tracks the container width and wraps prose. Numeric values and ISO dates
-   *  stay together. Columns retain a readable minimum width, so narrow
-   *  containers may still scroll. Off (the default) is the data-table voice:
-   *  nowrap cells and horizontal scroll on overflow (see #326); short-value
-   *  grids that fit their column need no opt-in either way. */
+  /** Wrap prose text columns by default (`wrap !== false`) so comparison tables
+   *  stay readable within the message column without pushing the conclusion off-screen.
+   *  Numeric, date, index, and badge cells stay nowrap; columns retain a readable
+   *  minimum width and fall back to horizontal scrolling with edge fade hints when
+   *  overflowing. Set `wrap: false` explicitly for dense numeric-only wide tables. */
   wrap?: boolean
 }
 
@@ -841,7 +865,7 @@ export interface GenuiPlotSeries {
   /** v2: adjustable parameters (e.g. {a: 2} in "a*sin(x)") — one slider each, live re-render. */
   params?: Array<{
     name: string
-    value: number
+    value: number | GenuiComputedRef
     min?: number
     max?: number
     step?: number
@@ -940,6 +964,8 @@ export interface GenuiRadio {
   answer?: number | string
   /** v2.6: per-question explanation shown after local grading. */
   explanation?: string
+  /** 可选：将选项文本映射为有限数值，供 `computed` 公式读取。 */
+  numericValues?: Record<string, number>
 }
 
 /** 提交节点收集当前 block 的答案和字段值；纯 radio 范围可在本地判卷。 */
@@ -973,6 +999,8 @@ export interface GenuiSwitch {
   checked?: boolean
   /** v2: when set, interaction sends this action back to the model. */
   action?: string
+  /** 可选字段 ID：参与共享状态、`computed`（1/0）与 `when` 条件联动。 */
+  id?: string
 }
 
 /**
@@ -1018,6 +1046,9 @@ export interface GenuiAccordionItem {
 export interface GenuiAccordion {
   type: 'accordion'
   items: GenuiAccordionItem[]
+  /** Allow multiple items to be expanded simultaneously (defaults to true).
+   *  Set `multiple: false` for single-open accordion behavior. */
+  multiple?: boolean
 }
 
 export interface GenuiCopy {
@@ -1026,7 +1057,7 @@ export interface GenuiCopy {
   text: string
   /** Opt in to a separate toggle and plain-text preview; defaults to false. */
   expandable?: boolean
-  /** Collapsed preview lines (0–30); ignored unless expandable is true. */
+  /** Collapsed preview lines (0–30); defaults to 0 to avoid revealing text before expansion. */
   previewLines?: number
 }
 
@@ -1407,7 +1438,7 @@ export function isComponentRoot(value: unknown): boolean {
  */
 export function wrapSingleComponentRoot(value: unknown): GenuiSpec | null {
   if (typeof value !== 'object' || value === null) return null
-  const v = value as { type?: unknown; title?: unknown; panel?: unknown; append?: unknown }
+  const v = value as { type?: unknown; title?: unknown; panel?: unknown; append?: unknown; patch?: unknown }
   if (typeof v.type !== 'string' || v.type === '') return null
   const definition = GENUI_NATIVE_TYPES.has(v.type) ? COMPONENT_SCHEMAS[v.type] : undefined
   const title = typeof v.title === 'string' && definition !== undefined && !('title' in definition.fields)
@@ -1422,6 +1453,7 @@ export function wrapSingleComponentRoot(value: unknown): GenuiSpec | null {
     ...(title !== undefined ? { title } : {}),
     ...(v.panel === true ? { panel: true } : {}),
     ...(v.append === true ? { append: true } : {}),
+    ...(v.patch === true ? { patch: true } : {}),
   }
 }
 

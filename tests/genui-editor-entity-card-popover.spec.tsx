@@ -133,14 +133,18 @@ describe('Editor, Entity Card, and Popover', () => {
     expect(localStorage.getItem('dsh.genui.interaction')).toBeNull()
   })
 
-  it('inherits the surrounding GenUI theme tokens in the portal', async () => {
+  it('inherits global root GenUI theme tokens in the portal without inline style copying', async () => {
     const spec: GenuiSpec = { items: [{ type: 'popover', label: 'Info', content: 'Details' }] }
     render(<GenuiBlock spec={spec} />)
     const trigger = screen.getByRole('button', { name: 'Info' })
-    trigger.style.setProperty('--dsl-g-surface', 'rgb(12, 34, 56)')
     fireEvent.click(trigger)
     const panel = await screen.findByRole('dialog')
-    expect(panel.style.getPropertyValue('--dsl-g-surface')).toBe('rgb(12, 34, 56)')
+    // Global --dsl-g-* tokens live on :root, body and body[data-ds-dark-theme],
+    // so FloatingPortal mounts under document.body and inherits them via CSS cascade
+    // without popover.tsx copying inline style properties via MutationObserver.
+    expect(document.body.contains(panel)).toBe(true)
+    expect(panel.style.getPropertyValue('--dsl-g-surface')).toBe('')
+    expect(panel.style.getPropertyValue('--dsl-g-link')).toBe('')
   })
 
   it('preserves every declared entity action tone', () => {

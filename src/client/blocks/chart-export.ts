@@ -7,6 +7,11 @@ function sanitizeChartFilename(title: string | undefined, extension: '.png' | '.
 const SVG_STYLE_PROPS = [
   'fill',
   'fill-opacity',
+  'stop-color',
+  'stop-opacity',
+  'text-anchor',
+  'visibility',
+  'display',
   'stroke',
   'stroke-opacity',
   'stroke-width',
@@ -31,14 +36,14 @@ export function serializeStandaloneSvg(svg: SVGSVGElement, background?: string):
   const rect = svg.getBoundingClientRect()
   const width = Math.max(1, Math.round(
     (viewBox && viewBox.width > 0 ? viewBox.width : 0)
-    || Number.parseFloat(svg.getAttribute('width') ?? '')
     || rect.width
+    || Number(svg.getAttribute('width'))
     || 640,
   ))
   const height = Math.max(1, Math.round(
     (viewBox && viewBox.height > 0 ? viewBox.height : 0)
-    || Number.parseFloat(svg.getAttribute('height') ?? '')
     || rect.height
+    || Number(svg.getAttribute('height'))
     || 400,
   ))
   clone.setAttribute('width', String(width))
@@ -52,11 +57,15 @@ export function serializeStandaloneSvg(svg: SVGSVGElement, background?: string):
   for (let i = 0; i < origNodes.length && i < cloneNodes.length; i++) {
     const orig = origNodes[i]!
     const target = cloneNodes[i] as SVGElement | HTMLElement
+    // The export is a still drawing. Don't advertise non-functional controls.
+    if (target.getAttribute('role') === 'button') {
+      for (const attribute of ['role', 'tabindex', 'aria-pressed']) target.removeAttribute(attribute)
+    }
     try {
       const computed = getComputedStyle(orig)
       for (const prop of SVG_STYLE_PROPS) {
         const val = computed.getPropertyValue(prop)
-        if (val && val !== 'none' && !val.includes('var(')) {
+        if (val && !val.includes('var(')) {
           target.style.setProperty(prop, val)
         }
       }
@@ -85,7 +94,7 @@ export function resolveChartBackground(el?: Element | null): string {
   for (const target of [el, document.body, document.documentElement]) {
     if (!target) continue
     const style = getComputedStyle(target)
-    const token = style.getPropertyValue('--dsl-g-surface').trim()
+    const token = style.getPropertyValue('--dsl-g-canvas').trim()
       || style.getPropertyValue('--dsw-alias-bg-layer-1').trim()
     if (token && !token.includes('var(')) return token
   }
@@ -134,10 +143,11 @@ export async function exportSvgElementAsPng(svg: SVGSVGElement, baseName: string
   try {
     const bg = resolveChartBackground(svg)
     const { markup, width, height } = serializeStandaloneSvg(svg, bg)
-    const scale = 2
+    // Fit both axes with one scale. Independent caps stretch long diagrams.
+    const scale = Math.min(2, 4096 / width, 4096 / height)
     const canvas = document.createElement('canvas')
-    canvas.width = Math.min(4096, Math.round(width * scale))
-    canvas.height = Math.min(4096, Math.round(height * scale))
+    canvas.width = Math.max(1, Math.round(width * scale))
+    canvas.height = Math.max(1, Math.round(height * scale))
     const ctx = canvas.getContext('2d')
     if (ctx === null) return false
 

@@ -32,10 +32,29 @@ let active = false
 let listening = false
 let timer: ReturnType<typeof setTimeout> | undefined
 let scrollUntil = 0
+let scrollDeferOrigin: number | undefined
 
 // Keep graph layout out of an ongoing scroll gesture. Matches #303's tested
 // quiet period; this is scheduling, not a change to DOM-fence discovery.
 const SCROLL_QUIET_MS = 250
+// Cap continuous scroll deferral (e.g. streaming auto-scroll) so completed
+// diagrams in the viewport are not starved indefinitely, while staying above
+// two consecutive 249ms manual scroll debounces.
+export const MAX_SCROLL_DEFER_MS = 600
+
+function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal === undefined) return promise
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => { reject(signal.reason) }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      value => { signal.removeEventListener('abort', onAbort); resolve(value) },
+      error => { signal.removeEventListener('abort', onAbort); reject(error) },
+    )
+  })
+}
+
 const onScroll = (): void => {
   scrollUntil = performance.now() + SCROLL_QUIET_MS
   if (timer !== undefined) clearTimeout(timer)
@@ -60,26 +79,41 @@ function pump(): void {
   if (jobs.length === 0) {
     if (timer !== undefined) clearTimeout(timer)
     timer = undefined
+    scrollDeferOrigin = undefined
     return
   }
   if (timer !== undefined || document.hidden) return
+  const now = performance.now()
+  if (now < scrollUntil) {
+    if (scrollDeferOrigin === undefined) scrollDeferOrigin = now
+  } else {
+    scrollDeferOrigin = undefined
+  }
+  const deadline = scrollDeferOrigin === undefined
+    ? scrollUntil
+    : Math.min(scrollUntil, scrollDeferOrigin + MAX_SCROLL_DEFER_MS)
   // A fresh task (rather than a promise/microtask chain) gives input, paint
   // and the host watchdog a chance between diagrams, including after errors.
   timer = setTimeout(() => {
     timer = undefined
     if (document.hidden) return
-    if (performance.now() < scrollUntil) { pump(); return }
+    const runAt = performance.now()
+    const capReached = scrollDeferOrigin !== undefined && runAt >= scrollDeferOrigin + MAX_SCROLL_DEFER_MS
+    if (runAt < scrollUntil && !capReached) { pump(); return }
     const job = jobs.shift()
     if (job === undefined) { pump(); return }
+    const forcedByCap = runAt < scrollUntil && capReached
+    if (forcedByCap) scrollDeferOrigin = runAt
+    else scrollDeferOrigin = undefined
     active = true
     void (async () => {
       let deferred = false
       try {
         job.signal?.throwIfAborted()
-        const api = await loadGenuiAsset<MermaidAssetApi>('mermaid')
+        const api = await awaitWithAbort(loadGenuiAsset<MermaidAssetApi>('mermaid'), job.signal)
         job.signal?.throwIfAborted()
         // Loading the engine may outlive a scroll or visibility change.
-        if (document.hidden || performance.now() < scrollUntil) {
+        if (document.hidden || (!forcedByCap && performance.now() < scrollUntil)) {
           deferred = true
           jobs.unshift(job)
           return
@@ -95,7 +129,7 @@ function pump(): void {
         pump()
       }
     })()
-  }, Math.max(0, scrollUntil - performance.now()))
+  }, Math.max(0, deadline - now))
 }
 
 /**

@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import type { GenuiDatePicker } from '../spec.ts'
 import { useT } from '../i18n/index.ts'
 import { isDatePickerValueValid } from '../date-picker.ts'
+import { StatusAnnouncer } from '../a11y/index.ts'
 import type { AnswersState } from './state.ts'
 import css from './date-picker.module.css'
 
@@ -12,6 +13,7 @@ export function DatePickerNode({ node, answers }: {
 }) {
   const t = useT()
   const uid = useId()
+  const errorId = `${uid}-error`
   const id = node.id
   const range = node.mode === 'range'
   const restored = id !== undefined && answers !== undefined && Object.hasOwn(answers.fields, id)
@@ -25,6 +27,8 @@ export function DatePickerNode({ node, answers }: {
   const invalidDate = range
     ? [start, end].some(value => value !== '' && !isDatePickerValueValid(value, 'single', node.min, node.max))
     : start !== '' && !isDatePickerValueValid(start, 'single', node.min, node.max)
+  const hasError = invalidRange || invalidDate
+  const errorMessage = invalidRange ? t('block.datePicker.invalidRange') : invalidDate ? t('block.datePicker.invalidDate') : ''
 
   useEffect(() => {
     if (id === undefined) return
@@ -74,7 +78,8 @@ export function DatePickerNode({ node, answers }: {
               min={node.min}
               max={node.max}
               value={start}
-              aria-invalid={invalidRange || invalidDate || undefined}
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               onChange={event => {
                 const value = event.currentTarget.value
                 setStart(value)
@@ -90,7 +95,8 @@ export function DatePickerNode({ node, answers }: {
               min={node.min}
               max={node.max}
               value={end}
-              aria-invalid={invalidRange || invalidDate || undefined}
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               onChange={event => {
                 const value = event.currentTarget.value
                 setEnd(value)
@@ -105,7 +111,8 @@ export function DatePickerNode({ node, answers }: {
             id={uid}
             type="date"
             aria-label={node.label ?? t('block.datePicker.date')}
-            aria-invalid={invalidDate || undefined}
+            aria-invalid={hasError || undefined}
+            aria-describedby={hasError ? errorId : undefined}
             min={node.min}
             max={node.max}
             value={start}
@@ -117,7 +124,13 @@ export function DatePickerNode({ node, answers }: {
           />
         </label>
       )}
-      {(invalidRange || invalidDate) && <span className={css.error} role="status">{invalidRange ? t('block.datePicker.invalidRange') : t('block.datePicker.invalidDate')}</span>}
+      <StatusAnnouncer
+        id={errorId}
+        message={errorMessage}
+        politeness="polite"
+        visuallyHidden={!hasError}
+        className={hasError ? css.error : undefined}
+      />
     </fieldset>
   )
 }

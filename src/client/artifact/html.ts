@@ -1,7 +1,7 @@
 import { assetUrl } from '../asset-loader.ts'
 import { bytesToBase64 } from './base64.ts'
 import { parseGenuiArtifact } from './parse.ts'
-import { collectGenuiMediaRefs, inlineStandaloneMedia, inlineStandaloneVisuals, isDesktopMediaUrl } from './media.ts'
+import { collectGenuiMediaRefs, inlineStandaloneMedia, inlineStandaloneVisuals, isDesktopMediaUrl, type InlineStandaloneMediaOptions } from './media.ts'
 import { analyzeGenuiPortability } from './portability.ts'
 import { GenuiExportError, type GenuiArtifactV1, type GenuiStandaloneAsset } from './types.ts'
 import { STANDALONE_THEME_CSS } from './standalone-theme.ts'
@@ -122,7 +122,7 @@ export function createStandaloneHtmlDocument(
   const runtime = bundles.get('standalone-runtime.js')
   if (runtime === undefined) throw new GenuiExportError('runtime-fetch-failed', 'standalone-runtime.js: bundle unavailable')
   const csp = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
-    + (portability.hasVisual ? '; frame-src about:' : '')
+    + (portability.hasVisual || portability.requiredAssets.includes('mermaid') ? '; frame-src about:' : '')
   return `<!doctype html>
 <html lang="${artifact.presentation.locale === 'zh' ? 'zh-CN' : 'en'}">
 <head>
@@ -144,6 +144,10 @@ export function createStandaloneHtmlDocument(
 </html>`
 }
 
+export interface BuildStandaloneHtmlOptions {
+  media?: InlineStandaloneMediaOptions
+}
+
 /**
  * 获取独立运行文件及规格实际使用的图形引擎，生成单文件 HTML。
  *
@@ -151,7 +155,7 @@ export function createStandaloneHtmlDocument(
  * exported page shows them without the host process, a cookie, or a network
  * (issue #453). Anything unreadable keeps its absolute URL.
  */
-export async function buildStandaloneHtml(rawArtifact: GenuiArtifactV1): Promise<string> {
+export async function buildStandaloneHtml(rawArtifact: GenuiArtifactV1, options?: BuildStandaloneHtmlOptions): Promise<string> {
   const artifact = parseGenuiArtifact(rawArtifact)
   if (artifact === null) throw new GenuiExportError('artifact-invalid', 'invalid GenUI artifact')
   const report = analyzeGenuiPortability(artifact.spec)
@@ -160,9 +164,16 @@ export async function buildStandaloneHtml(rawArtifact: GenuiArtifactV1): Promise
   }
   const baseURI = typeof document === 'undefined' ? 'about:blank' : document.baseURI
   const spec = baseURI === 'about:blank' ? artifact.spec : resolveMediaUrls(artifact.spec, baseURI)
-  const media = baseURI === 'about:blank' ? undefined : await inlineStandaloneMedia(spec, baseURI)
-  const visuals = baseURI === 'about:blank' ? undefined : (await inlineStandaloneVisuals(spec, baseURI)).visuals
+  const mediaPromise = baseURI === 'about:blank'
+    ? Promise.resolve(undefined)
+    : inlineStandaloneMedia(spec, baseURI, fetch, options?.media)
+  const visualsPromise = baseURI === 'about:blank'
+    ? Promise.resolve(undefined)
+    : inlineStandaloneVisuals(spec, baseURI).then(result => result.visuals)
   const names = [...report.requiredAssets.map(name => `${name}.js`), 'standalone-runtime.js']
-  const results = await Promise.all(names.map(async name => [name, await cachedBundle(name, name === 'standalone-runtime.js' ? 'runtime' : name.slice(0, -3) as GenuiStandaloneAsset)] as const))
+  const bundlesPromise = Promise.all(
+    names.map(async name => [name, await cachedBundle(name, name === 'standalone-runtime.js' ? 'runtime' : name.slice(0, -3) as GenuiStandaloneAsset)] as const),
+  )
+  const [media, visuals, results] = await Promise.all([mediaPromise, visualsPromise, bundlesPromise])
   return createStandaloneHtmlDocument({ ...artifact, spec }, new Map(results), baseURI, media, visuals)
 }

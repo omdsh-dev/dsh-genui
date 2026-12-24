@@ -80,7 +80,8 @@ for (const newline of ['\n', '\r\n']) {
   }
 }
 cases.push({
-  name: 'table single line', node: { type: 'table', columns: ['A'], rows: [['one line']] },
+  // Tables default to prose wrapping; explicit `wrap: false` exercises the single-line nowrap mode.
+  name: 'table single line', node: { type: 'table', wrap: false, columns: ['A'], rows: [['one line']] },
   selector: 'td', expected: 'one line', whiteSpace: 'nowrap',
 })
 cases.push({
@@ -97,7 +98,7 @@ const mixedLengthRows = [
 cases.push({
   name: 'single-line table inline code stays inside its column',
   node: {
-    type: 'table', columns: ['Command', 'Result', 'Status'], rows: mixedLengthRows,
+    type: 'table', wrap: false, columns: ['Command', 'Result', 'Status'], rows: mixedLengthRows,
   },
   selector: 'td', expected: '', whiteSpace: '', tableGeometry: true,
 })
@@ -119,6 +120,7 @@ cases.push({
   name: 'host markdown cascade keeps single-line table inside its columns',
   node: {
     type: 'table',
+    wrap: false,
     columns: ['层', '落点', '为什么'],
     rows: [
       [
@@ -144,6 +146,7 @@ cases.push({
   name: 'long nowrap text leaves room for a multi-line identifier column',
   node: {
     type: 'table',
+    wrap: false,
     columns: ['货号', '商品名称', '规格', '编码', '价格', '库存'],
     rows: [[
       '1024',
