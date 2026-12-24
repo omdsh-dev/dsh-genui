@@ -20,10 +20,18 @@ jobs:
     outputs:
       versions: ${{ steps.matrix.outputs.versions }}
       sha256: ${{ steps.pack.outputs.sha256 }}
+      desktop-changed: ${{ steps.desktop.outputs.changed }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.release.tag_name || github.sha }}
+          fetch-depth: 2
+      # The first parent of a PR merge commit is the exact base tested here.
+      - id: desktop
+        if: github.event_name == 'pull_request'
+        run: |
+          changed=$(git diff --name-only HEAD^1 HEAD -- .github/workflows/compatibility.yml scripts/check-desktop-release.mjs)
+          if [ -n "$changed" ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/setup-node@v4
         with:
           node-version: 24.22.3
@@ -91,11 +99,22 @@ jobs:
 
   mac-native:
     needs: package
-    if: github.event_name == 'release' || startsWith(github.head_ref, 'release/genui-')
-    name: Official macOS Desktop 0.2.3-alpha.4
+    if: github.event_name == 'release' || startsWith(github.head_ref, 'release/genui-') || needs.package.outputs.desktop-changed == 'true'
+    name: Official macOS Desktop
     runs-on: macos-15
     timeout-minutes: 25
+    env:
+      # Release and release-candidate builds stay on the previously verified pin.
+      DSH_DESKTOP_VERSION: 0.2.3-alpha.4
+      DSH_DESKTOP_CHANNEL: develop
+      DSH_DESKTOP_SHA512: SMiaioYc/PZ+JpohNV7Gf+vlMofCrDnmF5PEMfIKgq/8uYsxFubofUQ3hBbP/p9gco4a70gZCpMvW0JuQQgRyQ==
     steps:
+      - name: Exercise the candidate Desktop only on ordinary PRs changing the native check
+        if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/genui-')
+        run: |
+          echo "DSH_DESKTOP_VERSION=0.3.0-rc.4" >> "$GITHUB_ENV"
+          echo "DSH_DESKTOP_CHANNEL=stable" >> "$GITHUB_ENV"
+          echo "DSH_DESKTOP_SHA512=Jv8PsgtnZiYK8AdRPThtv7eBHoZ2ewbrVJAvWgKTM8rfs13jCSgZvlvB4sGpnICOUkJrj0ZrYV0OgdsUYrYOwA==" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.release.tag_name || github.sha }}
@@ -111,7 +130,7 @@ jobs:
           name: genui-compat-candidate
           path: ${{ runner.temp }}/genui-compat-candidate/
       - id: replay
-        run: node scripts/prepare-published-host.mjs 0.2.3-alpha.4
+        run: node scripts/prepare-published-host.mjs "$DSH_DESKTOP_VERSION"
       - name: Fetch and verify the exact official signed application
         shell: bash
         run: |
@@ -120,8 +139,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/dsh-desktop"
           cd "$RUNNER_TEMP/dsh-desktop"
           curl --fail --show-error --silent --location --retry 2 --max-time 360 -o Desktop.zip \
-            https://download.deepseek.com/dsh-desk/bin/mac-arm64/develop/deepseek-harness-0.2.3-alpha.4-mac-arm64.zip
-          printf '%s  Desktop.zip\n' "$(printf '%s' 'SMiaioYc/PZ+JpohNV7Gf+vlMofCrDnmF5PEMfIKgq/8uYsxFubofUQ3hBbP/p9gco4a70gZCpMvW0JuQQgRyQ==' | openssl base64 -d -A | xxd -p -c 128)" | shasum -a 512 -c -
+            "https://download.deepseek.com/dsh-desk/bin/mac-arm64/${DSH_DESKTOP_CHANNEL}/deepseek-harness-${DSH_DESKTOP_VERSION}-mac-arm64.zip"
+          printf '%s  Desktop.zip\n' "$(printf '%s' "$DSH_DESKTOP_SHA512" | openssl base64 -d -A | xxd -p -c 128)" | shasum -a 512 -c -
           ditto -x -k Desktop.zip .
           app="$(find "$PWD" -maxdepth 2 -type d -name '*.app' -print -quit)"
           test -n "$app"
@@ -132,10 +151,10 @@ jobs:
           CANDIDATE: ${{ runner.temp }}/genui-compat-candidate/genui.tgz
           SHA: ${{ needs.package.outputs.sha256 }}
           REPLAY_ROOT: ${{ steps.replay.outputs.root }}
-        run: node scripts/check-desktop-release.mjs "$DESKTOP_APP" "$CANDIDATE" "$SHA" "$REPLAY_ROOT"
+        run: node scripts/check-desktop-release.mjs "$DESKTOP_APP" "$CANDIDATE" "$SHA" "$REPLAY_ROOT" "$DSH_DESKTOP_VERSION"
       - name: Archive the synthetic Desktop screenshot
         uses: actions/upload-artifact@v4
         with:
           name: genui-native-desktop-acceptance
-          path: ${{ runner.temp }}/genui-compat-candidate/desktop-0.2.3-alpha.4.png
+          path: ${{ runner.temp }}/genui-compat-candidate/desktop-${{ env.DSH_DESKTOP_VERSION }}.png
           if-no-files-found: warn
