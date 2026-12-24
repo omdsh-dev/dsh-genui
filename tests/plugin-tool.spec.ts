@@ -791,4 +791,42 @@ describe('validate_dsh_ui tool', () => {
     expect(result).toContain('warning=block_markdown path=items[0].content kind=fenced_code replacement=code')
     expect(result).toContain('warning=block_markdown path=items[1].content kind=markdown_table replacement=table')
   })
+
+  it('emits non-blocking efficiency warnings for single-child card, dual focal point, and repeated computed field', async () => {
+    const singleChild = String(await vtool.execute({
+      spec: { items: [{ type: 'card', items: [{ type: 'stat', label: 'A', value: '1' }] }] },
+    }))
+    expect(singleChild).toContain('status=valid')
+    expect(singleChild).toContain('next=emit_fence')
+    expect(singleChild).toContain('warning=efficiency kind=single_child_card')
+
+    // card with tone + single list is a semantic container and must NOT trigger single_child_card.
+    const toneList = String(await vtool.execute({
+      spec: { items: [{ type: 'card', title: '风险', tone: 'warning', items: [{ type: 'list', items: ['a', 'b'] }] }] },
+    }))
+    expect(toneList).toContain('status=valid')
+    expect(toneList).not.toContain('single_child_card')
+
+    const dualFocal = String(await vtool.execute({
+      spec: { items: [{ type: 'hero', title: '封面' }, { type: 'stat', label: '主指标', value: '99%', size: 'hero' }] },
+    }))
+    expect(dualFocal).toContain('status=valid')
+    expect(dualFocal).toContain('next=emit_fence')
+    expect(dualFocal).toContain('warning=efficiency kind=dual_focal_point')
+
+    const repeated = String(await vtool.execute({
+      spec: {
+        computed: [{ id: 'total', expr: 'price * 2' }],
+        items: [
+          { type: 'input', id: 'price', value: '10' },
+          { type: 'stat', label: '总价', value: '{{total}}' },
+          { type: 'text', content: '合计 {{total}}' },
+          { type: 'table', columns: ['项目', '金额'], rows: [['总计', '{{total}}']] },
+        ],
+      },
+    }))
+    expect(repeated).toContain('status=valid')
+    expect(repeated).toContain('next=emit_fence')
+    expect(repeated).toContain('warning=efficiency kind=repeated_computed_field')
+  })
 })

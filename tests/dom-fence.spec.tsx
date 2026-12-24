@@ -6,7 +6,7 @@ import { cleanup, fireEvent } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRoot } from 'react-dom/client'
 import type { Context } from '@deepseek-ai/cordis'
-import { installDomFenceRenderer, setDomRootFactory, sourceLanguageOf } from '../src/client/dom-fence.tsx'
+import { cancelSwapTransition, installDomFenceRenderer, setDomRootFactory, sourceLanguageOf, swapWithTransition } from '../src/client/dom-fence.tsx'
 import { inject } from '../src/client/index.tsx'
 import { clearSessionPanel, getPanelSpec } from '../src/client/panel-store.ts'
 
@@ -2454,4 +2454,242 @@ describe('incremental discovery (scan budget, dedupe, source rescan)', () => {
       setDomRootFactory(createRoot)
     }
   }, 15000)
+})
+
+describe('multi-fence streaming settle keep-alive and event-driven root observer', () => {
+  it('preserves input DOM node, draft, and tab selection on 2nd fence across streaming→settled', async () => {
+    localStorage.clear()
+    const row = assistantRow('multi-fence-settle', true)
+    const firstBlock = stockCodeBlock(VALID_SPEC, 'dsh-ui')
+    const secondSpec = JSON.stringify({
+      items: [
+        { type: 'input', id: 'query', label: 'Query' },
+        {
+          type: 'tabs',
+          tabs: [
+            { label: 'Tab 1', items: [{ type: 'text', content: 'First tab' }] },
+            { label: 'Tab 2', items: [{ type: 'text', content: 'Second tab' }] },
+          ],
+        },
+      ],
+    })
+    const secondBlock = stockCodeBlock(secondSpec, 'dsh-ui')
+    row.append(firstBlock, secondBlock)
+    document.body.append(row)
+
+    const dispose = installDomFenceRenderer(makeModernCtx('multi-fence-session'), () => {})
+    try {
+      expect(await waitFor(() => secondBlock.nextElementSibling?.querySelector('input') != null)).toBe(true)
+      const secondContainer = secondBlock.nextElementSibling as HTMLElement
+      const input = secondContainer.querySelector('input')!
+      fireEvent.change(input, { target: { value: 'keep draft across settle' } })
+      const tab2 = Array.from(secondContainer.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+        .find(button => button.textContent === 'Tab 2')!
+      fireEvent.click(tab2)
+      expect(tab2.getAttribute('aria-selected')).toBe('true')
+      // 流式阶段不提前写入持久化存储。
+      expect(localStorage.getItem('dsh.genui.interaction')).toBeNull()
+
+      row.removeAttribute('data-streaming')
+      expect(await waitFor(() => (localStorage.getItem('dsh.genui.interaction') ?? '').includes('keep draft across settle'))).toBe(true)
+
+      expect(input.isConnected).toBe(true)
+      expect(secondContainer.querySelector('input')).toBe(input)
+      expect(input.value).toBe('keep draft across settle')
+      expect(tab2.isConnected).toBe(true)
+      expect(tab2.getAttribute('aria-selected')).toBe('true')
+    } finally {
+      dispose()
+      localStorage.clear()
+    }
+  })
+
+  it('keeps component mounted and persists draft when data-chat-anchor-key arrives at settle', async () => {
+    localStorage.clear()
+    const row = document.createElement('div')
+    row.setAttribute('data-chat-flow-kind', 'assistant-step')
+    row.setAttribute('data-streaming', '')
+    const formSpec = JSON.stringify({ items: [{ type: 'input', id: 'late', label: 'Late Anchor' }] })
+    const block = stockCodeBlock(formSpec, 'dsh-ui')
+    row.append(block)
+    document.body.append(row)
+
+    const dispose = installDomFenceRenderer(makeModernCtx('delayed-anchor-session'), () => {})
+    try {
+      expect(await waitFor(() => block.nextElementSibling?.querySelector('input') != null)).toBe(true)
+      const container = block.nextElementSibling as HTMLElement
+      const input = container.querySelector('input')!
+      fireEvent.change(input, { target: { value: 'delayed anchor draft' } })
+      expect(localStorage.getItem('dsh.genui.interaction')).toBeNull()
+
+      row.setAttribute('data-chat-anchor-key', '14:assistant-step9:0')
+      row.removeAttribute('data-streaming')
+
+      expect(await waitFor(() => {
+        const raw = localStorage.getItem('dsh.genui.interaction') ?? ''
+        return raw.includes('dom:14:assistant-step9:0:1') && raw.includes('delayed anchor draft')
+      })).toBe(true)
+      expect(input.isConnected).toBe(true)
+      expect(container.querySelector('input')).toBe(input)
+      expect(input.value).toBe('delayed anchor draft')
+    } finally {
+      dispose()
+      localStorage.clear()
+    }
+  })
+
+  it('performs zero document.querySelectorAll calls over 600ms idle when [data-chat-flow] is mounted', async () => {
+    const transcript = document.createElement('div')
+    transcript.setAttribute('data-chat-flow', '')
+    const row = assistantRow('zero-poll-row')
+    row.append(stockCodeBlock(VALID_SPEC, 'dsh-ui'))
+    transcript.append(row)
+    document.body.append(transcript)
+
+    const dispose = installDomFenceRenderer(makeModernCtx('zero-poll-session'), () => {})
+    try {
+      expect(await waitFor(() => row.querySelector('.genui-dom-fence')?.textContent?.includes('你好，世界') === true)).toBe(true)
+      await tick(60)
+      const queries = vi.spyOn(document, 'querySelectorAll')
+      await tick(600)
+      expect(queries).not.toHaveBeenCalled()
+    } finally {
+      dispose()
+    }
+  })
+})
+
+describe('streaming resilience, hints, and interruptible transitions', () => {
+  it('retains mounted DOM and user input across a transient unparseable streaming chunk, then updates or falls back at settle', async () => {
+    const row = assistantRow('stream-retain', true)
+    const initial = '{"items":[{"type":"input","id":"note","label":"备注"},{"type":"text","content":"第一段"}'
+    const block = stockCodeBlock(initial, 'dsh-ui')
+    const code = block.querySelector('code')!
+    row.append(block)
+    document.body.append(row)
+    const send = vi.fn()
+    const dispose = installDomFenceRenderer(makeCtx('s-retain', send), send)
+    try {
+      expect(await waitFor(() => row.querySelector('.genui-dom-fence [data-genui]') !== null)).toBe(true)
+      const input = row.querySelector<HTMLInputElement>('.genui-dom-fence input')!
+      expect(input).not.toBeNull()
+      fireEvent.change(input, { target: { value: '用户输入草稿' } })
+      expect(input.value).toBe('用户输入草稿')
+      expect(row.querySelector('[data-genui-streaming-hint]')).not.toBeNull()
+
+      // Inject a transient unparseable rewrite while still streaming: DOM and user input must survive.
+      code.textContent = '{broken transient streaming chunk'
+      await tick()
+      const survivingInput = row.querySelector<HTMLInputElement>('.genui-dom-fence input')
+      expect(survivingInput).toBe(input)
+      expect(survivingInput?.value).toBe('用户输入草稿')
+      expect(block.style.display).toBe('none')
+
+      // Subsequent valid chunk updates seamlessly and keeps input state.
+      code.textContent = '{"items":[{"type":"input","id":"note","label":"备注"},{"type":"text","content":"第一段"},{"type":"text","content":"第二段"}]}'
+      expect(await waitFor(() => row.querySelector('.genui-dom-fence')?.textContent?.includes('第二段') === true)).toBe(true)
+      expect(row.querySelector<HTMLInputElement>('.genui-dom-fence input')?.value).toBe('用户输入草稿')
+
+      // Settle clears streaming hint.
+      row.removeAttribute('data-streaming')
+      expect(await waitFor(() => row.querySelector('[data-genui-streaming-hint]') === null)).toBe(true)
+    } finally {
+      dispose()
+    }
+  })
+
+  it('unmounts and shows FenceDiagnostic when a retained streaming block settles with invalid JSON', async () => {
+    const row = assistantRow('stream-settle-bad', true)
+    const block = stockCodeBlock('{"items":[{"type":"text","content":"有效前序"}', 'dsh-ui')
+    const code = block.querySelector('code')!
+    row.append(block)
+    document.body.append(row)
+    const send = vi.fn()
+    const dispose = installDomFenceRenderer(makeCtx('s-settle-bad', send), send)
+    try {
+      expect(await waitFor(() => row.querySelector('.genui-dom-fence')?.textContent?.includes('有效前序') === true)).toBe(true)
+      // Corrupt while streaming → retained.
+      code.textContent = '{completely invalid'
+      await tick()
+      expect(row.querySelector('.genui-dom-fence')).not.toBeNull()
+      // Settle → unmounted, raw block restored.
+      row.removeAttribute('data-streaming')
+      expect(await waitFor(() => row.querySelector('.genui-dom-fence') === null)).toBe(true)
+      expect(block.style.display).toBe('')
+    } finally {
+      dispose()
+    }
+  })
+
+  it('shows truncated notice when settled with an interrupted tail', async () => {
+    const row = assistantRow('stream-truncated', true)
+    const block = stockCodeBlock('{"items":[{"type":"text","content":"已完成段"},{"type":"text","content":"被截断', 'dsh-ui')
+    row.append(block)
+    document.body.append(row)
+    const send = vi.fn()
+    const dispose = installDomFenceRenderer(makeCtx('s-trunc', send), send)
+    try {
+      expect(await waitFor(() => row.querySelector('[data-genui-streaming-hint]') !== null)).toBe(true)
+      expect(row.querySelector('[data-genui-truncated-notice]')).toBeNull()
+
+      row.removeAttribute('data-streaming')
+      expect(await waitFor(() => row.querySelector('[data-genui-truncated-notice]') !== null)).toBe(true)
+      expect(row.querySelector('[data-genui-streaming-hint]')).toBeNull()
+      expect(row.querySelector('.genui-dom-fence')?.textContent).toContain('已完成段')
+    } finally {
+      dispose()
+    }
+  })
+
+  it('interrupts swapWithTransition cleanly on cancelSwapTransition, removing ghost, inline locks, and fallback timer', () => {
+    vi.useFakeTimers()
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout')
+    const container = document.createElement('div')
+    const outgoing = document.createElement('div')
+    outgoing.textContent = 'skeleton'
+    container.append(outgoing)
+    document.body.append(container)
+
+    let height = 100
+    vi.spyOn(container, 'getBoundingClientRect').mockImplementation(() => ({
+      height, width: 400, top: 0, left: 0, bottom: height, right: 400, x: 0, y: 0, toJSON: () => ({}),
+    }))
+    const cancelAnim = vi.fn()
+    const neverFinished = new Promise<void>(() => {})
+    const fakeAnim = { finished: neverFinished, cancel: cancelAnim } as unknown as Animation
+    const origAnimate = HTMLElement.prototype.animate
+    const origGetAnims = HTMLElement.prototype.getAnimations
+    HTMLElement.prototype.animate = vi.fn(() => fakeAnim)
+    HTMLElement.prototype.getAnimations = vi.fn(() => [fakeAnim])
+
+    try {
+      swapWithTransition(container, () => {
+        height = 240
+        outgoing.remove()
+        const incoming = document.createElement('div')
+        incoming.textContent = 'real content'
+        container.prepend(incoming)
+      })
+      // Mid-transition: ghost exists and height/overflow are locked.
+      expect(container.querySelector('[aria-hidden="true"]')).not.toBeNull()
+      expect(container.style.overflow).toBe('hidden')
+      expect(container.style.height).toBe('240px')
+
+      // Interrupt immediately (as when a 2nd streaming component arrives or unmount occurs).
+      cancelSwapTransition(container)
+      expect(container.querySelector('[aria-hidden="true"]')).toBeNull()
+      expect(container.style.height).toBe('')
+      expect(container.style.overflow).toBe('')
+      expect(container.style.transition).toBe('')
+      expect(container.style.position).toBe('')
+      expect(cancelAnim).toHaveBeenCalled()
+      expect(clearSpy).toHaveBeenCalled()
+    } finally {
+      HTMLElement.prototype.animate = origAnimate
+      HTMLElement.prototype.getAnimations = origGetAnims
+      clearSpy.mockRestore()
+      vi.useRealTimers()
+      container.remove()
+    }
+  })
 })

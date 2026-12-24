@@ -173,7 +173,7 @@
   padding: 0 6px;
   border-radius: 999px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 500;
@@ -226,7 +226,7 @@
   background: var(--bg-subtle);
 }
 .micro-btn[aria-expanded='true'] {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
 }
 
@@ -329,8 +329,17 @@
   transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 
+.specimen__code[inert] {
+  visibility: hidden;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out),
+    visibility 0s linear var(--dur-fast);
+}
+
 .specimen.is-source-open .specimen__code {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
   transform: translateY(0);
 }
@@ -423,6 +432,13 @@
   gap: 12px;
 }
 
+.comm-compose__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1 1 auto;
+}
+
 .comm-compose__copy {
   display: flex;
   flex-direction: column;
@@ -457,7 +473,7 @@
   align-items: center;
   height: 28px;
   padding: 0 11px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-control);
   border-radius: 999px;
   background: var(--surface);
   color: var(--ink-2);
@@ -471,7 +487,7 @@
 }
 .seed-pill:hover,
 .seed-pill.is-selected {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent-line);
   background: var(--accent-soft);
 }
@@ -481,7 +497,7 @@
   align-items: center;
   gap: 8px;
   padding: 5px 5px 5px 15px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-control);
   border-radius: 999px;
   background: var(--surface);
   box-shadow: 0 1px 2px rgba(15, 17, 21, 0.04);
@@ -497,8 +513,10 @@ body[data-ds-dark-theme] .comm-input-bar {
 }
 
 .comm-input-bar:focus-within {
-  border-color: var(--accent-line);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--accent-text);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
 }
 
 .comm-input {
@@ -651,7 +669,7 @@ body[data-ds-dark-theme] .comm-input-bar {
   border-radius: 999px;
   border: 1px solid var(--accent-line);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 10px;
   font-weight: 500;
   white-space: nowrap;
@@ -735,9 +753,18 @@ body[data-ds-dark-theme] .drawer-backdrop {
   pointer-events: none;
   transition: transform var(--dur-med) var(--ease-out), opacity var(--dur-fast) var(--ease-out), filter var(--dur-fast) var(--ease-out);
 }
+.drawer[inert] {
+  visibility: hidden;
+  transition:
+    transform var(--dur-med) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out),
+    filter var(--dur-fast) var(--ease-out),
+    visibility 0s linear var(--dur-med);
+}
 .drawer.is-open {
   transform: translateX(0);
   opacity: 1;
+  visibility: visible;
   filter: blur(0);
   pointer-events: auto;
 }
@@ -814,7 +841,7 @@ body[data-ds-dark-theme] .drawer-backdrop {
   transition: color var(--dur-quick) var(--ease-out);
 }
 .drawer__sec-head a:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .drawer__list {
@@ -902,7 +929,7 @@ body[data-ds-dark-theme] .drawer-backdrop {
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 500;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .drawer__starter-desc {
@@ -1068,7 +1095,7 @@ body[data-ds-dark-theme] .modal::backdrop {
 .modal__cat {
   height: 28px;
   padding: 0 11px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-control);
   border-radius: 999px;
   background: transparent;
   color: var(--ink-2);
@@ -1080,7 +1107,7 @@ body[data-ds-dark-theme] .modal::backdrop {
   background: var(--bg-subtle);
 }
 .modal__cat.is-active {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent-line);
   background: var(--accent-soft);
   font-weight: 500;
@@ -1093,9 +1120,14 @@ body[data-ds-dark-theme] .modal::backdrop {
   gap: 6px;
   min-height: 38px;
   padding: 6px 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-control);
   border-radius: 10px;
   background: var(--bg-subtle);
+}
+.modal__components:focus-within {
+  border-color: var(--accent-text);
+  outline: 2px solid var(--accent-text);
+  outline-offset: 1px;
 }
 
 .modal__chips {
@@ -1112,7 +1144,7 @@ body[data-ds-dark-theme] .modal::backdrop {
   border-radius: 999px;
   background: var(--accent-soft);
   border: 1px solid var(--accent-line);
-  color: var(--accent);
+  color: var(--accent-text);
   font-family: var(--font-mono);
   font-size: 11.5px;
   white-space: nowrap;
@@ -1150,7 +1182,7 @@ body[data-ds-dark-theme] .modal::backdrop {
 .modal__textarea {
   width: 100%;
   padding: 9px 12px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-control);
   border-radius: 10px;
   background: var(--bg);
   color: var(--ink);
@@ -1160,8 +1192,9 @@ body[data-ds-dark-theme] .modal::backdrop {
 }
 .modal__input:focus,
 .modal__textarea:focus {
-  border-color: var(--accent-line);
-  outline: none;
+  border-color: var(--accent-text);
+  outline: 2px solid var(--accent-text);
+  outline-offset: 1px;
 }
 
 .modal__check {

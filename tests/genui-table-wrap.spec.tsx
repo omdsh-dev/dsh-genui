@@ -50,27 +50,28 @@ function wrapperOf(container: HTMLElement): HTMLElement {
   return table!.parentElement as HTMLElement
 }
 
-describe('table.wrap opt-in prose layout', () => {
-  it('validates the public boolean field and preserves its opt-in meaning', () => {
+describe('table.wrap default prose layout and wrap: false opt-out', () => {
+  it('validates the public boolean field and preserves both true and explicit false', () => {
+    // New rule: tables wrap prose text columns by default (`wrap !== false`), so
+    // `guard.ts` must preserve explicit `wrap: false` for dense numeric-only wide tables.
     for (const wrap of [true, false]) {
       const result = processGenuiSpec(proseSpec(wrap))
       expect(result.errors).toEqual([])
-      expect(result.spec?.items[0]).toMatchObject(wrap ? { wrap: true } : { type: 'table' })
-      if (!wrap) expect(result.spec?.items[0]).not.toHaveProperty('wrap')
+      expect(result.spec?.items[0]).toMatchObject({ type: 'table', wrap })
     }
     const value = proseSpec(true)
     expect(processGenuiSpec({ items: [{ ...value.items[0], wrap: 'true' }] }).errors.join(' ')).toContain('wrap')
   })
-  it('marks the scroll wrapper when wrap is true', () => {
-    const { container } = render(<GenuiBlock spec={proseSpec(true)} />)
-    expect(wrapperOf(container).className).toContain('tableWrapProse')
+  it('marks the scroll wrapper by default and when wrap is true', () => {
+    for (const spec of [proseSpec(), proseSpec(true)]) {
+      const { container } = render(<GenuiBlock spec={spec} />)
+      expect(wrapperOf(container).className).toContain('tableWrapProse')
+    }
   })
 
-  it('leaves the data-table DOM untouched when wrap is omitted', () => {
-    for (const spec of [proseSpec(), proseSpec(false)]) {
-      const { container } = render(<GenuiBlock spec={spec} />)
-      expect(wrapperOf(container).className).not.toContain('tableWrapProse')
-    }
+  it('uses the nowrap data-table DOM when wrap is explicitly false', () => {
+    const { container } = render(<GenuiBlock spec={proseSpec(false)} />)
+    expect(wrapperOf(container).className).not.toContain('tableWrapProse')
   })
 
   it('renders the same cells in both modes (wrap is layout only)', () => {
@@ -92,16 +93,16 @@ describe('table.wrap opt-in prose layout', () => {
     expect(td.className).toContain('tdMultiline')
   })
 
-  it('keeps numeric columns on one line in prose mode', () => {
+  it('keeps numeric columns on one line in default prose mode and omits marker when wrap is false', () => {
     const { container } = render(<GenuiBlock spec={{
-      items: [{ type: 'table', columns: ['日期', '金额'], rows: [['2026-12-08', '1,234,567.89']], wrap: true }],
+      items: [{ type: 'table', columns: ['日期', '金额'], rows: [['2026-12-08', '1,234,567.89']] }],
     }} />)
-    // ISO dates stay together without changing numeric sort or sum semantics.
+    // ISO dates and numeric columns stay nowrap under default prose wrapping.
     const cells = container.querySelectorAll('td')
     expect(cells[0]!.className).toContain('tdNumNowrap')
     expect(cells[1]!.className).toContain('tdNumNowrap')
     const plain = render(<GenuiBlock spec={{
-      items: [{ type: 'table', columns: ['金额'], rows: [['1,234,567.89']] }],
+      items: [{ type: 'table', columns: ['金额'], rows: [['1,234,567.89']], wrap: false }],
     }} />).container
     expect(plain.querySelectorAll('td')[0]!.className).not.toContain('tdNumNowrap')
   })
