@@ -84,6 +84,10 @@ body[data-ds-dark-theme] .x {
 .counter[data-level='invalid'] .counterText { color: var(--social-error); font-weight: 700; }
 .threadFooter { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 16px 12px 68px; }
 .summary { flex: 1 1 auto; font-size: var(--dsl-g-font-meta, 12.5px); color: var(--social-error); font-weight: 600; }
+.copyBtn, .seeMore, .deviceSwitch button {
+  min-width: var(--a11y-target-min, 24px);
+  min-height: var(--a11y-target-min, 24px);
+}
 .copyBtn {
   padding: 3px 10px;
   border: 1px solid var(--dsl-g-border, #c6ced8);
@@ -139,6 +143,9 @@ body[data-ds-dark-theme] .linkedin {
 }
 .seeMore:hover { color: var(--social-link); text-decoration: underline; }
 .seeMore:focus-visible, .deviceSwitch button:focus-visible { outline: 2px solid var(--dsl-g-accent, #0a66c2); outline-offset: 2px; border-radius: 2px; }
+.deviceSwitch button:focus-visible { outline-offset: -2px; border-radius: 0; }
+.deviceSwitch button:first-child:focus-visible { border-radius: 999px 0 0 999px; }
+.deviceSwitch button:last-child:focus-visible { border-radius: 0 999px 999px 0; }
 .liMedia { margin-top: 8px; border-left: 0; border-right: 0; }
 .liActions {
   display: flex;

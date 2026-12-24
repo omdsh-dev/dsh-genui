@@ -551,7 +551,11 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
           const isBundledSkill = skill.source === 'bundled'
             && skill.provider === BUNDLED_SKILL_PROVIDER
           if (!isBundledSkill) {
-            referenceUpdate = componentReference(await readBundledReferenceSections(), skill.content)
+            try {
+              referenceUpdate = componentReference(await readBundledReferenceSections(), skill.content)
+            } catch (error) {
+              console.warn('[dsh-genui] failed to synchronize bundled SKILL.md reference; continuing without update:', error)
+            }
           }
         }
       }

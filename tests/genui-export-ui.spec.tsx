@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { Blob as NodeBlob } from 'node:buffer'
 import { URL as NodeURL } from 'node:url'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -47,6 +48,16 @@ describe('artifact export entry points', () => {
     expect(trigger.textContent).toBe('')
     expect(trigger.getAttribute('aria-label')).toBe('导出')
     expect(trigger.getAttribute('title')).toBe('导出')
+  })
+
+  it('keeps export controls in flow after the content and bounds long messages and menus', () => {
+    const { container } = render(<ExportableGenuiBlock spec={{ items: [{ type: 'text', content: 'First line' }] }} />)
+    const toolbar = container.querySelector('[data-genui-export]')!
+    expect(screen.getByText('First line').compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const css = readFileSync('src/client/artifact/ArtifactExport.module.css', 'utf8')
+    expect(css).toMatch(/\.chrome\s*\{[^}]*position:\s*relative/)
+    expect(css).toMatch(/\.statusError\s*\{[^}]*overflow-wrap:\s*anywhere/)
+    expect(css).toMatch(/\.menu\s*\{[^}]*max-width:\s*min\(100%,/)
   })
 
   it('shows export for settled tool and panel content', () => {

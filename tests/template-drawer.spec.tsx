@@ -37,7 +37,7 @@ describe('TemplateDrawer', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
-  it('渲染全部分类 chip 与模板卡片', () => {
+  it('渲染全部分类标签与模板卡片', () => {
     renderDrawer()
     for (const c of ['全部', '仪表盘', '数据', '流程', '图表', '交互', '测验', '高级']) {
       expect(screen.getByRole('tab', { name: c })).toBeTruthy()
@@ -47,7 +47,21 @@ describe('TemplateDrawer', () => {
     }
   })
 
-  it('分类过滤：点「测验」只显示图表类模板', () => {
+  it('分类与卡片共用单行标签切换，键盘跳到末项时更新面板关联并关闭旧预览', () => {
+    renderDrawer()
+    fireEvent.click(screen.getByText('项目仪表盘'))
+    const first = screen.getByRole('tab', { name: '全部' })
+    const last = screen.getByRole('tab', { name: '高级' })
+    fireEvent.keyDown(first, { key: 'End' })
+    expect(document.activeElement).toBe(last)
+    expect(last.getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(last.id)
+    expect(document.querySelector('[data-genui-template-preview]')).toBeNull()
+    fireEvent.keyDown(last, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(first)
+  })
+
+  it('分类过滤：点「测验」只显示测验类模板', () => {
     renderDrawer()
     fireEvent.click(screen.getByRole('tab', { name: '测验' }))
     expect(screen.queryByText('项目仪表盘')).toBeNull()

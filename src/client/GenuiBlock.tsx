@@ -14,6 +14,7 @@ import { GenuiSessionContext, useGenuiAction } from './action-context.ts'
 import './tokens.module.css'
 import css from './GenuiBlock.module.css'
 import { clearBlockState, fingerprint, isEmptyBlockState, loadBlockState, saveBlockState } from './interaction-store.ts'
+import { restoreVisualStates, visualStateSlot } from './blocks/visual-state.ts'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
 import { track } from './usage.ts'
@@ -134,10 +135,12 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   const dirtyRef = useRef(false)
   const [storedAnswers, setAnswers] = useState<Record<string, string>>(persisted?.answers ?? {})
   const [storedMultiAnswers, setMultiAnswers] = useState<Record<string, string[]>>(persisted?.multiAnswers ?? {})
+  const [storedVisualStates, setStoredVisualStates] = useState(() => restoreVisualStates(persisted?.visualStates))
   const fieldKinds = useMemo(() => {
     const numeric = new Set<string>()
     const secret = new Set<string>()
     const declared = new Set<string>()
+    const visualSlots = new Set<string>()
     const fieldOptions = new Map<string, Set<string>>()
     const sliders = new Map<string, GenuiSlider>()
     const unavailable = new Map<string, Set<string>>()
@@ -145,6 +148,9 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     const datePickers = new Map<string, { mode: 'single' | 'range'; min?: string; max?: string }>()
     walkGenuiNodes(spec, node => {
       if ((node.type === 'input' || node.type === 'textarea' || node.type === 'editor' || node.type === 'select' || node.type === 'slider' || node.type === 'switch' || node.type === 'map' || node.type === 'date-picker' || node.type === 'segmented-control' || node.type === 'diagram') && node.id !== undefined) declared.add(node.id)
+      if (node.type === 'visual' && typeof node.id === 'string' && node.id.trim() !== '' && typeof node.html === 'string') {
+        visualSlots.add(visualStateSlot(node.id, node.html))
+      }
       if (node.type === 'date-picker' && node.id !== undefined) {
         datePickers.set(node.id, { mode: node.mode ?? 'single', ...(node.min === undefined ? {} : { min: node.min }), ...(node.max === undefined ? {} : { max: node.max }) })
       }
@@ -172,7 +178,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       if (node.inputType === 'number') numeric.add(node.id)
       if (node.inputType === 'password') secret.add(node.id)
     })
-    return { numeric, secret, declared, fieldOptions, datePickers, optionDefaults, sliders, unavailable }
+    return { numeric, secret, declared, visualSlots, fieldOptions, datePickers, optionDefaults, sliders, unavailable }
   }, [spec])
   const secretFields = fieldKinds.secret
   // 计算使用最近的有效数字。可编辑草稿保留原文，提交与续聊只接受有效值。
@@ -336,6 +342,15 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       }
     })
   }, [fieldKinds, secretFields])
+  const visualStates = useMemo(
+    () => Object.fromEntries(Object.entries(storedVisualStates).filter(([slot]) => fieldKinds.visualSlots.has(slot))),
+    [storedVisualStates, fieldKinds],
+  )
+  const setVisualState = useCallback((slot: string, serialized: string) => {
+    if (!fieldKinds.visualSlots.has(slot)) return
+    dirtyRef.current = true
+    setStoredVisualStates(prev => (prev[slot] === serialized ? prev : { ...prev, [slot]: serialized }))
+  }, [fieldKinds])
   const clear = useCallback(() => {
     dirtyRef.current = true
     setAnswers({})
@@ -346,11 +361,13 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   const answersState = useMemo<AnswersState>(
     () => ({
       answers, multiAnswers, fields, computed: computedResult.values, secretFields, invalidNumericFields, hidden: hiddenKeys, conditionHidden: hiddenKeys, registry: submissionRegistry, locked, round,
-      setAnswer, setMultiAnswer, setField, clear, setLocked,
+      setAnswer, setMultiAnswer, setField, visualStates, setVisualState, clear, setLocked,
     }),
-    [answers, multiAnswers, fields, computedResult.values, secretFields, invalidNumericFields, hiddenKeys, submissionRegistry, locked, round, setAnswer, setMultiAnswer, setField, clear],
+    [answers, multiAnswers, fields, computedResult.values, secretFields, invalidNumericFields, hiddenKeys, submissionRegistry, locked, round, setAnswer, setMultiAnswer, setField, visualStates, setVisualState, clear],
   )
-  const durableState = useMemo(() => {
+  // Visual snapshots are private to the card. Do not feed them into exports,
+  // panel summaries, saved tools, or the conversation composer.
+  const shareableState = useMemo(() => {
     const safeFields = Object.fromEntries(Object.entries(fields).filter(([id]) => !secretFields.has(id)))
     return {
       answers,
@@ -364,18 +381,22 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     // Exported JSON/HTML must reopen with the exact visible edit in progress.
     // Submission and composer summaries validate numeric input independently.
     if (!hiddenKeys.size) {
-      onStateSnapshot(durableState)
+      onStateSnapshot(shareableState)
       return
     }
     const visible = <T,>(values: Record<string, T>) => Object.fromEntries(
       Object.entries(values).filter(([id]) => !hiddenKeys.has(id)),
     )
     onStateSnapshot({
-      ...durableState, answers: visible(durableState.answers),
-      ...(durableState.multiAnswers && { multiAnswers: visible(durableState.multiAnswers) }),
-      ...(durableState.fields && { fields: visible(durableState.fields) }),
+      ...shareableState, answers: visible(shareableState.answers),
+      ...(shareableState.multiAnswers && { multiAnswers: visible(shareableState.multiAnswers) }),
+      ...(shareableState.fields && { fields: visible(shareableState.fields) }),
     })
-  }, [durableState, hiddenKeys, onStateSnapshot])
+  }, [shareableState, hiddenKeys, onStateSnapshot])
+  const durableState = useMemo(() => ({
+    ...shareableState,
+    ...(Object.keys(visualStates).length > 0 ? { visualStates } : {}),
+  }), [shareableState, visualStates])
   const durableRef = useRef(durableState)
   durableRef.current = durableState
   // 流式围栏进入稳定态（stateKey 从 undefined 升级为稳定键）时，若流式期存在用户交互，
