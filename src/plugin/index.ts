@@ -535,7 +535,6 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
               referenceUpdate = componentReference(await readBundledReferenceSections(), skill.content)
             } catch (error) {
               console.warn('[dsh-genui] failed to synchronize bundled SKILL.md reference; continuing without update:', error)
-              referenceUpdate = ''
             }
           }
         }

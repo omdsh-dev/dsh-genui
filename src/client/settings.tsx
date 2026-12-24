@@ -182,6 +182,10 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
   const check = checkPrompt(value)
   const sizeValid = isValidMermaidSize({ height: value.mermaidHeight, maxWidth: value.mermaidMaxWidth })
   const originValid = isValidPublicOrigin(value.publicOrigin)
+  // URL canonicalizes IPv4 shorthand and IPv6 literals. A local address is valid
+  // for same-device testing, so explain its scope without blocking a save.
+  const host = originValid && value.publicOrigin.trim() ? new URL(value.publicOrigin).hostname.replace(/\.$/, '') : ''
+  const loopback = host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host)
   const legacyTtl = value.qrScanTtlMs === saved.qrScanTtlMs && value.qrScanTtlMs % 60_000 !== 0
   const ttlValid = isValidQrScanTtlMs(value.qrScanTtlMs) && (legacyTtl || value.qrScanTtlMs % 60_000 === 0)
   const qrValid = originValid && ttlValid
@@ -504,9 +508,12 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
           placeholder={t('settings.qrPublicOriginPlaceholder')}
           disabled={disabled}
           aria-invalid={!originValid}
+          aria-describedby="genui-settings-qr-hint"
           onChange={(event: ChangeEvent<HTMLInputElement>) => edit('publicOrigin', event.target.value)}
         />
-        <p className={styles.hint}>{t('settings.qrPublicOriginHint')}</p>
+        <p id="genui-settings-qr-hint" className={styles.hint} aria-live="polite">
+          {loopback ? t('settings.qrLoopbackHint') : t('settings.qrPublicOriginHint')}
+        </p>
         {!originValid ? (
           <p className={styles.error} role="alert">{t('settings.qrPublicOriginInvalid')}</p>
         ) : null}
