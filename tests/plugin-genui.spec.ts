@@ -920,7 +920,7 @@ describe('bundled skill caching and AST reference reuse', () => {
     expect(readFileSpy.mock.calls.filter(call => String(call[0]).endsWith('SKILL.compact.md'))).toHaveLength(1)
   })
 
-  it('parses bundled SKILL.md AST at most once when an older custom user skill overrides it across turns', async () => {
+  async function customSkillContext() {
     vi.resetModules()
     const freshGenUI = await import('../src/plugin/index.ts')
     fromMarkdownSpy.mockClear()
@@ -942,6 +942,21 @@ describe('bundled skill caching and AST reference reuse', () => {
     } as never)
     await ctx.plugin(freshGenUI, { skillMode: 'full' })
 
+    return ctx
+  }
+
+  it('keeps the user skill usable and retries optional reference parsing after a transient failure', async () => {
+    const ctx = await customSkillContext()
+    fromMarkdownSpy.mockImplementationOnce(() => { throw new Error('temporary parser failure') })
+    const first = await ctx.systemPrompt.assemble({})
+    expect(first.sections.find(s => s.name === 'genui:fence')?.text).toContain('call the skill tool')
+    expect(first.sections.find(s => s.name === 'genui:reference')?.text).toBe('')
+    const next = await ctx.systemPrompt.assemble({})
+    expect(next.sections.find(s => s.name === 'genui:reference')?.text).toContain('shownPeople')
+  })
+
+  it('parses bundled SKILL.md AST at most once when an older custom user skill overrides it across turns', async () => {
+    const ctx = await customSkillContext()
     const first = await ctx.systemPrompt.assemble({})
     const second = await ctx.systemPrompt.assemble({})
     const third = await ctx.systemPrompt.assemble({})

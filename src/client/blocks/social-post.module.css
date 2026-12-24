@@ -83,6 +83,10 @@ body[data-ds-dark-theme] .x {
 .counter[data-level='invalid'] .counterFill { stroke: var(--social-error); }
 .counter[data-level='invalid'] .counterText { color: var(--social-error); font-weight: 700; }
 .summary { padding: 8px 16px 12px 68px; font-size: var(--dsl-g-font-meta, 12.5px); color: var(--social-error); font-weight: 600; }
+.copyBtn, .seeMore, .deviceSwitch button {
+  min-width: var(--a11y-target-min, 24px);
+  min-height: var(--a11y-target-min, 24px);
+}
 .copyBtn {
   min-width: var(--a11y-target-min, 24px);
   min-height: var(--a11y-target-min, 24px);
@@ -148,6 +152,9 @@ body[data-ds-dark-theme] .linkedin {
   box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff);
   border-radius: 2px;
 }
+.deviceSwitch button:focus-visible { outline-offset: -2px; border-radius: 0; }
+.deviceSwitch button:first-child:focus-visible { border-radius: 999px 0 0 999px; }
+.deviceSwitch button:last-child:focus-visible { border-radius: 0 999px 999px 0; }
 .liMedia { margin-top: 8px; border-left: 0; border-right: 0; }
 .liActions {
   display: flex;

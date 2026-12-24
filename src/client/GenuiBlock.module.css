@@ -1183,7 +1183,7 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 .tab:hover { color: var(--dsw-alias-label-primary); background: var(--dsl-g-hover); }
 .tab:active:not(:disabled) { transform: var(--dsl-g-active-press); }
 .tabActive { color: var(--dsw-alias-label-primary); font-weight: 650; border-bottom-color: var(--dsl-g-accent); }
-.tabScroll .tab:focus-visible { outline-offset: -2px; }
+.tabScroll .tab:focus-visible { outline: 2px solid var(--dsl-g-ring); outline-offset: -2px; }
 
 .avatar {
   width: 32px;
