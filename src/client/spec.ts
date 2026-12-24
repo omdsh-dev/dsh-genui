@@ -1078,7 +1078,7 @@ export interface GenuiVisual {
   title?: string
   /** Optional stable id enabling bounded local state persistence (saveState / restoreState). */
   id?: string
-  /** Optional action allowlist enabling user-activated emitAction back to the host. */
+  /** Actions the visual can request. Only explicit host confirmation sends one. */
   actions?: string[]
 }
 

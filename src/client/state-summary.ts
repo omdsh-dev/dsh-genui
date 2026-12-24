@@ -3,7 +3,7 @@
  *
  * Strictly excludes:
  * 1. `inputType: 'password'` fields (both key names and values).
- * 2. Any field, answer group, or visual id currently hidden by a `when` condition.
+ * 2. Any field or answer group currently hidden by a `when` condition.
  * 3. Blank values and incomplete numeric edits.
  *
  * Deterministically bounded to MAX_SUMMARY_ENTRIES (16) entries and
@@ -100,13 +100,6 @@ export function extractSanitizedStateSummary(
     rawEntries.push({ key: group, value: compactValue(nonEmpty.join(', ')) })
   }
 
-  for (const [slot, serialized] of Object.entries(state.visualStates ?? {})) {
-    const visualId = slot.includes('@') ? slot.slice(0, slot.indexOf('@')) : slot
-    if (visualId === '' || excluded.has(visualId) || hiddenKeys.has(visualId)) continue
-    const trimmed = serialized.trim()
-    if (trimmed === '' || trimmed === '{}' || trimmed === '[]') continue
-    rawEntries.push({ key: visualId, value: compactValue(trimmed, 120) })
-  }
   if (rawEntries.length === 0) return { entries: [], text: '', count: 0, truncated: false }
 
   let truncated = rawEntries.length > MAX_SUMMARY_ENTRIES

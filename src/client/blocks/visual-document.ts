@@ -1,72 +1,13 @@
 import type { LocaleId } from '../i18n/runtime.ts'
-import { fingerprint } from '../interaction-store.ts'
 
 /** The outer document owns the child's navigation policy. A fragment can
  * replace its own document, so a policy in the fragment alone is insufficient. */
 export const VISUAL_BRIDGE = 'dsh-genui:visual'
-export const VISUAL_MAX_STATE_BYTES = 16 * 1024
-export const VISUAL_MAX_STATE_DEPTH = 4
-export const VISUAL_MAX_ACTION_PAYLOAD_BYTES = 4 * 1024
-export const VISUAL_ACTION_MIN_INTERVAL_MS = 1500
-export const VISUAL_ACTION_MAX_PER_MINUTE = 10
 
 const LOCAL_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
 
 function escapeAttribute(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-}
-
-/** Stable state slot for a visual node: changing html starts from a clean slate. */
-export function visualStateSlot(id: string, html: string): string {
-  return `${id}@${fingerprint(html)}`
-}
-
-function utf8ByteLength(text: string): number {
-  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(text).length
-  return text.length * 2
-}
-
-function isPlainJsonValue(value: unknown, depth: number, maxDepth: number, seen: Set<object>): boolean {
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') return true
-  if (typeof value === 'number') return Number.isFinite(value)
-  if (typeof value !== 'object') return false
-  if (depth >= maxDepth) return false
-  if (seen.has(value)) return false
-  seen.add(value)
-  try {
-    if (Array.isArray(value)) {
-      return value.every(item => isPlainJsonValue(item, depth + 1, maxDepth, seen))
-    }
-    const proto = Object.getPrototypeOf(value)
-    if (proto !== Object.prototype && proto !== null) return false
-    for (const entry of Object.values(value as Record<string, unknown>)) {
-      if (entry === undefined) continue
-      if (!isPlainJsonValue(entry, depth + 1, maxDepth, seen)) return false
-    }
-    return true
-  } finally {
-    seen.delete(value)
-  }
-}
-
-/** Validate that a visual state or action payload is plain JSON within depth & byte limits. */
-export function validateVisualJsonValue(
-  value: unknown,
-  maxDepth: number,
-  maxBytes: number,
-): { ok: true; serialized: string; parsed: unknown } | { ok: false; reason: 'invalid' | 'too-large' } {
-  if (!isPlainJsonValue(value, 0, maxDepth, new Set())) {
-    return { ok: false, reason: 'invalid' }
-  }
-  let serialized: string
-  try {
-    serialized = JSON.stringify(value)
-  } catch {
-    return { ok: false, reason: 'invalid' }
-  }
-  if (typeof serialized !== 'string') return { ok: false, reason: 'invalid' }
-  if (utf8ByteLength(serialized) > maxBytes) return { ok: false, reason: 'too-large' }
-  return { ok: true, serialized, parsed: JSON.parse(serialized) as unknown }
 }
 
 // Message-source checks and size/error reporting are adapted from

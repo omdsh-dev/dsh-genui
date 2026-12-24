@@ -8,15 +8,11 @@ import { GenuiExportError, GENUI_ARTIFACT_FORMAT, GENUI_ARTIFACT_VERSION, type C
 function safeState(state: BlockInteractionState | undefined, secretIds: Set<string>): BlockInteractionState | undefined {
   if (state === undefined) return undefined
   const fields = Object.fromEntries(Object.entries(state.fields ?? {}).filter(([id]) => !secretIds.has(id)))
-  const visualStates = Object.fromEntries(
-    Object.entries(state.visualStates ?? {}).filter(([, value]) => typeof value === 'string' && value.length > 0 && value.length <= 16 * 1024),
-  )
   return {
     ...(state.answers === undefined ? {} : { answers: { ...state.answers } }),
     ...(state.multiAnswers === undefined ? {} : { multiAnswers: Object.fromEntries(Object.entries(state.multiAnswers).map(([id, values]) => [id, [...values]])) }),
     ...(state.locked === undefined ? {} : { locked: state.locked }),
     ...(Object.keys(fields).length === 0 ? {} : { fields }),
-    ...(Object.keys(visualStates).length === 0 ? {} : { visualStates }),
   }
 }
 

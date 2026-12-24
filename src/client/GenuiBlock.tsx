@@ -14,6 +14,7 @@ import { GenuiSessionContext, useGenuiAction } from './action-context.ts'
 import './tokens.module.css'
 import css from './GenuiBlock.module.css'
 import { clearBlockState, fingerprint, isEmptyBlockState, loadBlockState, saveBlockState } from './interaction-store.ts'
+import { restoreVisualStates, visualStateSlot } from './blocks/visual-state.ts'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
 import { track } from './usage.ts'
@@ -134,7 +135,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   const dirtyRef = useRef(false)
   const [storedAnswers, setAnswers] = useState<Record<string, string>>(persisted?.answers ?? {})
   const [storedMultiAnswers, setMultiAnswers] = useState<Record<string, string[]>>(persisted?.multiAnswers ?? {})
-  const [storedVisualStates, setStoredVisualStates] = useState<Record<string, string>>(persisted?.visualStates ?? {})
+  const [storedVisualStates, setStoredVisualStates] = useState(() => restoreVisualStates(persisted?.visualStates))
   const fieldKinds = useMemo(() => {
     const numeric = new Set<string>()
     const secret = new Set<string>()
@@ -148,7 +149,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     walkGenuiNodes(spec, node => {
       if ((node.type === 'input' || node.type === 'textarea' || node.type === 'editor' || node.type === 'select' || node.type === 'slider' || node.type === 'switch' || node.type === 'map' || node.type === 'date-picker' || node.type === 'segmented-control' || node.type === 'diagram') && node.id !== undefined) declared.add(node.id)
       if (node.type === 'visual' && typeof node.id === 'string' && node.id.trim() !== '') {
-        visualSlots.add(`${node.id}@${fingerprint(node.html)}`)
+        visualSlots.add(visualStateSlot(node.id, node.html))
       }
       if (node.type === 'date-picker' && node.id !== undefined) {
         datePickers.set(node.id, { mode: node.mode ?? 'single', ...(node.min === undefined ? {} : { min: node.min }), ...(node.max === undefined ? {} : { max: node.max }) })
@@ -347,41 +348,38 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     }),
     [answers, multiAnswers, fields, computedResult.values, secretFields, invalidNumericFields, hiddenKeys, submissionRegistry, locked, round, setAnswer, setMultiAnswer, setField, visualStates, setVisualState, clear],
   )
-  const durableState = useMemo(() => {
+  // Visual snapshots are private to the card. Do not feed them into exports,
+  // panel summaries, saved tools, or the conversation composer.
+  const shareableState = useMemo(() => {
     const safeFields = Object.fromEntries(Object.entries(fields).filter(([id]) => !secretFields.has(id)))
     return {
       answers,
       ...(Object.keys(multiAnswers).length > 0 ? { multiAnswers } : {}),
       locked,
       ...(Object.keys(safeFields).length > 0 ? { fields: safeFields } : {}),
-      ...(Object.keys(visualStates).length > 0 ? { visualStates } : {}),
     }
-  }, [answers, multiAnswers, locked, fields, secretFields, visualStates])
+  }, [answers, multiAnswers, locked, fields, secretFields])
   useEffect(() => {
     if (!onStateSnapshot) return
     // Exported JSON/HTML must reopen with the exact visible edit in progress.
     // Submission and composer summaries validate numeric input independently.
     if (!hiddenKeys.size) {
-      onStateSnapshot(durableState)
+      onStateSnapshot(shareableState)
       return
     }
     const visible = <T,>(values: Record<string, T>) => Object.fromEntries(
       Object.entries(values).filter(([id]) => !hiddenKeys.has(id)),
     )
     onStateSnapshot({
-      ...durableState, answers: visible(durableState.answers),
-      ...(durableState.multiAnswers && { multiAnswers: visible(durableState.multiAnswers) }),
-      ...(durableState.fields && { fields: visible(durableState.fields) }),
-      ...(durableState.visualStates && {
-        visualStates: Object.fromEntries(
-          Object.entries(durableState.visualStates).filter(([slot]) => {
-            const visualId = slot.includes('@') ? slot.slice(0, slot.indexOf('@')) : slot
-            return !hiddenKeys.has(visualId)
-          }),
-        ),
-      }),
+      ...shareableState, answers: visible(shareableState.answers),
+      ...(shareableState.multiAnswers && { multiAnswers: visible(shareableState.multiAnswers) }),
+      ...(shareableState.fields && { fields: visible(shareableState.fields) }),
     })
-  }, [durableState, hiddenKeys, onStateSnapshot])
+  }, [shareableState, hiddenKeys, onStateSnapshot])
+  const durableState = useMemo(() => ({
+    ...shareableState,
+    ...(Object.keys(visualStates).length > 0 ? { visualStates } : {}),
+  }), [shareableState, visualStates])
   const durableRef = useRef(durableState)
   durableRef.current = durableState
   // 流式围栏进入稳定态（stateKey 从 undefined 升级为稳定键）时，若流式期存在用户交互，

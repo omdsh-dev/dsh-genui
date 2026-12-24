@@ -168,9 +168,9 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 {"items":[{"type":"visual","title":"球场入场券","html":"<article><strong>南看台 · B 区 06 排</strong><details><summary>入场须知</summary>请从南门入场，沿蓝色标识前往 B 区。</details></article>"}]}
 ```
 
-交互在展示区自己的浏览器文档里运行。用原生按钮、滑杆、指针事件或键盘操作更新这一块。默认仅在挂载期间保留内部状态且不外发动作；如需受控持久化与回传，可按需声明：
-- `id`（可选）：开启本地状态快照（`window.dshVisual.saveState(obj)` / `window.dshVisual.onRestoreState(fn)`），仅接受深度 ≤ 4、≤ 16 KiB 的纯 JSON，修改 `html` 后自动以空状态起步。
-- `actions`（可选白名单数组，如 `["apply-plan"]`）：允许在用户主动点击后通过 `window.dshVisual.emitAction(action, payload)` 回传 `[genui-action]`（≤ 4 KiB 纯 JSON，受瞬态用户激活校验与速率限制保护，未声明则默认禁用）。独立 HTML 导出保留初始片段并禁用动作回传。
+交互默认只在展示区内生效。普通表单字段和发送按钮优先使用原生 GenUI 组件。
+- `id` 开启本机恢复。同一卡片中每张图用独立、稳定的 id，最多 64 个字符。用 `window.dshVisual.saveState(obj)` 保存非敏感的显示参数，用 `window.dshVisual.onRestoreState(fn)` 接收恢复值。只存深度不超过 4、最多 16 KiB 的纯 JSON。更换 id 或 HTML 后从初始状态开始。快照不进入表单、聊天草稿或导出文件。
+- `actions` 列出可申请的动作，最多 16 个，每个名称最多 64 个字符，如 `["apply-plan"]`。在用户点击后调用 `window.dshVisual.emitAction(action, payload)` 请求预览，内容限 4 KiB 的纯 JSON。返回 true 只表示发起了请求。由用户在图外确认后才发送到对话。独立 HTML 中无法发送。
 
 ## 什么时候用：纯文字 vs GenUI 两步判断与组件映射
 
