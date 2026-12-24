@@ -3,8 +3,8 @@
   --gantt-track-pad: 1.5rem;
   --gantt-head-height: 2.25rem;
   --gantt-row-height: max(2.375rem, calc(var(--dsl-g-font-title) * 1.45 + var(--dsl-g-gap-sm)));
-  --gantt-head-surface: color-mix(in srgb, var(--dsw-alias-label-primary) 3%, var(--dsl-g-surface));
-  --gantt-group-surface: color-mix(in srgb, var(--dsw-alias-label-primary) 1.8%, var(--dsl-g-surface));
+  --gantt-head-surface: color-mix(in srgb, var(--dsw-alias-label-primary) 3%, var(--dsl-g-canvas));
+  --gantt-group-surface: color-mix(in srgb, var(--dsw-alias-label-primary) 1.8%, var(--dsl-g-canvas));
   --gantt-grid-line: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
   --gantt-row-line: color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent);
   margin: 0;
@@ -65,7 +65,7 @@
   overflow: hidden;
   border: 1px solid var(--dsl-g-border-surface);
   border-radius: var(--dsl-g-radius-surface);
-  background: var(--dsl-g-surface);
+  background: var(--dsl-g-canvas);
 }
 
 .viewport {
@@ -75,7 +75,7 @@
 }
 
 .viewport:focus-visible {
-  outline: 2px solid var(--dsl-g-accent);
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
   outline-offset: -2px;
 }
 
@@ -107,7 +107,6 @@
 }
 
 .shell[data-scrolled] :is(.axisHeading, .groupHeading, .taskCell) {
-  box-shadow: 6px 0 12px -6px rgba(0, 0, 0, 0.14);
 }
 
 .axisHeading {
@@ -194,7 +193,7 @@
   border-radius: 50%;
   transform: translateX(-50%);
   background: var(--dsl-g-accent);
-  box-shadow: 0 0 0 2px var(--dsl-g-surface);
+  box-shadow: 0 0 0 2px var(--dsl-g-canvas);
   z-index: 2;
 }
 
@@ -245,7 +244,7 @@
 }
 
 .groupToggle:focus-visible {
-  outline: 2px solid var(--dsl-g-accent);
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
   outline-offset: -2px;
 }
 
@@ -273,7 +272,7 @@
   border-radius: var(--dsl-g-radius-pill);
   background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
   color: var(--dsw-alias-label-secondary);
-  font-size: 11px;
+  font-size: var(--dsl-g-font-data);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
@@ -312,7 +311,7 @@
 .summaryBracket::after { inset-inline-end: 0; }
 
 .taskRow {
-  background: var(--dsl-g-surface);
+  background: var(--dsl-g-canvas);
   transition: background var(--dsl-g-dur-fast) var(--dsl-g-ease-out);
 }
 
@@ -321,7 +320,7 @@
 }
 
 .taskRow:is(:hover, :focus-within) {
-  background: color-mix(in srgb, var(--dsw-alias-label-primary) 3%, var(--dsl-g-surface));
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 3%, var(--dsl-g-canvas));
 }
 
 .taskCell {
@@ -416,7 +415,7 @@ body[data-ds-dark-theme] :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDi
 
 .taskTime {
   flex: none;
-  font-size: 11px;
+  font-size: var(--dsl-g-font-data);
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
   color: var(--dsl-g-ink-muted);
@@ -500,21 +499,19 @@ body[data-ds-dark-theme] :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDi
   padding-inline: 8px;
   border-radius: var(--dsl-g-radius-sm);
   background: var(--bar-fill);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 2px rgba(0, 0, 0, 0.08);
   overflow: hidden;
   transition: filter var(--dsl-g-dur-fast) var(--dsl-g-ease-out),
     box-shadow var(--dsl-g-dur-fast) var(--dsl-g-ease-out);
 }
 
 .bar[data-partial-progress] .barBody {
-  background: color-mix(in srgb, var(--bar-fill) calc(var(--dsl-g-tint) * 1.45), var(--dsl-g-surface));
+  background: color-mix(in srgb, var(--bar-fill) calc(var(--dsl-g-tint) * 1.45), var(--dsl-g-canvas));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bar-fill) 38%, transparent);
 }
 
 .bar:hover .barBody,
 .bar:focus-visible .barBody {
-  filter: brightness(1.06);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 2px 8px color-mix(in srgb, var(--bar-fill) 28%, transparent);
+  filter: var(--dsl-g-hover-brightness, brightness(1.08));
 }
 
 .bar[data-partial-progress]:hover .barBody,
@@ -527,8 +524,9 @@ body[data-ds-dark-theme] :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDi
 .bar:focus-visible,
 .milestone:focus-visible,
 .jumpChip:focus-visible {
-  outline: 2px solid var(--dsl-g-accent);
-  outline-offset: 2px;
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+  outline-offset: var(--dsl-g-ring-offset, 2px);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff);
   border-radius: var(--dsl-g-radius-sm);
 }
 
@@ -538,7 +536,6 @@ body[data-ds-dark-theme] :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDi
   inset-inline-start: 0;
   inline-size: var(--progress);
   background: var(--bar-fill);
-  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.22);
   pointer-events: none;
 }
 
@@ -611,8 +608,10 @@ body[data-ds-dark-theme] :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDi
   inset-inline-start: var(--start);
   inset-block-start: 50%;
   transform: translate(-50%, -50%);
-  inline-size: 1.375rem;
-  block-size: 1.375rem;
+  inline-size: max(1.5rem, var(--a11y-target-min, 24px));
+  block-size: max(1.5rem, var(--a11y-target-min, 24px));
+  min-inline-size: var(--a11y-target-min, 24px);
+  min-block-size: var(--a11y-target-min, 24px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -631,7 +630,6 @@ body[data-ds-dark-theme] :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDi
   border-radius: 2px;
   transform: rotate(45deg);
   background: var(--bar-fill);
-  box-shadow: 0 0 0 2px var(--dsl-g-surface), 0 0 0 3px color-mix(in srgb, var(--bar-fill) 36%, transparent);
   transition: transform var(--dsl-g-dur-fast) var(--dsl-g-ease-out);
 }
 
@@ -664,9 +662,9 @@ body[data-ds-dark-theme] :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDi
   padding: 2px 8px;
   border: 1px solid color-mix(in srgb, var(--bar-fill) 35%, transparent);
   border-radius: var(--dsl-g-radius-pill);
-  background: color-mix(in srgb, var(--bar-fill) var(--dsl-g-tint), var(--dsl-g-surface));
+  background: color-mix(in srgb, var(--bar-fill) var(--dsl-g-tint), var(--dsl-g-canvas));
   color: var(--dsw-alias-label-primary);
-  font-size: 11px;
+  font-size: var(--dsl-g-font-data);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -680,7 +678,7 @@ body[data-ds-dark-theme] :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDi
 }
 
 .jumpChip:hover {
-  background: color-mix(in srgb, var(--bar-fill) calc(var(--dsl-g-tint) + 8%), var(--dsl-g-surface));
+  background: color-mix(in srgb, var(--bar-fill) calc(var(--dsl-g-tint) + 8%), var(--dsl-g-canvas));
 }
 
 .tooltip {
@@ -695,7 +693,7 @@ body[data-ds-dark-theme] :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDi
   background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, #fff));
   color: var(--dsw-alias-label-primary, #202124);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
-  font-size: 0.8125rem;
+  font-size: var(--dsl-g-font-title, 13.5px);
   line-height: 1.4;
   overflow-wrap: anywhere;
   pointer-events: none;
@@ -731,10 +729,10 @@ body[data-ds-dark-theme] :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDi
 .tooltipGroup {
   margin-inline-start: auto;
   padding: 1px 6px;
-  border-radius: var(--dsl-g-radius-pill, 999px);
-  background: color-mix(in srgb, var(--dsw-alias-label-primary, #0f1115) 7%, transparent);
-  color: var(--dsw-alias-label-secondary, #61666b);
-  font-size: 11px;
+  border-radius: var(--dsl-g-radius-pill);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsl-g-font-data, 12px);
 }
 
 .tooltipTime {
@@ -776,6 +774,31 @@ body[data-ds-dark-theme] :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDi
   padding-block-start: 5px;
   border-block-start: 1px solid var(--dsl-g-border, rgba(0, 0, 0, 0.1));
   color: var(--dsl-g-ink-accent, #2d5cc0);
-  font-size: 11px;
+  font-size: var(--dsl-g-font-data);
   font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .axisHeading,
+  .groupHeading,
+  .taskCell,
+  .chevron,
+  .taskRow,
+  .barBody,
+  .diamond,
+  .jumpChip {
+    transition: none;
+  }
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }

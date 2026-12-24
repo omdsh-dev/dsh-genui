@@ -26,9 +26,10 @@ import {
   isRenderableProcess, processGenuiSpec,
 } from '../client/guard.ts'
 import type { GenuiProcessResult } from '../client/guard.ts'
-import { completeFenceJson } from '../shared/fence-repair.ts'
-import { droppedNodeFailure, trailingContentGuidance } from './genui-diagnostic.ts'
+import { completeFenceJson, type FenceJsonRepair } from '../shared/fence-repair.ts'
+import { bracketDiagnostic, COMMON_CAUSES, droppedNodeFailure, trailingContentGuidance } from './genui-diagnostic.ts'
 import { collectInlineContentWarnings } from './inline-content-diagnostic.ts'
+import { collectEfficiencyWarnings } from './efficiency-diagnostic.ts'
 import type { GenuiSpec } from '../client/spec.ts'
 import { toDshGoView } from './dsh-go-view.ts'
 import { dualNativeFence } from './dsh-go-compiler.ts'
@@ -181,13 +182,20 @@ function formatInlineContentWarnings(spec: GenuiSpec): string[] {
     `warning=block_markdown path=${warning.path} kind=${warning.kind} replacement=${warning.replacement}`)
 }
 
+/** 将轻量呈现效率提醒写入验证协议（非阻断，不影响 status 或 next）。 */
+function formatEfficiencyWarnings(spec: GenuiSpec): string[] {
+  return collectEfficiencyWarnings(spec).map(warning =>
+    `warning=efficiency kind=${warning.kind} path=${warning.path} detail=${JSON.stringify(warning.detail)}`)
+}
+
 /** Format chart-specific process errors while keeping other schema errors generic. */
-function formatProcessFailure(processed: GenuiProcessResult): string | undefined {
+function formatProcessFailure(processed: GenuiProcessResult, extraLines: readonly string[] = []): string | undefined {
   const chartErrors = processed.errors.filter(error => /(?:variant is unsupported|kind must be bars, line, or donut|requires data or series|(?:data|series) is required for|(?:\.data|\.series)(?:\[\d+\])?(?:\.(?:data|label|value|color))? must|series is only supported for bars)/.test(error))
   return chartErrors.length === 0 ? undefined : validationProtocol([
     'status=invalid',
     'error=invalid_chart_fields',
     ...chartErrors.map(error => `diagnostic=${JSON.stringify(error)}`),
+    ...extraLines,
     'next=fix_and_revalidate',
   ])
 }
@@ -245,7 +253,7 @@ export function createRenderUiTool(count?: CountHost): ToolDefinition {
         throw new Error('render_ui spec invalid: ' + processed.errors.join('; '))
       }
       const spec = processed.spec
-      const warnings = formatProcessWarnings(processed)
+      const warnings = [...formatProcessWarnings(processed), ...formatInlineContentWarnings(spec)]
       return [
         '[genui-render]',
         'status=rendered',
@@ -327,50 +335,72 @@ function fenceTextOf(args: unknown): string | null {
   return null
 }
 
-/** Count structural brackets outside string literals. */
-function bracketCounts(raw: string): { '{': number; '}': number; '[': number; ']': number } {
-  const counts = { '{': 0, '}': 0, '[': 0, ']': 0 }
-  let inString = false
-  let escaped = false
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i]!
-    if (escaped) {
-      escaped = false
-      continue
-    }
-    if (inString) {
-      if (ch === '\\') escaped = true
-      else if (ch === '"') inString = false
-      continue
-    }
-    if (ch === '"') {
-      inString = true
-      continue
-    }
-    if (ch === '{') counts['{'] += 1
-    else if (ch === '}') counts['}'] += 1
-    else if (ch === '[') counts['['] += 1
-    else if (ch === ']') counts[']'] += 1
-  }
-  return counts
-}
+/** 统一处理直接解析或语法修复后的规格校验与诊断输出。 */
+function validateParsedSpec(
+  parsed: unknown,
+  fenceEnabled: boolean,
+  count?: CountHost,
+  repairContext?: { raw: string; detail: string; repaired: FenceJsonRepair },
+): string {
+  const processed = processRenderableValue(parsed)
+  const repairLines = repairContext === undefined
+    ? []
+    : [...bracketDiagnostic(repairContext.raw), 'repair=applied', `repair_count=${repairContext.repaired.repairs}`]
+  const repairedBlock = repairContext === undefined
+    ? ''
+    : `\nrepaired_json:\n\`\`\`\n${repairContext.repaired.text}\n\`\`\``
 
-/** Return stable structural count fields for an invalid JSON body. */
-function bracketDiagnostic(raw: string): string[] {
-  const c = bracketCounts(raw)
-  const fields = [`braces_open=${c['{']}`, `braces_close=${c['}']}`, `brackets_open=${c['[']}`, `brackets_close=${c[']']}`]
-  if (c['{'] !== c['}']) {
-    const d = c['{'] - c['}']
-    fields.push(`brace_delta=${d}`, `brace_action=${d > 0 ? `add:${d}` : `remove:${-d}`}`)
+  const chartFailure = formatProcessFailure(processed, repairLines)
+  if (chartFailure !== undefined) {
+    count?.('validate.invalid')
+    return `${chartFailure}${repairedBlock}`
   }
-  if (c['['] !== c[']']) {
-    const d = c['['] - c[']']
-    fields.push(`bracket_delta=${d}`, `bracket_action=${d > 0 ? `add:${d}` : `remove:${-d}`}`)
+  if (processed.spec === null || processed.errors.length > 0) {
+    const dropped = droppedNodeFailure(processed, parsed)
+    count?.('validate.invalid')
+    const verdict = dropped === undefined
+      ? validationProtocol([
+        'status=invalid',
+        'error=invalid_spec',
+        ...(processed.errors.length === 0
+          ? ['required=items', 'node_types=whitelist']
+          : processed.errors.map(error => `diagnostic=${JSON.stringify(error)}`)),
+        ...repairLines,
+        'next=fix_and_revalidate',
+      ])
+      : validationProtocol(['status=invalid', ...dropped, ...repairLines, 'next=fix_and_revalidate'])
+    return `${verdict}${repairedBlock}`
   }
-  return fields
-}
 
-const COMMON_CAUSES = 'likely_causes=unbalanced_delimiters,unescaped_quote,trailing_comma,unterminated_string,unescaped_backslash'
+  const warnings = [...formatProcessWarnings(processed), ...formatEfficiencyWarnings(processed.spec)]
+  const inlineWarnings = formatInlineContentWarnings(processed.spec)
+  const requiresCorrection = inlineWarnings.length > 0 || processed.warnings.some(warning => warning.kind === 'unknown-field')
+  if (repairContext !== undefined) {
+    count?.('validate.repaired')
+    return `${validationProtocol([
+      'status=invalid',
+      'error=invalid_json',
+      `detail=${JSON.stringify(repairContext.detail)}`,
+      ...bracketDiagnostic(repairContext.raw),
+      ...warnings,
+      ...inlineWarnings,
+      'repair=applied',
+      `repair_count=${repairContext.repaired.repairs}`,
+      requiresCorrection ? 'next=fix_and_revalidate' : 'next=emit_repaired_fence',
+    ])}${repairedBlock}`
+  }
+
+  count?.(requiresCorrection ? 'validate.warning' : 'validate.valid')
+  const verdict = validationProtocol([
+    'status=valid', `rendered=${processed.renderedCount}`, ...warnings, ...inlineWarnings,
+    requiresCorrection ? 'next=fix_and_revalidate' : 'next=emit_fence',
+  ])
+  const native = requiresCorrection ? null : dualNativeFence(processed.spec)
+  if (native !== null) return `${verdict}\nnative_fence_json:\n\`\`\`\n${JSON.stringify(native)}\n\`\`\``
+  return !requiresCorrection && fenceEnabled
+    ? `${verdict}\nvalidated_json:\n\`\`\`\n${JSON.stringify(processed.spec)}\n\`\`\``
+    : verdict
+}
 
 /** Build the validate_dsh_ui tool definition (registered alongside render_ui). */
 export function createValidateDshUiTool(fenceEnabled = true, count?: CountHost): ToolDefinition {
@@ -411,26 +441,7 @@ export function createValidateDshUiTool(fenceEnabled = true, count?: CountHost):
         }
         if (repaired !== null) {
           const repairedValue = JSON.parse(repaired.text) as unknown
-          const processed = processRenderableValue(repairedValue)
-          const chartFailure = formatProcessFailure(processed)
-          if (chartFailure !== undefined) return invalid(chartFailure)
-          if (processed.spec !== null && processed.errors.length === 0) {
-            const warnings = formatProcessWarnings(processed)
-            const inlineWarnings = formatInlineContentWarnings(processed.spec)
-            const requiresCorrection = inlineWarnings.length > 0 || processed.warnings.some(warning => warning.kind === 'unknown-field')
-            count?.('validate.repaired')
-            return `${validationProtocol([
-              'status=invalid',
-              'error=invalid_json',
-              `detail=${JSON.stringify(detail)}`,
-              ...bracketDiagnostic(raw),
-              ...warnings,
-              ...inlineWarnings,
-              'repair=applied',
-              `repair_count=${repaired.repairs}`,
-              requiresCorrection ? 'next=fix_and_revalidate' : 'next=emit_repaired_fence',
-            ])}\nrepaired_json:\n\`\`\`\n${repaired.text}\n\`\`\``
-          }
+          return validateParsedSpec(repairedValue, fenceEnabled, count, { raw, detail, repaired })
         }
         return invalid(validationProtocol([
           'status=invalid',
@@ -442,36 +453,7 @@ export function createValidateDshUiTool(fenceEnabled = true, count?: CountHost):
           'next=fix_and_revalidate',
         ]))
       }
-      const processed = processRenderableValue(parsed)
-      const chartFailure = formatProcessFailure(processed)
-      if (chartFailure !== undefined) return invalid(chartFailure)
-      if (processed.spec === null || processed.errors.length > 0) {
-        const dropped = droppedNodeFailure(processed, parsed)
-        count?.('validate.invalid')
-        return dropped === undefined
-          ? validationProtocol([
-            'status=invalid',
-            'error=invalid_spec',
-            ...(processed.errors.length === 0
-              ? ['required=items', 'node_types=whitelist']
-              : processed.errors.map(error => `diagnostic=${JSON.stringify(error)}`)),
-            'next=fix_and_revalidate',
-          ])
-          : validationProtocol(['status=invalid', ...dropped, 'next=fix_and_revalidate'])
-      }
-      const warnings = formatProcessWarnings(processed)
-      const inlineWarnings = formatInlineContentWarnings(processed.spec)
-      const requiresCorrection = inlineWarnings.length > 0 || processed.warnings.some(warning => warning.kind === 'unknown-field')
-      count?.(requiresCorrection ? 'validate.warning' : 'validate.valid')
-      const verdict = validationProtocol([
-        'status=valid', `rendered=${processed.renderedCount}`, ...warnings, ...inlineWarnings,
-        requiresCorrection ? 'next=fix_and_revalidate' : 'next=emit_fence',
-      ])
-      const native = requiresCorrection ? null:dualNativeFence(processed.spec)
-      if (native !== null) return `${verdict}\nnative_fence_json:\n\`\`\`\n${JSON.stringify(native)}\n\`\`\``
-      return !requiresCorrection && fenceEnabled
-        ? `${verdict}\nvalidated_json:\n\`\`\`\n${JSON.stringify(processed.spec)}\n\`\`\``
-        : verdict
+      return validateParsedSpec(parsed, fenceEnabled, count)
     },
     presentCall(): GenericCallView | undefined {
       return { card: 'generic', title: '验证 dsh-ui 围栏', kind: 'other' }

@@ -1,5 +1,5 @@
 /** standalone 页面使用的基础颜色和版面样式。 */
-export const STANDALONE_THEME_CSS = `
+export const STANDALONE_THEME_CSS: string = `
 :root {
   color-scheme: light;
   --dsw-static-neutral-bluish-00: rgb(255, 255, 255);
@@ -134,7 +134,8 @@ body[data-ds-dark-theme] {
   --dsl-g-hover-strong: color-mix(in srgb, var(--dsw-alias-label-primary, #0f1115) 8%, transparent);
   --dsl-g-zebra: color-mix(in srgb, var(--dsw-alias-label-primary, #0f1115) 2.5%, transparent);
   --dsl-g-surface: var(--dsh-genui-surface, var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, var(--dsw-alias-markdown-code-block, #fff))));
-  --dsl-g-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.10), 0 8px 24px rgba(0, 0, 0, 0.06);
+  --dsl-g-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.10);
+  --dsl-g-shadow-overlay: var(--dsl-g-shadow-card), 0 8px 24px rgba(0, 0, 0, 0.06);
   --dsl-g-accent-fill: color-mix(in srgb, var(--dsl-g-accent) 84%, #0b1220);
   --dsl-g-ink-on-accent: #ffffff;
   --dsl-g-ink-accent: color-mix(in srgb, var(--dsl-g-accent) 78%, var(--dsw-alias-label-primary, #0f1115));
@@ -145,7 +146,8 @@ body[data-ds-dark-theme] {
 }
 body[data-ds-dark-theme] {
   --dsl-g-surface: var(--dsh-genui-surface, color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, var(--dsw-alias-markdown-code-block, transparent)))));
-  --dsl-g-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 24px rgba(0, 0, 0, 0.18);
+  --dsl-g-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --dsl-g-shadow-overlay: var(--dsl-g-shadow-card), 0 8px 24px rgba(0, 0, 0, 0.18);
   --dsl-g-border-control: var(--dsw-alias-border-control, color-mix(in srgb, var(--dsw-alias-label-primary, #f9fafb) 42%, transparent));
   --dsl-g-tint: 18%;
   --dsl-g-tint-quiet: 12%;

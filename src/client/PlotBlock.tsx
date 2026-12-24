@@ -9,11 +9,12 @@
  * curve in place. The plot itself supports drag-to-pan and wheel-to-zoom.
  */
 import { renderInline } from './inline.ts'
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
-import { sampleExpr } from './safe-math.ts'
+import { memo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { compileMathExprProgram, sampleExpr } from './safe-math.ts'
 import './tokens.module.css'
 import css from './PlotBlock.module.css'
 import { useT } from './i18n/index.ts'
+import { ViewportControls, useViewportKeyboard } from './a11y/index.ts'
 
 export interface PlotSeriesParam {
   name: string
@@ -136,41 +137,75 @@ function Polyline({ points, className, color }: { points: string; className: str
   )
 }
 
+function computeDefaultView(
+  series: PlotSeries[],
+  propXMin: number,
+  propXMax: number,
+  yMin: number | undefined,
+  yMax: number | undefined,
+): { xMin: number; xMax: number; yMin: number; yMax: number } {
+  // Fit y from the default parameter values (the same fallback the render
+  // path uses), so the initial axis already frames the default curve.
+  const defaults: Record<string, number> = {}
+  for (const [si, s] of series.entries()) {
+    for (const p of s.params ?? []) {
+      if (p !== null && p !== undefined) defaults[`${si}:${p.name}`] = p.value
+    }
+  }
+  const probe = series.map((s, si) => {
+    const p: Record<string, number> = {}
+    for (const param of s.params ?? []) {
+      if (param === null || param === undefined) continue
+      p[param.name] = defaults[`${si}:${param.name}`] ?? param.value
+    }
+    return sampleExpr(s.expr, propXMin, propXMax, SAMPLES, p)
+  })
+  const [autoLo, autoHi] = fitY(probe.flatMap(p => p))
+  return {
+    xMin: propXMin,
+    xMax: propXMax,
+    yMin: yMin ?? autoLo,
+    yMax: yMax ?? autoHi,
+  }
+}
+
 /** Render one plot: grid, axes, one polyline per series, legend, sliders. */
 export const PlotBlock = memo(function PlotBlock({
   series, xMin: propXMin = -5, xMax: propXMax = 5, yMin, yMax, title,
 }: PlotBlockProps) {
   const t = useT()
   // Pan/zoom view state: x range plus a LOCKED y range. The y range is fit
-  // ONCE from the initial parameters and then fixed, so dragging a parameter
-  // slider changes the curve's SHAPE (amplitude/slope) instead of rescaling
-  // the axis every time — the user sees the function move, not the numbers.
-  const [view, setView] = useState(() => {
-    // Fit y from the default parameter values (the same fallback the render
-    // path uses), so the initial axis already frames the default curve.
-    const defaults: Record<string, number> = {}
-    for (const [si, s] of series.entries()) {
-      for (const p of s.params ?? []) {
-        if (p !== null && p !== undefined) defaults[`${si}:${p.name}`] = p.value
-      }
-    }
-    const probe = series.map((s, si) => {
-      const p: Record<string, number> = {}
-      for (const param of s.params ?? []) {
-        if (param === null || param === undefined) continue
-        p[param.name] = defaults[`${si}:${param.name}`] ?? param.value
-      }
-      return sampleExpr(s.expr, propXMin, propXMax, SAMPLES, p)
-    })
-    const [autoLo, autoHi] = fitY(probe.flatMap(p => p))
-    return {
-      xMin: propXMin,
-      xMax: propXMax,
-      yMin: yMin ?? autoLo,
-      yMax: yMax ?? autoHi,
-    }
-  })
+  // from the declared series/bounds (not live slider params), so dragging a
+  // parameter slider changes the curve's SHAPE (amplitude/slope) instead of
+  // rescaling the axis every time — the user sees the function move, not the
+  // numbers. Before the user manually pans or zooms, streaming updates to
+  // series or bounds keep the viewport synchronized with the latest data.
+  const [view, setView] = useState(() => computeDefaultView(series, propXMin, propXMax, yMin, yMax))
+  const initialViewRef = useRef(view)
+  const userMovedViewRef = useRef(false)
+  // Parameter changes alter the amplitude. Refitting Y on each slider step
+  // would make a scaled function look identical at every value.
+  const geometry = JSON.stringify([propXMin, propXMax, yMin, yMax,
+    series.map(line => [line.expr, line.params?.map(param => param.name)])])
+  const previousGeometry = useRef(geometry)
   const dragRef = useRef<{ startX: number; startY: number; xMin: number; xMax: number } | null>(null)
+
+  useEffect(() => {
+    if (geometry === previousGeometry.current) return
+    previousGeometry.current = geometry
+    const nextDefault = computeDefaultView(series, propXMin, propXMax, yMin, yMax)
+    initialViewRef.current = nextDefault
+    if (!userMovedViewRef.current) {
+      setView(prev => (
+        prev.xMin === nextDefault.xMin
+        && prev.xMax === nextDefault.xMax
+        && prev.yMin === nextDefault.yMin
+        && prev.yMax === nextDefault.yMax
+          ? prev
+          : nextDefault
+      ))
+    }
+  }, [geometry, series, propXMin, propXMax, yMin, yMax])
 
   // Parameter values keyed by series index + param name; slider drag updates.
   // Deliberately starts EMPTY: the initializer must never read series props
@@ -178,6 +213,44 @@ export const PlotBlock = memo(function PlotBlock({
   // falls back to the param's declared default at render time. This makes
   // remounts during slider drags crash-proof.
   const [params, setParams] = useState<Record<string, number>>(() => ({}))
+  const [hoverX, setHoverX] = useState<number | null>(null)
+
+  // Sync external parameter updates (e.g. from `$computed` bindings): when a
+  // prop param's value changes, drop any stale local slider override for that
+  // key so the curve and slider immediately reflect the new computed value.
+  const prevPropParamsRef = useRef<Record<string, number>>({})
+  const propParamSignature = series
+    .flatMap((s, si) => (s.params ?? []).map(p => (p !== null && p !== undefined ? `${si}:${p.name}=${p.value}` : '')))
+    .join('|')
+  useEffect(() => {
+    const prev = prevPropParamsRef.current
+    const next: Record<string, number> = {}
+    const changedKeys: string[] = []
+    for (const [si, s] of series.entries()) {
+      for (const p of s.params ?? []) {
+        if (p === null || p === undefined) continue
+        const key = `${si}:${p.name}`
+        next[key] = p.value
+        if (Object.hasOwn(prev, key) && prev[key] !== p.value) {
+          changedKeys.push(key)
+        }
+      }
+    }
+    prevPropParamsRef.current = next
+    if (changedKeys.length > 0) {
+      setParams(current => {
+        let mutated = false
+        const updated = { ...current }
+        for (const key of changedKeys) {
+          if (Object.hasOwn(updated, key)) {
+            delete updated[key]
+            mutated = true
+          }
+        }
+        return mutated ? updated : current
+      })
+    }
+  }, [propParamSignature, series])
 
   // Animation: pick the first parameter that declares animateTo. A play/pause
   // button drives it from its current value to animateTo over durationMs
@@ -259,6 +332,7 @@ export const PlotBlock = memo(function PlotBlock({
     const pts = sampleExpr(s.expr, xMin, xMax, SAMPLES, p)
     return {
       series: s,
+      paramValues: p,
       points: pts.map(([x, y]) => `${toX(x).toFixed(2)},${toY(y).toFixed(2)}`).join(' '),
     }
   })
@@ -267,6 +341,22 @@ export const PlotBlock = memo(function PlotBlock({
   const yTicks = niceTicks(lo, hi)
   const hasData = sampled.some(p => p.points.length > 1)
   const hasValidRange = Number.isFinite(xMin) && Number.isFinite(xMax) && xMax > xMin && Number.isFinite(hi) && Number.isFinite(lo) && hi > lo
+
+  const hoverReadout = (() => {
+    if (hoverX === null || !hasData || !hasValidRange || !Number.isFinite(hoverX)) return null
+    const cx = toX(hoverX)
+    if (cx < PAD_L - 0.5 || cx > WIDTH - PAD_R + 0.5) return null
+    const values = sampled.map(({ series: s, paramValues }, i) => {
+      const compiled = compileMathExprProgram(s.expr, { vars: paramValues })
+      const y = compiled === null ? NaN : compiled.evaluateWithVars(paramValues, hoverX)
+      const color = seriesColor(i, sampled.length, s.color) ?? 'var(--dsw-alias-state-business-primary, #4f8ef7)'
+      const finite = Number.isFinite(y)
+      const cy = finite ? toY(y) : NaN
+      const inPlot = finite && cy >= PAD_T && cy <= HEIGHT - PAD_B
+      return { label: s.label ?? s.expr, color, y, cy, finite, inPlot }
+    })
+    return { x: hoverX, cx, values }
+  })()
 
   // v2.9 draw shapes: line (polyline), area (fill to the locked baseline),
   // scatter (dots only). Colors stay on the shared categorical palette.
@@ -299,24 +389,39 @@ export const PlotBlock = memo(function PlotBlock({
   // window only; the y range stays locked so parameter changes stay visible.
   const onPointerDown = (e: React.PointerEvent): void => {
     dragRef.current = { startX: e.clientX, startY: e.clientY, xMin, xMax }
+    setHoverX(null)
     ;(e.target as Element).setPointerCapture?.(e.pointerId)
   }
   const onPointerMove = (e: React.PointerEvent): void => {
     const d = dragRef.current
-    if (d === null) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    if (!Number.isFinite(rect.width) || rect.width <= 0) return
+    if (d === null) {
+      const svgX = ((e.clientX - rect.left) / rect.width) * WIDTH
+      if (svgX >= PAD_L && svgX <= WIDTH - PAD_R) {
+        setHoverX(fromX(svgX))
+      } else {
+        setHoverX(null)
+      }
+      return
+    }
     // A few pixels of slack: a plain click or a text-selection drag must not
     // shift the domain.
     if (Math.abs(e.clientX - d.startX) < 4) return
+    setHoverX(null)
     // Pointer coordinates are CSS pixels, while plotW is in SVG viewBox
     // units. Use the SVG surface (not the event's curve/tick target) so
     // responsive plots track the pointer at both wide and narrow widths.
-    const width = e.currentTarget.getBoundingClientRect().width
-    if (!Number.isFinite(width) || width <= 0) return
     const span = d.xMax - d.xMin
-    const dx = (((d.startX - e.clientX) * WIDTH / width) / plotW) * span
+    const dx = (((d.startX - e.clientX) * WIDTH / rect.width) / plotW) * span
+    userMovedViewRef.current = true
     setView(prev => ({ xMin: d.xMin + dx, xMax: d.xMax + dx, yMin: prev.yMin, yMax: prev.yMax }))
   }
   const onPointerUp = (): void => { dragRef.current = null }
+  const onPointerLeave = (): void => {
+    dragRef.current = null
+    setHoverX(null)
+  }
 
   // Wheel-to-zoom must not scroll the enclosing dialog (#63): React attaches
   // onWheel as a passive listener, where preventDefault() is ignored and the
@@ -341,6 +446,7 @@ export const PlotBlock = memo(function PlotBlock({
       const rect = el.getBoundingClientRect()
       const cx = fromX(((e.clientX - rect.left) / rect.width) * WIDTH)
       const left = cx - ((cx - xMin) / span) * next
+      userMovedViewRef.current = true
       setView(prev => ({ xMin: left, xMax: left + next, yMin: prev.yMin, yMax: prev.yMax }))
     }
     el.addEventListener('wheel', onWheel, { passive: false })
@@ -350,42 +456,60 @@ export const PlotBlock = memo(function PlotBlock({
   const hasParams = series.some(s => (s.params?.length ?? 0) > 0)
 
   // Zoom/pan move the x window; without a way back a reader who zoomed by
-  // accident was stuck with a domain nobody asked for. The header therefore
+  // accident was stuck with a domain nobody asked for. The footer therefore
   // shows the CURRENT domain whenever it differs from the initial one and
   // offers a one-click return.
-  const initialX = useRef({ min: propXMin, max: propXMax })
-  const viewMoved = Math.abs(xMin - initialX.current.min) > 1e-6 || Math.abs(xMax - initialX.current.max) > 1e-6
+  const viewMoved = Math.abs(xMin - initialViewRef.current.xMin) > 1e-6 || Math.abs(xMax - initialViewRef.current.xMax) > 1e-6
   const resetView = (): void => {
-    setView(prev => ({ ...prev, xMin: initialX.current.min, xMax: initialX.current.max }))
+    userMovedViewRef.current = false
+    setView(initialViewRef.current)
   }
+  const panBy = useCallback((direction: -1 | 1): void => {
+    userMovedViewRef.current = true
+    setView(prev => {
+      const span = prev.xMax - prev.xMin
+      const delta = direction * span * 0.15
+      return { ...prev, xMin: prev.xMin + delta, xMax: prev.xMax + delta }
+    })
+  }, [])
+  const zoomBy = useCallback((factor: number): void => {
+    userMovedViewRef.current = true
+    setView(prev => {
+      const span = prev.xMax - prev.xMin
+      const center = (prev.xMin + prev.xMax) / 2
+      const nextHalf = (span * factor) / 2
+      return { ...prev, xMin: center - nextHalf, xMax: center + nextHalf }
+    })
+  }, [])
+  const onSurfaceKeyDown = useViewportKeyboard({
+    onPanX: panBy,
+    onZoomIn: () => zoomBy(1 / 1.15),
+    onZoomOut: () => zoomBy(1.15),
+    onReset: resetView,
+  })
+  const hintId = useId()
+  const clipId = `${hintId}-series`
+  const domainText = `x ∈ [${formatTick(xMin)}, ${formatTick(xMax)}]`
 
   return (
     <div className={css.block} data-genui-plot>
       {title !== undefined && <div className={css.title}>{renderInline(title)}</div>}
-      {hasData && hasValidRange && (
-        <div className={css.plotTools}>
-          <span className={css.plotHint}>
-            {viewMoved
-              ? `x ∈ [${formatTick(xMin)}, ${formatTick(xMax)}]`
-              : t('plot.hint')}
-          </span>
-          {viewMoved && (
-            <button type="button" className={css.plotReset} onClick={resetView}>{t('plot.resetView')}</button>
-          )}
-        </div>
-      )}
       {hasData && hasValidRange ? (
         <svg
           width="100%"
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
           role="img"
+          tabIndex={0}
           aria-label={title ?? 'function plot'}
+          aria-describedby={hintId}
           className={css.surface}
           ref={svgRef}
+          onKeyDown={onSurfaceKeyDown}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onPointerLeave={onPointerUp}
+          onPointerCancel={onPointerLeave}
+          onPointerLeave={onPointerLeave}
         >
           {/* y grid */}
           {yTicks.map(t => (
@@ -404,12 +528,89 @@ export const PlotBlock = memo(function PlotBlock({
           {/* axes */}
           <line x1={PAD_L} x2={WIDTH - PAD_R} y1={HEIGHT - PAD_B} y2={HEIGHT - PAD_B} className={css.axis} />
           <line x1={PAD_L} x2={PAD_L} y1={PAD_T} y2={HEIGHT - PAD_B} className={css.axis} />
-          {/* series */}
-          {sampled.map(({ series: s, points }, i) => renderSeries(s, i, points))}
+          {/* Explicit y limits can put sampled points beyond the axes. */}
+          <defs>
+            <clipPath id={clipId}><rect x={PAD_L} y={PAD_T} width={plotW} height={plotH} /></clipPath>
+          </defs>
+          <g clipPath={`url(#${clipId})`}>
+            {sampled.map(({ series: s, points }, i) => renderSeries(s, i, points))}
+          </g>
+          {/* hover crosshair & highlight dots */}
+          {hoverReadout !== null && (
+            <g data-genui-plot-crosshair>
+              <line
+                x1={hoverReadout.cx}
+                x2={hoverReadout.cx}
+                y1={PAD_T}
+                y2={HEIGHT - PAD_B}
+                className={css.crosshair}
+              />
+              {hoverReadout.values.map((item, i) => (
+                item.inPlot ? (
+                  <circle
+                    key={i}
+                    cx={hoverReadout.cx}
+                    cy={item.cy}
+                    r={3.5}
+                    className={css.hoverDot}
+                    style={{ fill: item.color }}
+                  />
+                ) : null
+              ))}
+            </g>
+          )}
         </svg>
       ) : (
         <div className={css.empty}>
           {series.map((s, i) => <div key={i} className={css.emptyRow}>{t('plot.cannotDraw', { expr: s.expr })}</div>)}
+        </div>
+      )}
+      {hasData && hasValidRange && (
+        <div className={css.footer} data-genui-plot-readout={hoverReadout ? '' : undefined}>
+          {(series.length > 1 || hasParams) && (
+            <div className={css.legend}>
+              {series.map((s, i) => {
+                const item = hoverReadout?.values[i]
+                return (
+                  <span key={i} className={css.legendItem}>
+                    <span className={css.legendSwatch} style={{ background: seriesColor(i, series.length, s.color) ?? 'var(--dsl-g-accent)' }} />
+                    <span>{s.label ?? s.expr}</span>
+                    {series.length > 1 && (
+                      <span className={css.value}>{item && `: ${item.finite ? formatTick(item.y) : '—'}`}</span>
+                    )}
+                  </span>
+                )
+              })}
+            </div>
+          )}
+          <div className={css.plotTools}>
+            <div className={css.plotInfo}>
+              <span id={hintId} className={css.plotHint} style={{ visibility: hoverReadout ? 'hidden' : 'visible' }}>
+                {viewMoved ? domainText : <>
+                  <span className={css.mouseHint}>{t('plot.hint')}</span>
+                  <span className={css.touchHint}>{t('plot.touchHint')}</span>
+                </>}
+              </span>
+              {hoverReadout && (
+                <span className={css.readout}>
+                  x = {formatTick(hoverReadout.x)}
+                  {series.length === 1 && <span>y = {hoverReadout.values[0]?.finite ? formatTick(hoverReadout.values[0].y) : '—'}</span>}
+                </span>
+              )}
+            </div>
+            {viewMoved && (
+              <button type="button" className={css.plotReset} onClick={resetView}>
+                {t('plot.resetView')}
+              </button>
+            )}
+            <ViewportControls
+              onPanLeft={() => panBy(-1)}
+              onPanRight={() => panBy(1)}
+              onZoomOut={() => zoomBy(1.15)}
+              onZoomIn={() => zoomBy(1 / 1.15)}
+              statusMessage={viewMoved ? domainText : undefined}
+            />
+          </div>
         </div>
       )}
       {hasParams && (
@@ -483,16 +684,6 @@ export const PlotBlock = memo(function PlotBlock({
               <div className={css.animFill} style={{ width: `${animProgress * 100}%` }} />
             </div>
           )}
-        </div>
-      )}
-      {(series.length > 1 || hasParams) && (
-        <div className={css.legend}>
-          {series.map((s, i) => (
-            <span key={i} className={css.legendItem}>
-              <span className={css.legendSwatch} style={{ background: seriesColor(i, series.length, s.color) ?? 'var(--dsw-alias-state-business-primary, #4f8ef7)' }} />
-              {s.label ?? s.expr}
-            </span>
-          ))}
         </div>
       )}
     </div>

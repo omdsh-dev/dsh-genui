@@ -17,14 +17,16 @@ describe('GenUI artifact format', () => {
     expect(parseGenuiArtifact(JSON.parse(serializeGenuiArtifact(artifact)))).toEqual(artifact)
   })
 
-  it('removes password defaults and saved password fields throughout nested content', () => {
-    const artifact = createGenuiArtifact({
+  it('removes password defaults and saved password fields throughout nested content without mutating input spec', () => {
+    const inputSpec = {
       items: [{ type: 'tabs', tabs: [{ label: 'Account', items: [{ type: 'card', items: [
         { type: 'input', inputType: 'password', id: 'secret', value: 'DO_NOT_EXPORT' },
       ] }] }] }],
-    } as unknown as GenuiSpec, { fields: { secret: 'DO_NOT_EXPORT', name: 'Ada' } })
+    } as unknown as GenuiSpec
+    const artifact = createGenuiArtifact(inputSpec, { fields: { secret: 'DO_NOT_EXPORT', name: 'Ada' } })
     expect(serializeGenuiArtifact(artifact)).not.toContain('DO_NOT_EXPORT')
     expect(artifact.state?.fields).toEqual({ name: 'Ada' })
+    expect(JSON.stringify(inputSpec)).toContain('DO_NOT_EXPORT')
   })
 
   it('removes password values in every supported child collection', () => {

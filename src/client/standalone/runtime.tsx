@@ -3,6 +3,7 @@ import '../tokens.module.css'
 import { GenuiBlock } from '../GenuiBlock.tsx'
 import { GenuiActionContext } from '../action-context.ts'
 import { ErrorBoundary } from '../ErrorBoundary.tsx'
+import { fingerprint } from '../interaction-store.ts'
 import { parseGenuiArtifact } from '../artifact/parse.ts'
 import { setGenuiMediaOverrides } from '../media-overrides.ts'
 import { setLocale } from '../i18n/runtime.ts'
@@ -41,7 +42,7 @@ function mount(root: HTMLElement, rawArtifact: unknown): () => void {
   const reactRoot = createRoot(root)
   reactRoot.render(
     <GenuiActionContext.Provider value={undefined}>
-      <ErrorBoundary label="GenUI">
+      <ErrorBoundary resetKey={fingerprint(JSON.stringify(artifact.spec))} label="GenUI">
         <GenuiBlock spec={artifact.spec} initialState={artifact.state} animateEntrance={false} />
       </ErrorBoundary>
     </GenuiActionContext.Provider>,

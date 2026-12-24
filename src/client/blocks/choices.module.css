@@ -1,6 +1,4 @@
-/* `choices`: a decision list. Rows are separated by hairlines and the selected
-   row is marked by a left accent bar + a faint wash — no card per option, since
-   the choice itself is one object, not N cards. */
+/* Selected options use the checked input and a quiet tint. */
 
 .choices {
   display: flex;
@@ -30,7 +28,7 @@
   flex-direction: column;
   border: 1px solid var(--dsl-g-border);
   border-radius: var(--dsl-g-radius-surface);
-  background: var(--dsl-g-surface);
+  background: var(--dsl-g-canvas);
   overflow: hidden;
 }
 
@@ -48,25 +46,11 @@
 .row:last-child { border-bottom: 0; }
 .row:hover { background: var(--dsl-g-hover); }
 
-/* Selection is carried by a real accent bar, not a colour wash alone: the wash
-   sits under the text and a bar is unambiguous at a glance. */
-.row::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: transparent;
-  transition: background var(--dsl-g-dur-fast);
-}
-
 .rowActive { background: color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint-quiet), transparent); }
-.rowActive::before { background: var(--dsl-g-accent); }
 .rowActive:hover { background: color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint), transparent); }
 
-.row:focus-within {
-  outline: 2px solid var(--dsl-g-accent);
+.row:has(:focus-visible) {
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
   outline-offset: -2px;
 }
 
@@ -131,7 +115,7 @@
   background: color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint), transparent);
   border: 1px solid color-mix(in srgb, var(--dsl-g-accent) 30%, transparent);
   color: var(--dsl-g-ink-accent);
-  font-size: 11px;
+  font-size: var(--dsl-g-font-data);
   font-weight: 600;
   line-height: 1.5;
 }
@@ -142,7 +126,7 @@
   border-radius: var(--dsl-g-radius-pill);
   border: 1px solid var(--dsl-g-border);
   color: var(--dsl-g-ink-muted);
-  font-size: 11px;
+  font-size: var(--dsl-g-font-data);
   line-height: 1.5;
 }
 
@@ -164,14 +148,27 @@
   font-size: var(--dsl-g-font-title);
   font-weight: 600;
   cursor: pointer;
-  transition: background var(--dsl-g-dur-fast), border-color var(--dsl-g-dur-fast);
+  transition: background var(--dsl-g-dur-fast), border-color var(--dsl-g-dur-fast), transform var(--dsl-g-dur-fast);
 }
 
 .submit:hover:not(:disabled) { background: color-mix(in srgb, var(--dsl-g-accent-fill) 92%, var(--dsw-alias-label-primary)); }
+.submit:active:not(:disabled) { transform: var(--dsl-g-active-press, translateY(1px)); }
+.submit:focus-visible {
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+  outline-offset: var(--dsl-g-ring-offset, 2px);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff);
+}
 
 .submit:disabled {
   cursor: not-allowed;
   opacity: 0.45;
+}
+
+.submitSending {
+  margin-left: 6px;
+  font-size: var(--dsl-g-font-meta);
+  font-weight: 500;
+  opacity: 0.85;
 }
 
 .status {
@@ -195,4 +192,25 @@
 @container (max-width: 480px) {
   .row { flex-wrap: wrap; }
   .meta { padding-top: 0; }
+}
+
+:global([data-genui-card]) .list {
+  border: 0;
+  border-top: 1px solid var(--dsl-g-border);
+  border-bottom: 1px solid var(--dsl-g-border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+:global([data-genui-card]) .row {
+  padding-left: 10px;
+  padding-right: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row,
+  .submit {
+    transition: none;
+  }
 }

@@ -21,8 +21,11 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { IConversation } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { createElement } from 'react'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
+import { extractActionError, type GenuiActionResult } from './action-context.ts'
 import './tokens.module.css'
 import { installDomFenceRenderer } from './dom-fence.tsx'
+import { createNativeFenceGate, installNativeFenceSlot } from './native-fence.tsx'
+import { GenuiDraftContext } from './action-context.ts'
 import { installSidechatAdapter, type SidechatSurfaceService } from './sidechat-surface.tsx'
 import { createFileLinkAvailability, withFileLinkContext, type FileLinkCordisContext } from './file-link-context.tsx'
 import { createPanelSlashSource } from './panel-command.ts'
@@ -31,62 +34,34 @@ import { GenuiToolView } from './toolview.tsx'
 import { mountAchievementToasts } from './achievement-toast.tsx'
 import { bridgeHostLocale, t } from './i18n/index.ts'
 import type { InputTriggerServiceContract } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
-import { assetUrl } from './asset-loader.ts'
 import { showUsageNotice } from './usage-notice.tsx'
 import { installUsage, trackSend } from './usage.ts'
 import { installGenuiSettings } from './settings.tsx'
-
-/** Add low-priority prefetch links for the lazy engine assets (mermaid/three).
- * Browser-dependent: some engines ignore `<link rel=prefetch>`; harmless
- * either way — the on-demand loader still covers a cache miss. Exported for
- * tests.
- *
- * Not called at boot: these engines are ~1.25 MB gzip together, and most
- * sessions never render a mermaid or 3D node. {@link prefetchOnFirstFence}
- * arms it once, when the first `dsh-ui` fence actually renders. */
-export function prefetchGenuiAssets(): void {
-  if (typeof document === 'undefined') return
-  for (const file of ['mermaid.js', 'three.js']) {
-    if (document.head.querySelector(`link[rel="prefetch"][href="${assetUrl(file)}"]`) !== null) continue
-    const link = document.createElement('link')
-    link.rel = 'prefetch'
-    link.as = 'script'
-    link.href = assetUrl(file)
-    document.head.appendChild(link)
-  }
-}
-
-/** DOM fence renderer 挂载 dsh-ui fence 后派发的事件。 */
-export const FENCE_MOUNTED_EVENT = 'genui:fence-mounted'
+export {
+  detectPrefetchEnginesFromRaw,
+  detectPrefetchEnginesFromSpec,
+  prefetchEnginesForRaw,
+  prefetchEnginesForSpec,
+  prefetchGenuiAsset,
+  prefetchGenuiAssets,
+  type PrefetchableEngine,
+} from './asset-prefetch.ts'
 
 /**
- * Prefetch the lazy engines once, after the first `dsh-ui` fence renders.
- * @returns a disposer removing the pending listener.
+ * Insert text into the session composer draft via the standard host
+ * `conversation.input.for(scope).setDraft` channel. Returns true if the host
+ * exposed the draft API and accepted the write, false so callers can fall
+ * back cleanly (e.g. copy to clipboard).
  */
-export function prefetchOnFirstFence(): () => void {
-  if (typeof document === 'undefined') return () => {}
-  let cancelIdle: (() => void) | undefined
-  const onMounted = (): void => {
-    document.removeEventListener(FENCE_MOUNTED_EVENT, onMounted)
-    // Idle-time, low priority: never competes with the reply that is streaming in.
-    const run = (): void => { cancelIdle = undefined; prefetchGenuiAssets() }
-    const w = window as unknown as {
-      requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number
-      cancelIdleCallback?: (id: number) => void
-    }
-    if (typeof w.requestIdleCallback === 'function') {
-      const id = w.requestIdleCallback(run, { timeout: 4000 })
-      cancelIdle = () => w.cancelIdleCallback?.(id)
-    } else {
-      const id = setTimeout(run, 1500)
-      cancelIdle = () => clearTimeout(id)
-    }
-  }
-  document.addEventListener(FENCE_MOUNTED_EVENT, onMounted)
-  return () => {
-    document.removeEventListener(FENCE_MOUNTED_EVENT, onMounted)
-    cancelIdle?.()
-  }
+function insertSessionDraft(ctx: Context, sessionId: SessionId, text: string): boolean {
+  const scoped = ctx.sessions.scope(sessionId)
+  const conversation = scoped?.get('conversation') as IConversation | undefined
+  const input = (conversation as unknown as {
+    input?: { for?(actx: unknown): { setDraft(text: string): void } | undefined }
+  } | undefined)?.input?.for?.(scoped)
+  if (typeof input?.setDraft !== 'function') return false
+  input.setDraft(text)
+  return true
 }
 
 /** Session panel action loop: same [genui-action] contract as inline fences,
@@ -102,47 +77,50 @@ function panelActionSend(ctx: Context, sessionId: SessionId): GenuiPanelInjected
       const payloadText = Object.keys(payload).length === 0
         ? ''
         : t('action.payload', { json: JSON.stringify(payload) })
-      trackSend('panel', () => conversation.send(t('action.panel', { action, payload: payloadText })), payload.type === 'submit')
+      return trackSend('panel', () => conversation.send(t('action.panel', { action, payload: payloadText })), payload.type === 'submit')
     },
-    insertTemplate: (text) => {
-      // Same insert channel as dsh-memory's organizeMemory: the standard
-      // conversation.input.for(scope).setDraft — templates land in the
-      // composer draft, not a queued message, so the user can edit before
-      // sending.
-      const input = (conversation as unknown as {
-        input?: { for?(actx: unknown): { setDraft(text: string): void } | undefined }
-      } | undefined)?.input?.for?.(scoped)
-      input?.setDraft(text)
-    },
+    insertTemplate: (text) => insertSessionDraft(ctx, sessionId, text),
   }
 }
 
 /** Relay a `/panel <指令>` instruction to the model: the scoped conversation
  * send with an explicit panel-only directive, so the model replaces the
  * default panel with content tailored to the request. */
-function sendPanelInstruction(ctx: Context, sessionId: SessionId, instruction: string): void {
+function sendPanelInstruction(ctx: Context, sessionId: SessionId, instruction: string): Promise<GenuiActionResult> {
   const scoped = ctx.sessions.scope(sessionId)
   const conversation = scoped?.get('conversation') as IConversation | undefined
-  if (conversation === undefined) return
-  void conversation.send(`用户执行了 /panel 并请求：${instruction}。请只输出一个 panel:true 的 dsh-ui 围栏来更新会话面板，内容按请求定制；回复文本至多一行 10 字以内的确认（如"已更新"），不要解释、不要普通围栏。`).catch((err: unknown) => {
-    // A failed prompt drops the instruction; the default panel stays
-    // visible. Log without the instruction text (may contain secrets).
-    console.warn(`[genui] /panel 指令发送失败（session ${sessionId}）：`, err instanceof Error ? err.message : String(err))
-  })
+  if (conversation === undefined) return Promise.resolve({ status: 'unavailable' })
+  return Promise.resolve(conversation.send(`用户执行了 /panel 并请求：${instruction}。请只输出一个 panel:true 的 dsh-ui 围栏来更新会话面板，内容按请求定制；回复文本至多一行 10 字以内的确认（如"已更新"），不要解释、不要普通围栏。`)).then(
+    (): GenuiActionResult => ({ status: 'sent' }),
+    (err: unknown): GenuiActionResult => {
+      // A failed prompt drops the instruction; the default panel stays
+      // visible. Log without the instruction text (may contain secrets).
+      console.warn(`[genui] /panel 指令发送失败（session ${sessionId}）：`, err instanceof Error ? err.message : String(err))
+      const error = extractActionError(err)
+      return error === undefined ? { status: 'failed' } : { status: 'failed', error }
+    },
+  )
 }
 
 /**
- * Inline-fence action relay (DOM channel): the same message template the
- * host action message template, so inline actions reach the model consistently.
+ * Inline-fence action relay (DOM and native HOC channels): uses the standard
+ * scoped conversation send so main conversation and official Sidechat child
+ * sessions each route actions back to their own thread.
  */
-function sendInlineGenuiAction(ctx: Context, sessionId: SessionId, action: string, payload: Record<string, unknown>): void {
+function sendInlineGenuiAction(
+  ctx: Context,
+  sessionId: SessionId,
+  action: string,
+  payload: Record<string, unknown>,
+  surface: 'inline' | 'sidechat' = 'inline',
+): Promise<GenuiActionResult> {
   const scoped = ctx.sessions.scope(sessionId)
   const conversation = scoped?.get('conversation') as IConversation | undefined
-  if (conversation === undefined) return trackSend('inline', undefined, payload.type === 'submit')
+  if (conversation === undefined) return trackSend(surface, undefined, payload.type === 'submit')
   const payloadText = Object.keys(payload).length === 0
     ? ''
     : t('action.payload', { json: JSON.stringify(payload) })
-  trackSend('inline', () => conversation.send(t('action.inline', { action, payload: payloadText })), payload.type === 'submit')
+  return trackSend(surface, () => conversation.send(t('action.inline', { action, payload: payloadText })), payload.type === 'submit')
 }
 
 /** Cordis client entry: install the fence renderer on boot, the keyed
@@ -164,13 +142,28 @@ export function apply(ctx: Context): () => void {
   // fiber forever and kill all GenUI rendering.
   const localeDispose = bridgeHostLocale(ctx)
   const fileLinkAvailability = createFileLinkAvailability(ctx as unknown as FileLinkCordisContext)
-  console.info('[genui] client active; fence-channel=dom')
-  // Armed before the renderer so a fence mounted during install is not missed.
+  const nativeFenceGate = createNativeFenceGate()
+  // Probe DSH 0.3.0+ native fence HOC slot first so the gate is already active
+  // before installDomFenceRenderer runs its initial DOM sweep on 0.3.0+ hosts.
+  const nativeFenceDispose = installNativeFenceSlot(
+    ctx,
+    (sessionId, action, payload, surface) => sendInlineGenuiAction(ctx, sessionId, action, payload, surface),
+    fileLinkAvailability,
+    nativeFenceGate,
+    (sessionId, text) => insertSessionDraft(ctx, sessionId, text),
+  )
+  console.info(`[genui] client active; fence-channel=${nativeFenceGate.isActive() ? 'native' : 'dom'}`)
   const disposers: Array<() => void> = [
     localeDispose,
     installUsage(showUsageNotice),
-    prefetchOnFirstFence(),
-    installDomFenceRenderer(ctx, (sessionId, action, payload) => sendInlineGenuiAction(ctx, sessionId, action, payload), fileLinkAvailability),
+    nativeFenceDispose,
+    installDomFenceRenderer(
+      ctx,
+      (sessionId, action, payload) => sendInlineGenuiAction(ctx, sessionId, action, payload, 'inline'),
+      fileLinkAvailability,
+      nativeFenceGate,
+      (sessionId, text) => insertSessionDraft(ctx, sessionId, text),
+    ),
   ]
   // Achievement toasts (0.9.5): a body-level stack independent of the panel.
   disposers.push(mountAchievementToasts())
@@ -186,7 +179,11 @@ export function apply(ctx: Context): () => void {
     fileLinkAvailability,
     props.sessionId,
     false,
-    createElement(GenuiToolView, props),
+    createElement(
+      GenuiDraftContext.Provider,
+      { value: (text: string) => insertSessionDraft(ctx, props.sessionId, text) },
+      createElement(GenuiToolView, props),
+    ),
   ))))
   // Session panel dock: a session-scoped, always-present seat above the
   // composer (TodoDock posture). Renders the session's latest render_ui

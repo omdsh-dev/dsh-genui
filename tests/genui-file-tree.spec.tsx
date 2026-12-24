@@ -251,7 +251,10 @@ describe('design-standard contract (research-driven)', () => {
     // and issue #159 reported "every card is grey". Elevation in light comes
     // from the 1px surface border + this shadow; the tint belongs to dark.
     expect(tokensCss()).toMatch(/--dsl-g-surface: var\(--dsh-genui-surface, var\(--dsw-alias-bg-layer-2,/)
-    expect(tokensCss()).toMatch(/--dsl-g-shadow-card: 0 1px 3px rgba\(0, 0, 0, 0\.10\)/)
+    // A normal card only gets the contact shadow. The wider second shadow
+    // distinguishes dialogs and menus that actually float over the reply.
+    expect(tokensCss()).toMatch(/--dsl-g-shadow-card: 0 1px 3px rgba\(0, 0, 0, 0\.10\);/)
+    expect(tokensCss()).toMatch(/--dsl-g-shadow-overlay: var\(--dsl-g-shadow-card\),/)
   })
 
   it('never darkens the light surface below the page', () => {

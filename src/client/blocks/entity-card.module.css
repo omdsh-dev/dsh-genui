@@ -1,6 +1,6 @@
 .card { display: flex; align-items: flex-start; gap: 14px; min-width: 0; padding: 14px; border: 1px solid var(--dsl-g-border, #c6ced8); border-radius: var(--dsl-g-radius-surface, 12px); background: var(--dsl-g-surface, #fff); color: var(--dsw-alias-label-primary, inherit); }
 .image, .avatar { flex: none; width: 64px; height: 64px; border-radius: 10px; object-fit: cover; }
-.avatar { display: grid; place-items: center; color: white; font-size: 1.4rem; font-weight: 700; }
+.avatar { display: grid; place-items: center; color: white; font-size: var(--dsl-g-font-h1, 24px); font-weight: 700; }
 .body { display: grid; gap: 7px; min-width: 0; flex: 1; }
 .name { margin: 0; font-size: var(--dsl-g-font-h3, 1.05rem); line-height: 1.35; }
 .description { margin: 0; color: var(--dsw-alias-label-secondary, #667085); line-height: 1.5; }
@@ -19,3 +19,4 @@
 .action[data-tone='ghost']:hover { background: var(--dsl-g-hover, rgb(0 0 0 / 6%)); }
 .action:focus-visible, .source:focus-visible { outline: 3px solid var(--dsl-g-accent, #315fa8); outline-offset: 2px; }
 @media (max-width: 520px) { .card { gap: 10px; padding: 11px; } .image, .avatar { width: 48px; height: 48px; } .metaRow { grid-template-columns: 1fr; gap: 1px; } }
+:global([data-genui-card]) .card { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }

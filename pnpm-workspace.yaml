@@ -27,6 +27,7 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/dsh-client-ui-primitives@0.2.1-rc.3'
   - '@deepseek-ai/dsh-client-ui-renderer@0.2.1-rc.3'
   - '@deepseek-ai/dsh-client-ui-session@0.2.1-rc.3'
+  - '@deepseek-ai/dsh-client-ui-settings@0.2.1-rc.3'
   - '@deepseek-ai/dsh-client-ui-slots@0.2.1-rc.3'
   - '@deepseek-ai/dsh-client-ui-tool@0.2.1-rc.3'
   - '@deepseek-ai/dsh-commands@0.2.1-rc.3'
