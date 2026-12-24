@@ -292,7 +292,7 @@ function renderNodeBody(
   if (depth > GENUI_LIMITS.maxDepth) return null
 
   switch (node.type) {
-    case 'map': return <MapNode key={JSON.stringify([path, node.id, answers?.round ?? 0])} node={node} answers={answers} />
+    case 'map': return <MapNode key={JSON.stringify([path, answers?.round ?? 0])} node={node} answers={answers} />
     case 'text': {
       const size = node.size ?? 'body'
       // `align` is canonical; legacy `center: true` maps to the center class.
@@ -334,8 +334,14 @@ function renderNodeBody(
       )
     }
     case 'grid': {
+      const pairedStats = node.cols === 2 && node.items.every(item => item.type === 'stat' && (item.span ?? 1) === 1)
       return (
-        <div key={key} className={css.grid} style={{ gridTemplateColumns: `repeat(${Math.max(1, node.cols)}, minmax(0, 1fr))` }}>
+        <div
+          key={key}
+          className={css.grid}
+          data-stat-pairs={pairedStats || undefined}
+          style={{ gridTemplateColumns: `repeat(${Math.max(1, node.cols)}, minmax(0, 1fr))` }}
+        >
           {/* `span` is the bento primitive: a child can occupy several columns,
               so one wide hero card can sit next to two narrow ones. */}
           {node.items.map((c, i) => {
@@ -377,6 +383,7 @@ function renderNodeBody(
         <div
           key={key}
           className={`${css.card}${toneClass}${node.flat === true ? ` ${css.cardFlat}` : ''}`}
+          data-genui-card=""
           style={accentStyle}
         >
           {node.eyebrow !== undefined && <div className={css.cardEyebrow}>{renderInline(node.eyebrow)}</div>}

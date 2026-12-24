@@ -1,6 +1,6 @@
 import type { GenuiNode, GenuiSpec, GenuiWhen } from './spec.ts'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
-import { isTableDetailReachable, tableRowsForDetails } from './table-details.ts'
+import { isTableRowDetailReachable, tableRowsForDetails } from './table-details.ts'
 
 interface AncestorCondition {
   condition: GenuiWhen
@@ -40,11 +40,14 @@ export function walkGenuiNodes(spec: GenuiSpec, visitor: (node: GenuiNode, path:
         })
         break
       case 'table':
-        node.details?.slice(0, tableRowsForDetails(node).length).forEach((detail, rowIndex) => {
-          if (detail !== null && isTableDetailReachable(node, rowIndex)) {
-            walk(detail, `${at}.details[${rowIndex}]`, depth + 1, childConditions)
-          }
-        })
+        if (Array.isArray(node.details)) {
+          const rows = tableRowsForDetails(node)
+          node.details.slice(0, rows.length).forEach((detail, rowIndex) => {
+            if (detail !== null && isTableRowDetailReachable(rows, rowIndex, node.types)) {
+              walk(detail, `${at}.details[${rowIndex}]`, depth + 1, childConditions)
+            }
+          })
+        }
         break
     }
   }

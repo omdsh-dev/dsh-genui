@@ -5,6 +5,7 @@
  * a cycle back into the block shell.
  * @module @changfenhuang/dsh-genui/client/blocks/state
  */
+import type { GenuiActionHandler } from '../action-context.ts'
 import type { GenuiSpec } from '../spec.ts'
 import type { BlockInteractionState } from '../interaction-store.ts'
 import type { SubmissionRegistry } from '../submission-registry.ts'
@@ -19,7 +20,7 @@ export interface GenuiBlockProps {
    * `action` field fire it (button click, switch toggle, form submit);
    * absent = components are display-only (v1 behavior).
    */
-  onAction?: ((action: string, payload: Record<string, unknown>) => void) | undefined
+  onAction?: GenuiActionHandler | undefined
   /**
    * v2.7: durable-state key (session + slot + content fingerprint). When set,
    * interaction state (radio answers, checkbox groups, submit lock, field
@@ -36,6 +37,10 @@ export interface GenuiBlockProps {
   onStateChange?: ((state: BlockInteractionState) => void) | undefined
   /** Observe the current secret-free durable state without changing persistence ownership. */
   onStateSnapshot?: ((state: BlockInteractionState) => void) | undefined
+  /** True while the fence is still streaming after leaving the skeleton state. */
+  streaming?: boolean | undefined
+  /** True when a settled fence recovered from a truncated body by dropping an unclosed tail. */
+  truncated?: boolean | undefined
 }
 
 /** Block-wide aggregation state. Grouped radios store one selected label in

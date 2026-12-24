@@ -1,6 +1,19 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type DialogHTMLAttributes, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import { useT } from '../i18n/index.ts'
+import { ViewportControls, useViewportKeyboard } from '../a11y/index.ts'
 import css from './mermaid-zoom.module.css'
+
+export function ChartZoomButton({ onClick }: { onClick: () => void }) {
+  const t = useT()
+  const label = t('block.chartZoomOpen')
+  return (
+    <button type="button" className={css.chartActionBtn} aria-label={label} title={label} aria-haspopup="dialog" onClick={onClick}>
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M6 2.5H2.5V6M10 2.5h3.5V6M6 13.5H2.5V10m7.5 3.5h3.5V10" />
+      </svg>
+    </button>
+  )
+}
 
 /** One button click is 1.25x; the bounds keep a pathological wheel burst usable. */
 const STEP = 1.25
@@ -17,9 +30,15 @@ const MAX_SCALE = 8
 
 interface MermaidZoomDialogProps {
   /** The same sanitized SVG string the card already shows; never re-rendered. */
-  readonly html: string
+  readonly html?: string | undefined
+  /** Optional React content to display in the zoom stage (for non-HTML charts/images). */
+  readonly children?: ReactNode
+  /** Optional custom dialog title (defaults to block.mermaidZoom). */
+  readonly title?: string | undefined
   readonly open: boolean
   readonly onClose: () => void
+  readonly onExportPng?: (() => void | Promise<void>) | undefined
+  readonly onExportSvg?: (() => void | Promise<void>) | undefined
 }
 
 interface DragState {
@@ -38,7 +57,7 @@ interface DragState {
  * single-image viewer makes) and works unchanged in a standalone artifact.
  * Only CSS transforms move the diagram: no second mermaid.render, no bitmap.
  */
-export function MermaidZoomDialog({ html, open, onClose }: MermaidZoomDialogProps): ReactNode {
+export function MermaidZoomDialog({ html, children, title, open, onClose, onExportPng, onExportSvg }: MermaidZoomDialogProps): ReactNode {
   const t = useT()
   const id = useId()
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -62,6 +81,18 @@ export function MermaidZoomDialog({ html, open, onClose }: MermaidZoomDialogProp
   const zoomBy = useCallback((factor: number) => {
     setScale(previous => Math.min(MAX_SCALE, Math.max(MIN_SCALE, previous * factor)))
   }, [])
+
+  const panBy = useCallback((dx: number, dy: number) => {
+    setOffset(prev => ({ x: prev.x + dx, y: prev.y + dy }))
+  }, [])
+
+  const onStageKeyDown = useViewportKeyboard({
+    onPanX: dir => panBy(-dir * 48, 0),
+    onPanY: dir => panBy(0, -dir * 48),
+    onZoomIn: () => zoomBy(STEP),
+    onZoomOut: () => zoomBy(1 / STEP),
+    onReset: reset,
+  })
 
   useLayoutEffect(() => {
     if (!open) return
@@ -276,21 +307,37 @@ export function MermaidZoomDialog({ html, open, onClose }: MermaidZoomDialogProp
     >
       <div ref={shellRef} className={`${css.shell}${fullscreen ? ` ${css.fullscreen}` : ''}`} data-genui-mermaid-shell>
         <div className={css.head}>
-          <h3 className={css.title} id={`${id}-title`}>{t('block.mermaidZoom')}</h3>
+          <h3 className={css.title} title={title} id={`${id}-title`}>{title ?? t('block.mermaidZoom')}</h3>
           <div className={css.tools}>
-            <button type="button" className={css.tool} aria-label={t('block.mermaidZoomOut')} onClick={() => zoomBy(1 / STEP)}>−</button>
-            <button type="button" className={css.tool} aria-label={t('block.mermaidZoomIn')} onClick={() => zoomBy(STEP)}>+</button>
-            <button type="button" className={css.tool} aria-label={t('block.mermaidZoomReset')} onClick={reset}>{t('block.mermaidZoomReset')}</button>
+            <ViewportControls
+              onPanLeft={() => panBy(48, 0)}
+              onPanRight={() => panBy(-48, 0)}
+              onPanUp={() => panBy(0, 48)}
+              onPanDown={() => panBy(0, -48)}
+              onZoomOut={() => zoomBy(1 / STEP)}
+              onZoomIn={() => zoomBy(STEP)}
+              onReset={reset}
+              statusMessage={t('viewport.zoomLevel', { percent: Math.round(scale * 100) })}
+            />
+            {onExportSvg !== undefined && (
+              <button type="button" className={css.tool} aria-label={t('block.chartExportSvg')} onClick={() => void onExportSvg()}>SVG</button>
+            )}
+            {onExportPng !== undefined && (
+              <button type="button" className={css.tool} aria-label={t('block.chartExportPng')} onClick={() => void onExportPng()}>PNG</button>
+            )}
             <button
               ref={fullscreenButtonRef}
               type="button"
               className={css.tool}
               aria-label={fullscreen ? t('block.mermaidFullscreenExit') : t('block.mermaidFullscreenEnter')}
-              title={fullscreenSupported ? undefined : t('block.mermaidFullscreenUnsupported')}
+              title={fullscreenSupported ? t(fullscreen ? 'block.mermaidFullscreenExit' : 'block.mermaidFullscreenEnter') : t('block.mermaidFullscreenUnsupported')}
               disabled={!fullscreenSupported}
               onClick={toggleFullscreen}
             >
-              {fullscreen ? t('block.mermaidFullscreenExit') : t('block.mermaidFullscreen')}
+              <span className={css.fullscreenLabel}>{fullscreen ? t('block.mermaidFullscreenExit') : t('block.mermaidFullscreen')}</span>
+              <svg className={css.fullscreenIcon} aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                <path d={fullscreen ? 'M2 6h4V2M10 2v4h4M14 10h-4v4M6 14v-4H2' : 'M6 2H2v4M10 2h4v4M14 10v4h-4M6 14H2v-4'} />
+              </svg>
             </button>
             <button ref={closeRef} type="button" className={css.close} aria-label={t('block.mermaidClose')} onClick={closeDialog}>
               <span aria-hidden="true">×</span>
@@ -301,19 +348,32 @@ export function MermaidZoomDialog({ html, open, onClose }: MermaidZoomDialogProp
           <div
             ref={stageRef}
             className={css.stage}
+            tabIndex={0}
+            aria-label={title ?? t('block.mermaidZoom')}
             data-genui-mermaid-stage
+            onKeyDown={onStageKeyDown}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerUp}
             onLostPointerCapture={onLostPointerCapture}
           >
-            <div
-              className={css.surface}
-              data-genui-mermaid-surface
-              style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})` }}
-              dangerouslySetInnerHTML={{ __html: html }}
-            />
+            {children !== undefined ? (
+              <div
+                className={css.surface}
+                data-genui-mermaid-surface
+                style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})` }}
+              >
+                {children}
+              </div>
+            ) : (
+              <div
+                className={css.surface}
+                data-genui-mermaid-surface
+                style={{ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})` }}
+                dangerouslySetInnerHTML={{ __html: html ?? '' }}
+              />
+            )}
           </div>
         )}
         <p className={css.hint}>{t(fullscreen ? 'block.mermaidZoomHintFullscreen' : 'block.mermaidZoomHint')}</p>

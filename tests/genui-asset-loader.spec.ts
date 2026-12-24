@@ -2,14 +2,18 @@
 // Asset-bundle loader: URL resolution (rev from the boot graph), memoized
 // script injection, engine handoff, and the failure path.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { assetUrl, loadGenuiAsset } from '../src/client/asset-loader.ts'
-import { FENCE_MOUNTED_EVENT, prefetchGenuiAssets, prefetchOnFirstFence } from '../src/client/index.tsx'
+import { ASSET_LOAD_TIMEOUT_MS } from '../src/client/asset-script.ts'
+import { ASSET_RETRY_COOLDOWN_MS, assetUrl, loadGenuiAsset } from '../src/client/asset-loader.ts'
 
 afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
   document.head.innerHTML = ''
-  document.querySelector('iframe[data-genui-mermaid-measure]')?.remove()
+  for (const frame of document.querySelectorAll('iframe[data-genui-mermaid-measure]')) frame.remove()
+  for (const bundle of document.querySelectorAll('script[data-genui-bundle]')) bundle.remove()
   delete (window as unknown as Record<string, unknown>).__DSH_BOOT__
   delete (window as unknown as Record<string, unknown>).__GenuiAssets__
+  delete (navigator as unknown as Record<string, unknown>).connection
 })
 
 const PLUGIN_ID = '@changfenhuang/dsh-genui'
@@ -50,16 +54,34 @@ describe('loadGenuiAsset', () => {
     expect(owner.head.querySelectorAll('script')).toHaveLength(1)
   })
 
-  it('rejects when the script fails to load (old host without the route)', async () => {
-    const promise = loadGenuiAsset('three')
-    const script = document.head.querySelector('script')!
-    script.dispatchEvent(new Event('error'))
-    await expect(promise).rejects.toThrow(/failed to load/)
+  it('rejects when the script fails to load, removes the script, respects cooldown, then recovers', async () => {
+    vi.useFakeTimers()
+    vi.resetModules()
+    const fresh = await import('../src/client/asset-loader.ts')
+
+    const first = fresh.loadGenuiAsset('three')
+    const script1 = document.head.querySelector('script')!
+    script1.dispatchEvent(new Event('error'))
+    await expect(first).rejects.toThrow(/failed to load/)
+    expect(document.head.querySelectorAll('script')).toHaveLength(0)
+
+    // Within cooldown: reuses failed result without appending another script (anti-storm).
+    const duringCooldown = fresh.loadGenuiAsset('three')
+    expect(document.head.querySelectorAll('script')).toHaveLength(0)
+    await expect(duringCooldown).rejects.toThrow(/failed to load/)
+
+    // After cooldown: retries cleanly and succeeds.
+    vi.advanceTimersByTime(ASSET_RETRY_COOLDOWN_MS)
+    const api = { mountScene: vi.fn() }
+    const retry = fresh.loadGenuiAsset<typeof api>('three')
+    const script2 = document.head.querySelector('script')!
+    expect(script2).not.toBeNull()
+    ;(window as unknown as Record<string, unknown>).__GenuiAssets__ = { three: api }
+    script2.dispatchEvent(new Event('load'))
+    await expect(retry).resolves.toBe(api)
   })
 
-  it('rejects when the script loads but registers no engine', async () => {
-    // Fresh module instance: the memoized map in the static import already
-    // holds this file's promise from the previous test.
+  it('rejects and removes the script when it loads but registers no engine', async () => {
     vi.resetModules()
     const fresh = await import('../src/client/asset-loader.ts')
     const promise = fresh.loadGenuiAsset('three')
@@ -67,58 +89,207 @@ describe('loadGenuiAsset', () => {
     ;(window as unknown as Record<string, unknown>).__GenuiAssets__ = {}
     script.dispatchEvent(new Event('load'))
     await expect(promise).rejects.toThrow(/registered no 'three' engine/)
+    expect(document.head.querySelectorAll('script')).toHaveLength(0)
+  })
+
+  it('times out a hung script load, cleans up script & mermaid iframe, and recovers after cooldown', async () => {
+    vi.useFakeTimers()
+    vi.resetModules()
+    const fresh = await import('../src/client/asset-loader.ts')
+
+    const first = fresh.loadGenuiAsset('mermaid')
+    expect(document.querySelectorAll('iframe[data-genui-mermaid-measure]')).toHaveLength(1)
+    vi.advanceTimersByTime(ASSET_LOAD_TIMEOUT_MS)
+    await expect(first).rejects.toThrow(/timed out/)
+    expect(document.querySelectorAll('iframe[data-genui-mermaid-measure]')).toHaveLength(0)
+
+    vi.advanceTimersByTime(ASSET_RETRY_COOLDOWN_MS)
+    const api = { renderMermaid: vi.fn() }
+    const retry = fresh.loadGenuiAsset<typeof api>('mermaid')
+    const frame = document.querySelector<HTMLIFrameElement>('iframe[data-genui-mermaid-measure]')!
+    const owner = frame.contentDocument!
+    ;(owner.defaultView as unknown as Record<string, unknown>).__GenuiAssets__ = { mermaid: api }
+    owner.head.querySelector('script')!.dispatchEvent(new Event('load'))
+    await expect(retry).resolves.toBe(api)
+  })
+
+  it('returns a rejected promise without leaking iframes when document.body or contentDocument is null', async () => {
+    vi.useFakeTimers()
+    vi.resetModules()
+    const fresh = await import('../src/client/asset-loader.ts')
+
+    const bodySpy = vi.spyOn(document, 'body', 'get').mockReturnValue(null as unknown as HTMLElement)
+    const noBody = fresh.loadGenuiAsset('mermaid')
+    await expect(noBody).rejects.toThrow(/document\.body is unavailable/)
+    expect(document.querySelectorAll('iframe[data-genui-mermaid-measure]')).toHaveLength(0)
+    bodySpy.mockRestore()
+
+    vi.advanceTimersByTime(ASSET_RETRY_COOLDOWN_MS)
+    const origCreateElement = document.createElement.bind(document)
+    const createSpy = vi.spyOn(document, 'createElement').mockImplementation(((tagName: string, options?: ElementCreationOptions) => {
+      const el = origCreateElement(tagName, options)
+      if (tagName.toLowerCase() === 'iframe') {
+        Object.defineProperty(el, 'contentDocument', { get: () => null, configurable: true })
+      }
+      return el
+    }) as typeof document.createElement)
+    const noDoc = fresh.loadGenuiAsset('mermaid')
+    await expect(noDoc).rejects.toThrow(/measurement iframe document is unavailable/)
+    expect(document.querySelectorAll('iframe[data-genui-mermaid-measure]')).toHaveLength(0)
+    createSpy.mockRestore()
   })
 })
 
-describe('idle prefetch', () => {
-  it('injects one low-priority prefetch link per engine asset', () => {
-    prefetchGenuiAssets()
+describe('icon-lazy recovery', () => {
+  it('clears failed load state so tier-2 icons recover after cooldown and notify subscribers', async () => {
+    vi.useFakeTimers()
+    vi.resetModules()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const icons = await import('../src/client/icons/icon-lazy.ts')
+    const listener = vi.fn()
+    const unsub = icons.onIconsLoaded(listener)
+
+    const first = icons.ensureIcons()
+    const script1 = document.head.querySelector('script')!
+    script1.dispatchEvent(new Event('error'))
+    await first
+    expect(icons.resolveIcon('AddMember')).toBeUndefined()
+    expect(listener).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(ASSET_RETRY_COOLDOWN_MS)
+    const glyph = { viewBox: '0 0 24 24', shapes: [{ tag: 'circle', attrs: { cx: '12', cy: '12', r: '10' } }] }
+    const second = icons.ensureIcons()
+    const script2 = document.head.querySelector('script')!
+    ;(window as unknown as Record<string, unknown>).__GenuiAssets__ = { icons: { AddMember: glyph } }
+    script2.dispatchEvent(new Event('load'))
+    await second
+    expect(icons.resolveIcon('AddMember')).toEqual(glyph)
+    expect(listener).toHaveBeenCalledTimes(1)
+    unsub()
+    warnSpy.mockRestore()
+  })
+})
+
+describe('standalone asset-loader recovery', () => {
+  it('cleans up mermaid iframe and evicts failed promise on standalone error so retry succeeds', async () => {
+    vi.resetModules()
+    const origCreateObjectURL = URL.createObjectURL
+    const origRevokeObjectURL = URL.revokeObjectURL
+    URL.createObjectURL = vi.fn(() => 'blob:standalone-mermaid')
+    URL.revokeObjectURL = vi.fn()
+    try {
+      const bundle = document.createElement('script')
+      bundle.type = 'application/octet-stream'
+      bundle.setAttribute('data-genui-bundle', 'mermaid')
+      bundle.textContent = btoa('console.log("mermaid")')
+      document.body.appendChild(bundle)
+
+      const standalone = await import('../src/client/standalone/asset-loader.ts')
+      const first = standalone.loadGenuiAsset('mermaid')
+      const frame1 = document.querySelector<HTMLIFrameElement>('iframe[data-genui-mermaid-measure]')!
+      expect(frame1).not.toBeNull()
+      frame1.contentDocument!.head.querySelector('script')!.dispatchEvent(new Event('error'))
+      await expect(first).rejects.toThrow(/failed to load/)
+      expect(document.querySelectorAll('iframe[data-genui-mermaid-measure]')).toHaveLength(0)
+
+      const api = { renderMermaid: vi.fn() }
+      const second = standalone.loadGenuiAsset<typeof api>('mermaid')
+      const frame2 = document.querySelector<HTMLIFrameElement>('iframe[data-genui-mermaid-measure]')!
+      ;(frame2.contentDocument!.defaultView as unknown as Record<string, unknown>).__GenuiAssets__ = { mermaid: api }
+      frame2.contentDocument!.head.querySelector('script')!.dispatchEvent(new Event('load'))
+      await expect(second).resolves.toBe(api)
+    } finally {
+      URL.createObjectURL = origCreateObjectURL
+      URL.revokeObjectURL = origRevokeObjectURL
+    }
+  })
+})
+
+describe('signal-driven heavy engine prefetch', () => {
+  it('injects one low-priority prefetch link per requested engine and stays idempotent', async () => {
+    vi.resetModules()
+    const prefetch = await import('../src/client/asset-prefetch.ts')
+    prefetch.prefetchGenuiAssets()
     const links = [...document.head.querySelectorAll('link[rel="prefetch"]')]
     expect(links.map(l => l.getAttribute('href'))).toEqual([
-      `/plugins/@changfenhuang/dsh-genui/assets/mermaid.js`,
-      `/plugins/@changfenhuang/dsh-genui/assets/three.js`,
+      `/plugins/${PLUGIN_ID}/assets/mermaid.js`,
+      `/plugins/${PLUGIN_ID}/assets/three.js`,
     ])
     expect(links.every(l => (l as HTMLLinkElement).as === 'script')).toBe(true)
-    // idempotent: a second call adds nothing
-    prefetchGenuiAssets()
-    expect(document.head.querySelectorAll('link[rel="prefetch"]').length).toBe(2)
+    prefetch.prefetchGenuiAssets()
+    expect(document.head.querySelectorAll('link[rel="prefetch"]')).toHaveLength(2)
   })
-})
 
-describe('prefetch on first fence', () => {
-  it('adds no prefetch link at boot and none until a fence mounts', () => {
-    vi.useFakeTimers()
-    const dispose = prefetchOnFirstFence()
-    vi.advanceTimersByTime(10_000)
-    expect(document.head.querySelectorAll('link[rel="prefetch"]').length).toBe(0)
-    dispose()
-    vi.useRealTimers()
+  it('injects zero prefetch links for ordinary fences (form, table, stat, text)', async () => {
+    vi.resetModules()
+    const prefetch = await import('../src/client/asset-prefetch.ts')
+    const fence = await import('../src/client/fence-render.tsx')
+    const ordinary = JSON.stringify({
+      items: [
+        { type: 'stat', label: 'Users', value: '42' },
+        { type: 'table', columns: ['A', 'B'], rows: [['1', '2']] },
+        { type: 'text', content: 'No heavy engines here' },
+      ],
+    })
+    prefetch.prefetchEnginesForRaw(ordinary)
+    fence.renderResolvedFenceNode(ordinary, 'ordinary-fence')
+    expect(document.head.querySelectorAll('link[rel="prefetch"]')).toHaveLength(0)
   })
-  it('prefetches the engines once, after the first fence mounts', () => {
-    vi.useFakeTimers()
-    const dispose = prefetchOnFirstFence()
-    document.dispatchEvent(new Event(FENCE_MOUNTED_EVENT))
-    document.dispatchEvent(new Event(FENCE_MOUNTED_EVENT))
-    vi.advanceTimersByTime(10_000)
-    expect(document.head.querySelectorAll('link[rel="prefetch"]').length).toBe(2)
-    dispose()
-    vi.useRealTimers()
+
+  it('prefetches only mermaid.js during streaming when "type":"mermaid" appears and stays idempotent', async () => {
+    vi.resetModules()
+    const prefetch = await import('../src/client/asset-prefetch.ts')
+    prefetch.prefetchEnginesForRaw('{"items":[{"type":"mermaid","code":"graph TD')
+    prefetch.prefetchEnginesForRaw('{"items":[{"type":"mermaid","code":"graph TD\\nA-->B"}]}')
+    const links = [...document.head.querySelectorAll('link[rel="prefetch"]')]
+    expect(links.map(l => l.getAttribute('href'))).toEqual([
+      `/plugins/${PLUGIN_ID}/assets/mermaid.js`,
+    ])
   })
-  it('the disposer removes the pending listener', () => {
-    vi.useFakeTimers()
-    prefetchOnFirstFence()()
-    document.dispatchEvent(new Event(FENCE_MOUNTED_EVENT))
-    vi.advanceTimersByTime(10_000)
-    expect(document.head.querySelectorAll('link[rel="prefetch"]').length).toBe(0)
-    vi.useRealTimers()
+
+  it('prefetches only three.js for a resolved spec containing nested scene3d', async () => {
+    vi.resetModules()
+    const prefetch = await import('../src/client/asset-prefetch.ts')
+    prefetch.prefetchEnginesForSpec({
+      items: [{
+        type: 'tabs',
+        tabs: [{
+          label: '3D',
+          items: [{ type: 'scene3d', objects: [{ kind: 'box' }] }],
+        }],
+      }],
+    })
+    const links = [...document.head.querySelectorAll('link[rel="prefetch"]')]
+    expect(links.map(l => l.getAttribute('href'))).toEqual([
+      `/plugins/${PLUGIN_ID}/assets/three.js`,
+    ])
   })
-  it('the disposer also cancels a prefetch that is already scheduled', () => {
-    vi.useFakeTimers()
-    const dispose = prefetchOnFirstFence()
-    document.dispatchEvent(new Event(FENCE_MOUNTED_EVENT))
-    dispose()
-    vi.advanceTimersByTime(10_000)
-    expect(document.head.querySelectorAll('link[rel="prefetch"]').length).toBe(0)
-    vi.useRealTimers()
+
+  it('skips prefetch when navigator.connection.saveData is true or engine is already preloaded/loading', async () => {
+    vi.resetModules()
+    const prefetch = await import('../src/client/asset-prefetch.ts')
+    const loader = await import('../src/client/asset-loader.ts')
+
+    Object.defineProperty(navigator, 'connection', {
+      value: { saveData: true },
+      configurable: true,
+    })
+    prefetch.prefetchGenuiAsset('mermaid')
+    prefetch.prefetchGenuiAsset('three')
+    expect(document.head.querySelectorAll('link[rel="prefetch"]')).toHaveLength(0)
+
+    Object.defineProperty(navigator, 'connection', {
+      value: { saveData: false },
+      configurable: true,
+    })
+    ;(window as unknown as Record<string, unknown>).__GenuiAssets__ = { three: {} }
+    prefetch.prefetchGenuiAsset('three')
+    expect(document.head.querySelectorAll('link[rel="prefetch"]')).toHaveLength(0)
+
+    // Also skips when loadGenuiAsset has already initiated loading for mermaid.
+    const loading = loader.loadGenuiAsset('mermaid')
+    loading.catch(() => {})
+    prefetch.prefetchGenuiAsset('mermaid')
+    expect(document.head.querySelectorAll('link[rel="prefetch"]')).toHaveLength(0)
   })
 })

@@ -36,6 +36,7 @@ describe('standalone HTML serialization', () => {
     expect(csp['base-uri']).toEqual(["'none'"])
     expect(csp['form-action']).toEqual(["'none'"])
     expect(csp['script-src']).toEqual(["'unsafe-inline'", 'blob:'])
+    expect(csp['frame-src']).toBeUndefined()
     expect(html).not.toContain(attack)
     expect(html).not.toContain('window.pwned=true')
     expect(artifactFromDocument(doc)).toEqual(artifact)
@@ -55,6 +56,7 @@ describe('standalone HTML serialization', () => {
     expect(new Set(bundleNames(doc))).toEqual(new Set(['mermaid', 'runtime']))
     expect(bundleText(doc, 'mermaid')).toBe('mermaid-engine')
     expect(bundleText(doc, 'runtime')).toBe('runtime')
+    expect(cspFromDocument(doc)['frame-src']).toEqual(['about:'])
   })
 
   it('preserves UTF-8 artifact content', () => {
@@ -191,6 +193,74 @@ describe('standalone HTML serialization', () => {
 
       expect(payload[source]?.startsWith('data:image/png;base64,')).toBe(true)
     } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('exports a native file-tree card without throwing unsupported-custom-component', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('globalThis.standaloneRuntimeLoaded = true;', {
+      status: 200,
+      headers: { 'content-type': 'text/javascript' },
+    })))
+    try {
+      const artifact = createGenuiArtifact({
+        title: 'Project structure',
+        items: [{
+          type: 'file-tree',
+          items: [
+            { name: 'src', type: 'dir', children: [{ name: 'index.ts', type: 'file' }] },
+            { name: 'README.md', type: 'file' },
+          ],
+        }],
+      } as unknown as GenuiSpec)
+      const html = await buildStandaloneHtml(artifact)
+      const doc = parseHtml(html)
+      expect(bundleNames(doc)).toEqual(['runtime'])
+      expect(artifactFromDocument(doc)).toEqual(artifact)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('starts engine bundle fetching in parallel before the first image finishes', async () => {
+    let releaseImage!: () => void
+    const imageGate = new Promise<void>(resolve => { releaseImage = resolve })
+    let imageStarted = false
+    let bundleRequestedBeforeImageFinished = false
+
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+      const url = String(input)
+      if (url.includes('/api/file')) {
+        imageStarted = true
+        await imageGate
+        return new Response(Uint8Array.from([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { 'content-type': 'image/png' },
+        })
+      }
+      if (url.includes('mermaid.js') && imageStarted) {
+        bundleRequestedBeforeImageFinished = true
+        releaseImage()
+      }
+      return new Response('globalThis.bundleLoaded = true;', {
+        status: 200,
+        headers: { 'content-type': 'text/javascript' },
+      })
+    }))
+
+    try {
+      const artifact = createGenuiArtifact({
+        items: [
+          { type: 'image', src: '/api/file?path=%2Fparallel.png' },
+          { type: 'mermaid', code: 'graph TD; A-->B' },
+        ],
+      } as unknown as GenuiSpec)
+      const html = await buildStandaloneHtml(artifact)
+      expect(bundleRequestedBeforeImageFinished).toBe(true)
+      const doc = parseHtml(html)
+      expect(new Set(bundleNames(doc))).toEqual(new Set(['mermaid', 'runtime']))
+    } finally {
+      releaseImage?.()
       vi.unstubAllGlobals()
     }
   })

@@ -1,5 +1,5 @@
 /** Editable poster prototype used by the GenUI component anthology. */
-export const posterStudioHtml = `<section id="studio" aria-label="印间海报编辑器">
+export const posterStudioHtml: string = `<section id="studio" aria-label="印间海报编辑器">
   <style>
     #studio{--ink-ui:light-dark(#181c20,#f0f2f2);--surface:light-dark(#fff,#212527);--secondary-ink:light-dark(#565d61,#b5babc);--focus:light-dark(#2347c1,#a6baff);--edge:color-mix(in srgb,var(--ink-ui) 17%,transparent);--soft:color-mix(in srgb,var(--ink-ui) 7%,var(--surface));max-width:850px;margin:auto;color:var(--ink-ui);background:var(--surface);border:1px solid var(--edge);border-radius:16px;overflow:hidden;font-family:Inter,"PingFang SC",system-ui,sans-serif}
     #studio *{box-sizing:border-box}
