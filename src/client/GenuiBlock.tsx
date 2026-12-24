@@ -147,9 +147,6 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       if (node.type === 'date-picker' && node.id !== undefined) {
         datePickers.set(node.id, { mode: node.mode ?? 'single', ...(node.min === undefined ? {} : { min: node.min }), ...(node.max === undefined ? {} : { max: node.max }) })
       }
-      if (node.type === 'select' && node.id !== undefined) {
-        fieldOptions.set(node.id, new Set(node.options.slice(0, GENUI_LIMITS.maxOptions)))
-      }
       if (node.type === 'choices' && node.group !== undefined) {
         unavailable.set(node.group, new Set(node.items.filter(item => item.disabled).map(item => item.label)))
       }
@@ -177,7 +174,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     return { numeric, secret, declared, fieldOptions, datePickers, optionDefaults, sliders, unavailable }
   }, [spec])
   const secretFields = fieldKinds.secret
-  // 输入草稿始终归属于字段；计算使用最近的有效数字，提交与保存使用草稿值。
+  // 计算使用最近的有效数字。可编辑草稿保留原文，提交与续聊只接受有效值。
   const [fieldState, setFieldState] = useState(() => {
     const fields = Object.fromEntries(Object.entries(persisted?.fields ?? {}).filter(([id]) => !secretFields.has(id)))
     const numericValues = Object.fromEntries(Object.entries(fields).filter(([id, value]) =>
@@ -377,21 +374,21 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   }, [answers, multiAnswers, locked, fields, secretFields])
   useEffect(() => {
     if (!onStateSnapshot) return
-    // The local draft may survive a visibility change. Exports and follow-up
-    // prompts must only receive what the reader can currently submit.
-    if (!hiddenKeys.size && !invalidNumericFields.size) {
+    // Exported JSON/HTML must reopen with the exact visible edit in progress.
+    // Submission and composer summaries validate numeric input independently.
+    if (!hiddenKeys.size) {
       onStateSnapshot(durableState)
       return
     }
     const visible = <T,>(values: Record<string, T>) => Object.fromEntries(
-      Object.entries(values).filter(([id]) => !hiddenKeys.has(id) && !invalidNumericFields.has(id)),
+      Object.entries(values).filter(([id]) => !hiddenKeys.has(id)),
     )
     onStateSnapshot({
       ...durableState, answers: visible(durableState.answers),
       ...(durableState.multiAnswers && { multiAnswers: visible(durableState.multiAnswers) }),
       ...(durableState.fields && { fields: visible(durableState.fields) }),
     })
-  }, [durableState, hiddenKeys, invalidNumericFields, onStateSnapshot])
+  }, [durableState, hiddenKeys, onStateSnapshot])
   const durableRef = useRef(durableState)
   durableRef.current = durableState
   // 流式围栏进入稳定态（stateKey 从 undefined 升级为稳定键）时，若流式期存在用户交互，
