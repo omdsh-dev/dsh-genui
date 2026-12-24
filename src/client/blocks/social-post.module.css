@@ -82,7 +82,7 @@ body[data-ds-dark-theme] .x {
 .counter[data-level='over'] .counterText { color: var(--social-error); font-weight: 700; }
 .counter[data-level='invalid'] .counterFill { stroke: var(--social-error); }
 .counter[data-level='invalid'] .counterText { color: var(--social-error); font-weight: 700; }
-.threadFooter { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 16px 12px 68px; border-top: 1px solid var(--social-border); }
+.threadFooter { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 16px 12px 68px; }
 .summary { flex: 1 1 auto; font-size: var(--dsl-g-font-meta, 12.5px); color: var(--social-error); font-weight: 600; }
 .copyBtn {
   padding: 3px 10px;
