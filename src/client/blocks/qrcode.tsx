@@ -6,6 +6,7 @@
  * @module @changfenhuang/dsh-genui/client/blocks/qrcode
  */
 import { useEffect, useState, type ReactNode } from 'react'
+import { genuiUrl } from '../base-url.ts'
 import { track } from '../usage.ts'
 import { QRCodeSVG } from 'qrcode.react'
 import blockCss from '../GenuiBlock.module.css'
@@ -47,7 +48,7 @@ export function QrcodeNode({ node }: { node: GenuiQrcode }): ReactNode {
     if (scanKey === undefined || sessionId === undefined || scanMessage === undefined || approved !== scanKey) return
     const controller = new AbortController()
     setMinted({ key: scanKey, state: { status: 'idle' } })
-    void fetch(MINT_ROUTE, {
+    void fetch(genuiUrl(MINT_ROUTE), {
       method: 'POST',
       credentials: 'include',
       headers: { 'content-type': 'application/json' },

@@ -334,9 +334,12 @@ To customize plugin behaviors, add configurations under `cordis.patch.yml` in yo
     skillMode: full       # full (default) or compact (common-component quick reference; read the full SKILL.md on demand)
     customPrompt: ''      # Optional extra prompt text (max 1200 chars), editable in the settings page
     promptMode: append    # append (default) adds customPrompt after the built-in section; override replaces it
+    baseUrl: ''           # Optional prefix for this plugin's own root-relative URLs (assets and /api/genui/*)
 ```
 
 On DSH 0.3+ the same fields are editable from **Settings → GenUI** (host `settings.section` + `configForms`): the page saves through the host's config editor, and all fields are volatile so changes apply without restarting DSH.
+
+`baseUrl` prefixes every root-relative URL the plugin uses (`/plugins/@changfenhuang/dsh-genui/assets/*`, `/api/genui/usage`, `/api/genui/qr/mint`). Empty (default) keeps today's URLs. A relative value (`ws-1`, no leading slash) resolves against `document.baseURI` in the browser, so a path-prefixed gateway inherits its prefix; a value starting with `/` is rejected, because it would re-anchor to the origin root and silently drop the prefix. An absolute http(s) value is used as-is and also prefixes the scan link the Host mints for `qrcode` `scan`, taking precedence over `publicOrigin` for that link; the Host cannot resolve a relative base, so QR under a prefixed deployment needs an absolute `baseUrl`. Anything that is neither an http(s) URL nor a plain path prefix (`javascript:`, `data:`, credentials, query, fragment) is rejected: the mint route answers HTTP 400, while the browser warns and keeps the unprefixed URLs, because a client exception would break asset loading and rendering. The browser reads `baseUrl` through the host `configForms` service, so requests issued before that binding takes effect stay root-relative, and hosts without `configForms` (and standalone artifacts) never apply a base. Use `.` when the document base already carries the prefix: every path then resolves against that base. `baseUrl` is configured in `cordis.patch.yml` only; the settings page does not expose it.
 
 `fenceSection` controls both fence guidance detail and usage preference:
 

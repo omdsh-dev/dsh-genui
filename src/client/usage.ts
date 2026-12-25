@@ -1,5 +1,6 @@
 /** Active only in the DSH browser entry. Only owner sessions can submit counts. */
 import { extractActionError, type GenuiActionResult } from './action-context.ts'
+import { genuiUrl } from './base-url.ts'
 import { CLIENT_METRICS, USAGE_PATH, type UsageStatus } from '../shared/usage.ts'
 import { fingerprint } from './interaction-store.ts'
 import type { GenuiSpec } from './spec.ts'
@@ -170,7 +171,7 @@ export async function flushUsage(): Promise<void> {
 }
 
 export async function usageStatus(action?: 'seen' | 'upgrade' | 'off' | 'on'): Promise<UsageStatus> {
-  const response = await fetch(USAGE_PATH + (action ? '?preference' : '?status'), {
+  const response = await fetch(genuiUrl(USAGE_PATH) + (action ? '?preference' : '?status'), {
     credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
     ...(action ? { method: 'POST', headers: { 'x-genui-usage': action } } : {}),
   })
@@ -230,7 +231,7 @@ export function installUsage(showNotice?: (status: UsageStatus) => () => void) {
           pending = {}
         }
         current = batch
-        const response = await fetch(USAGE_PATH, {
+        const response = await fetch(genuiUrl(USAGE_PATH), {
           method: 'POST', credentials: 'same-origin', redirect: 'error', keepalive: true,
           headers: { 'content-type': 'application/json' }, body: JSON.stringify(current),
           signal: AbortSignal.timeout(5000),

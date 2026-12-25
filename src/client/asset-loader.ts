@@ -20,6 +20,7 @@
  */
 
 import { createMermaidRenderDocument, loadAssetScript, type MermaidRenderDocument } from './asset-script.ts'
+import { genuiUrl } from './base-url.ts'
 
 export type GenuiAssetName = 'mermaid' | 'three' | 'echarts-core' | 'echarts-full' | 'icons' | 'maplibre'
 
@@ -55,12 +56,13 @@ function preloadedAsset(name: string): unknown {
 }
 
 /** Resolve an asset URL, appending the bundle rev for cache busting when the
- * boot graph exposes it. */
+ * boot graph exposes it. A configured `baseUrl` prefixes the path and keeps
+ * the rev query; an embedded base still wins. */
 export function assetUrl(file: string): string {
   if (embeddedAssetBase !== undefined) return new URL(file, embeddedAssetBase).href
   const graph = (window as unknown as { __DSH_BOOT__?: BootGraphLike }).__DSH_BOOT__
   const rev = graph?.entries?.find(entry => entry.id === PLUGIN_ID)?.rev
-  return `${ASSET_DIR}/${file}${rev === undefined ? '' : `?rev=${rev}`}`
+  return `${genuiUrl(`${ASSET_DIR}/${file}`)}${rev === undefined ? '' : `?rev=${rev}`}`
 }
 
 const pending = new Map<string, Promise<unknown>>()

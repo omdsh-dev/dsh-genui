@@ -54,12 +54,13 @@ async function call(
 }
 
 /** Build the pair of handlers with a controllable delivery stub and clock. */
-function setup(options: { publicOrigin?: string; ttlMs?: number; now?: () => number; deliver?: (record: QrScanRecord) => Promise<void>; agentIdOf?: (sessionId: string) => string | undefined } = {}) {
+function setup(options: { publicOrigin?: string; baseUrl?: string; ttlMs?: number; now?: () => number; deliver?: (record: QrScanRecord) => Promise<void>; agentIdOf?: (sessionId: string) => string | undefined } = {}) {
   const store = new QrScanTokenStore(options.ttlMs ?? 60_000, options.now ?? (() => 1_000))
   const deliver = vi.fn(options.deliver ?? (async () => {}))
   const deps: QrScanRouteDeps = {
     store,
     ...(options.publicOrigin === undefined ? {} : { publicOrigin: options.publicOrigin }),
+    ...(options.baseUrl === undefined ? {} : { baseUrl: options.baseUrl }),
     ...(options.agentIdOf === undefined ? {} : { agentIdOf: options.agentIdOf }),
     deliver,
   }
@@ -109,6 +110,27 @@ describe('qr scan token lifecycle', () => {
       'x-forwarded-proto': 'https',
     })
     expect(url.startsWith('https://public.example.com/api/genui/qr/scan/')).toBe(true)
+  })
+
+  it('prefixes the scan link with an absolute baseUrl, ignores a relative one, and rejects an invalid one', async () => {
+    const absolute = await mintToken(setup({ baseUrl: 'https://gw.example.com/ws-1/' }).mint, { sessionId: 's', message: 'm' })
+    expect(absolute.url).toBe(`https://gw.example.com/ws-1/api/genui/qr/scan/${absolute.token}`)
+
+    // An absolute baseUrl wins over publicOrigin for the scan link.
+    const both = await mintToken(setup({ publicOrigin: 'https://dsh.example.com', baseUrl: 'https://gw.example.com/ws-1' }).mint, { sessionId: 's', message: 'm' })
+    expect(both.url).toBe(`https://gw.example.com/ws-1/api/genui/qr/scan/${both.token}`)
+
+    // The Host cannot resolve a relative base, so the link stays origin-derived.
+    const relative = await mintToken(setup({ baseUrl: 'ws-1' }).mint, { sessionId: 's', message: 'm' })
+    expect(relative.url).toBe(`http://dsh.example.com:3080/api/genui/qr/scan/${relative.token}`)
+
+    for (const baseUrl of ['javascript:alert(1)', '/ws-1']) {
+      const invalid = await call(setup({ baseUrl }).mint, {
+        method: 'POST', url: '/api/genui/qr/mint', body: { sessionId: 's', message: 'm' },
+      })
+      expect(invalid.status).toBe(400)
+      expect(JSON.parse(invalid.body)).toMatchObject({ error: 'invalid-base-url' })
+    }
   })
 
   it('rejects invalid mint requests', async () => {
