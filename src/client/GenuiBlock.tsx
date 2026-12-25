@@ -148,7 +148,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     const datePickers = new Map<string, { mode: 'single' | 'range'; min?: string; max?: string }>()
     walkGenuiNodes(spec, node => {
       if ((node.type === 'input' || node.type === 'textarea' || node.type === 'editor' || node.type === 'select' || node.type === 'slider' || node.type === 'switch' || node.type === 'map' || node.type === 'date-picker' || node.type === 'segmented-control' || node.type === 'diagram') && node.id !== undefined) declared.add(node.id)
-      if (node.type === 'visual' && typeof node.id === 'string' && node.id.trim() !== '') {
+      if (node.type === 'visual' && typeof node.id === 'string' && node.id.trim() !== '' && typeof node.html === 'string') {
         visualSlots.add(visualStateSlot(node.id, node.html))
       }
       if (node.type === 'date-picker' && node.id !== undefined) {

@@ -75,6 +75,8 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRe
   const result = useCardResult()
   const spec = useMemo(() => getArtifact().spec, [getArtifact])
   const report = useMemo(() => analyzeGenuiPortability(spec), [spec])
+  const fileVisuals = report.fileVisuals ?? []
+  const fileVisualNames = fileVisuals.map(item => item.title ? `${item.title} (${item.file})` : item.file).join(', ')
   const mediaNotice = useMemo(() => {
     if (!open) return null
     const sources = new Set(report.externalMedia)
@@ -214,6 +216,9 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRe
       {open && (
         <div ref={menuRef} className={css.menu} role="menu" onKeyDown={onMenuKeyDown}>
           <button type="button" role="menuitem" tabIndex={-1} className={css.item} onClick={saveAsTool}>{t('artifact.saveTool')}</button>
+          {fileVisuals.length > 0 && (
+            <span className={css.menuNotice}>{t('artifact.fileVisualNotice', { count: fileVisuals.length, names: fileVisualNames })}</span>
+          )}
           <button type="button" role="menuitem" tabIndex={-1} className={css.item} disabled={report.customTypes.length > 0} onClick={() => void exportAs('html')}>{t('artifact.exportHtml')}</button>
           {mediaNotice?.inline && <span className={css.menuNotice}>{t('artifact.inlineMediaNotice')}</span>}
           {mediaNotice?.external && <span className={css.menuNotice}>{t('artifact.externalMediaNotice')}</span>}

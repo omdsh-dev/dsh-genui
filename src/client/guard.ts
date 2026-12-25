@@ -30,6 +30,7 @@ import { normalizeGenuiSpec } from './genui-runtime/normalize.ts'
 import { diagnoseUnknownGenuiFields } from './genui-runtime/diagnostics.ts'
 import type { GenuiDiagnostic } from './genui-runtime/diagnostics.ts'
 import { GENUI_LIMITS } from './genui-runtime/limits.ts'
+import { isVisualFileName } from '../shared/visual.ts'
 import { analyzeSubmissionRegistry } from './submission-registry.ts'
 import { isTableRowDetailReachable, prepareTableRows, tableRowsForDetails } from './table-details.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
@@ -1072,19 +1073,23 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
       return { type: 'svg', code, ...opt('title', str(v.title, GENUI_LIMITS.maxString)), ...opt('height', int(v.height, 100, 800)) }
     }
     case 'visual': {
-      const html = v.html
-      if (typeof html !== 'string' || html.length > GENUI_LIMITS.maxCode || !html.trim()) return null
+      const title = opt('title', str(v.title, GENUI_LIMITS.maxString))
       const id = isVisualName(v.id) ? v.id : undefined
       const actions = Array.isArray(v.actions)
         ? [...new Set(v.actions.slice(0, 16).filter(isVisualName))]
         : undefined
-      return {
-        type: 'visual',
-        html,
-        ...opt('title', str(v.title, GENUI_LIMITS.maxString)),
+      const metadata = {
+        ...title,
         ...opt('id', id),
         ...(actions !== undefined && actions.length > 0 ? { actions } : {}),
       }
+      if (v.file !== undefined) {
+        if (!isVisualFileName(v.file)) return null
+        return { type: 'visual', file: v.file, ...metadata }
+      }
+      const html = v.html
+      if (typeof html !== 'string' || html.length > GENUI_LIMITS.maxCode || !html.trim()) return null
+      return { type: 'visual', html, ...metadata }
     }
     case 'mermaid': {
       const code = str(v.code, GENUI_LIMITS.maxMermaid)
@@ -3041,8 +3046,11 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
       isNum('height')
       break
     case 'visual':
-      if (typeof v.html !== 'string' || !v.html.trim()) errors.push(`${at}.html must be a non-empty HTML fragment`)
-      else if (v.html.length > GENUI_LIMITS.maxCode) errors.push(`${at}.html length ${v.html.length} exceeds code limit ${GENUI_LIMITS.maxCode}; simplify the visual`)
+      if (v.file !== undefined) {
+        if (!isVisualFileName(v.file)) errors.push(`${at}.file must be a flat ASCII .html or .htm file name (no folders or spaces)`)
+        else if (v.html !== undefined) errors.push(`${at}: type 'visual' accepts either html or file, not both`)
+      } else if (typeof v.html !== 'string' || !v.html.trim()) errors.push(`${at}.html must be a non-empty HTML fragment`)
+      else if (v.html.length > GENUI_LIMITS.maxCode) errors.push(`${at}.html length ${v.html.length} exceeds code limit ${GENUI_LIMITS.maxCode}; simplify the visual or write it to a file`)
       if (v.id !== undefined && !isVisualName(v.id)) errors.push(`${at}.id must be a trimmed string of 1–64 characters`)
       if (v.actions !== undefined && (!Array.isArray(v.actions) || v.actions.length > 16 || !v.actions.every(isVisualName))) {
         errors.push(`${at}.actions must contain at most 16 trimmed action names of 1–64 characters each`)

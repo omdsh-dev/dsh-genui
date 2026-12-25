@@ -42,6 +42,7 @@
     "docs/dsh-go.md",
     "docs/usage.md",
     "scripts/genui-usage.mjs",
+    "docs/visual-guide.md",
     "README.md",
     "README.zh-CN.md",
     "CHANGELOG.md",

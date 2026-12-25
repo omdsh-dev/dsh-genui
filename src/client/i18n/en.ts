@@ -41,6 +41,7 @@ const messages = {
   'artifact.unsupportedCustom': 'Cannot export HTML because the standalone runtime cannot render custom components: {types}. Export GenUI JSON to preserve these nodes.',
   'artifact.externalMediaNotice': 'External media may not appear when this file is opened offline.',
   'artifact.inlineMediaNotice': 'Exporting HTML embeds local or same-origin images into the file. Review the content before sharing.',
+  'artifact.fileVisualNotice': 'Offline HTML export will not include these {count} file-backed visual(s): {names}. Use inline mode if they must travel with the file.',
 
   // ---------------------------------------------------------------- panel
   'panel.badge': 'Panel',
@@ -476,6 +477,7 @@ const messages = {
   'block.visualCancel': 'Cancel',
   'block.visualSend': 'Send to chat',
   'block.visualRateLimited': 'Visual action throttled; wait a moment before trying again.',
+  'block.visualFileError': 'This visual could not be loaded. {message}',
   'block.svgPreview': 'Preview',
   'block.svgSource': 'Source',
   'block.svgError': 'SVG could not be displayed — showing the source instead',
@@ -695,7 +697,7 @@ const messages = {
   'block.quizExplainWrongAll': 'Ask AI to explain {count} wrong answers',
   'block.quizSummary': 'Answered {answered}/{total} · Correct {correct} · Wrong {wrong}',
   'block.visualLoading': 'Loading visual…',
-  'block.visualOfflineNotice': 'This visual references an external or oversized HTML file that is unavailable offline.',
+  'block.visualOfflineNotice': 'File-backed visuals are not included in standalone HTML exports. View this one in the DSH conversation, or use inline mode to include it.',
   'settings.title': 'GenUI settings',
   'settings.lead': 'Control how the model is guided to emit dsh-ui fences. Changes apply immediately to new model steps; no restart needed.',
   'settings.loading': 'Loading settings…',
@@ -773,6 +775,15 @@ const messages = {
   'settings.qrTtlInvalid': 'Enter a positive whole number of minutes.',
   'streaming.generating': 'Generating…',
   'streaming.truncated': 'Content may be incomplete because the response was interrupted.',
+  'settings.visualTitle': 'Visual authoring mode',
+  'settings.visualHint': 'Controls how the model writes custom visual interfaces. Both modes render; the choice applies to future model steps.',
+  'settings.visualMode.file': 'File (default, recommended)',
+  'settings.visualMode.fileDesc': 'Writes the self-contained HTML fragment to a file (up to 1 MB); the fence only references the file name. Best for long visuals and multi-section layouts.',
+  'settings.visualMode.inline': 'Inline',
+  'settings.visualMode.inlineDesc': 'Embeds the HTML directly in the fence (up to 12,000 characters). Best for short illustrations.',
+  'settings.visualDirLabel': 'Visual directory',
+  'settings.visualDirHint': 'Leave blank to use the default directory. Supports ~, absolute paths, or a path relative to DSH_HOME.',
+  'settings.visualDirTooLong': 'Directory path is too long: {length} characters, at most {max} allowed.',
 }
 
 // Publish the exact readonly keys without duplicating every translated

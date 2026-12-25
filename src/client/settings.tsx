@@ -52,6 +52,13 @@ import {
 import { track } from './usage.ts'
 import { UsageControl } from './usage-notice.tsx'
 import { UsageSummary } from './UsageSummary.tsx'
+import {
+  DEFAULT_VISUAL_DIR_LABEL,
+  DEFAULT_VISUAL_MODE,
+  MAX_VISUAL_DIR_CHARS,
+  isVisualMode,
+  type VisualMode,
+} from '../shared/visual.ts'
 import styles from './settings.module.css'
 
 export type PathOp = Parameters<ConfigForm<Record<string, unknown>>['mutate']>[0][number]
@@ -83,6 +90,8 @@ export interface GenuiSettingsValue {
   mermaidMaxWidth: number
   publicOrigin: string
   qrScanTtlMs: number
+  visualMode: VisualMode
+  visualDir: string
 }
 
 /** Normalize a raw host value into the page's draft shape. */
@@ -94,6 +103,8 @@ export function settingsValueOf(raw: Record<string, unknown> | undefined): Genui
   const mermaid = normalizeMermaidSize(raw)
   const rawOrigin = raw?.publicOrigin
   const rawTtl = raw?.qrScanTtlMs
+  const visualMode = raw?.visualMode
+  const visualDir = raw?.visualDir
   return {
     fenceSection: (FENCE_SECTIONS as readonly unknown[]).includes(section) ? section as FenceSection : DEFAULT_FENCE_SECTION,
     skillMode: (SKILL_MODES as readonly unknown[]).includes(skillMode) ? skillMode as SkillMode : DEFAULT_SKILL_MODE,
@@ -107,6 +118,8 @@ export function settingsValueOf(raw: Record<string, unknown> | undefined): Genui
     mermaidMaxWidth: mermaid.maxWidth,
     publicOrigin: typeof rawOrigin === 'string' ? rawOrigin.trim() : '',
     qrScanTtlMs: typeof rawTtl === 'number' && isValidQrScanTtlMs(rawTtl) ? rawTtl : DEFAULT_QR_SCAN_TTL_MS,
+    visualMode: isVisualMode(visualMode) ? visualMode : DEFAULT_VISUAL_MODE,
+    visualDir: typeof visualDir === 'string' ? visualDir : '',
   }
 }
 
@@ -120,7 +133,7 @@ export type GenuiSettingsDraft = Partial<GenuiSettingsValue>
  */
 export function settingsOps(current: GenuiSettingsValue, next: GenuiSettingsValue): PathOp[] {
   const ops: PathOp[] = []
-  for (const key of ['fenceSection', 'skillMode', 'renderUiTool', 'fenceFeedback', 'customPrompt', 'promptMode', 'mermaidHeightMode', 'mermaidHeight', 'mermaidOverflow', 'mermaidMaxWidth'] as const) {
+  for (const key of ['fenceSection', 'skillMode', 'renderUiTool', 'fenceFeedback', 'customPrompt', 'promptMode', 'mermaidHeightMode', 'mermaidHeight', 'mermaidOverflow', 'mermaidMaxWidth', 'visualMode'] as const) {
     if (current[key] !== next[key]) ops.push({ op: 'set', path: [key], value: next[key] })
   }
   const trimmedOrigin = next.publicOrigin.trim()
@@ -133,7 +146,23 @@ export function settingsOps(current: GenuiSettingsValue, next: GenuiSettingsValu
   if (current.qrScanTtlMs !== next.qrScanTtlMs) {
     ops.push({ op: 'set', path: ['qrScanTtlMs'], value: next.qrScanTtlMs })
   }
+  // The host trims visualDir; persist the trimmed form so the schema's raw
+  // length limit matches the trimmed-length validation in checkVisualDir.
+  const visualDir = next.visualDir.trim()
+  if (current.visualDir.trim() !== visualDir) ops.push({ op: 'set', path: ['visualDir'], value: visualDir })
   return ops
+}
+
+/** Validation result for the visual directory (trimmed length, empty = default dir). */
+export type VisualDirCheck =
+  | { ok: true }
+  | { ok: false; reason: 'too-long'; length: number }
+
+/** Validate the configured visual directory against the schema limit. */
+export function checkVisualDir(value: Pick<GenuiSettingsValue, 'visualDir'>): VisualDirCheck {
+  const length = value.visualDir.trim().length
+  if (length > MAX_VISUAL_DIR_CHARS) return { ok: false, reason: 'too-long', length }
+  return { ok: true }
 }
 
 /** Validation result for the custom prompt under the draft configuration. */
@@ -181,6 +210,7 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
   const dirty = draft !== undefined && settingsOps(saved, value).length > 0
   const check = checkPrompt(value)
   const sizeValid = isValidMermaidSize({ height: value.mermaidHeight, maxWidth: value.mermaidMaxWidth })
+  const dirCheck = checkVisualDir(value)
   const originValid = isValidPublicOrigin(value.publicOrigin)
   // URL canonicalizes IPv4 shorthand and IPv6 literals. A local address is valid
   // for same-device testing, so explain its scope without blocking a save.
@@ -206,7 +236,7 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
   }
 
   const save = (): void => {
-    if (!dirty || !check.ok || !sizeValid || !qrValid || disabled) return
+    if (!dirty || !check.ok || !sizeValid || !qrValid || !dirCheck.ok || disabled) return
     setState({ phase: 'saving' })
     const ops = settingsOps(saved, value)
     void form.mutate(ops, snapshot.revision).then((ok) => {
@@ -540,13 +570,57 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
         ) : null}
       </section>
 
+      <section className={styles.section} aria-labelledby="genui-settings-visual">
+        <h3 id="genui-settings-visual" className={styles.sectionTitle}>{t('settings.visualTitle')}</h3>
+        <p className={styles.hint}>{t('settings.visualHint')}</p>
+        <div className={styles.modes} role="radiogroup" aria-labelledby="genui-settings-visual">
+          {([
+            { value: 'file' as const, label: t('settings.visualMode.file'), desc: t('settings.visualMode.fileDesc') },
+            { value: 'inline' as const, label: t('settings.visualMode.inline'), desc: t('settings.visualMode.inlineDesc') },
+          ]).map(option => (
+            <label key={option.value} className={styles.mode}>
+              <input
+                type="radio"
+                name="genui-visual-mode"
+                value={option.value}
+                checked={value.visualMode === option.value}
+                disabled={disabled}
+                onChange={() => edit('visualMode', option.value)}
+              />
+              <span className={styles.tierText}>
+                <span className={styles.tierLabel}>{option.label}</span>
+                <span className={styles.tierDesc}>{option.desc}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <label className={styles.fieldLabel} htmlFor="genui-settings-visual-dir">{t('settings.visualDirLabel')}</label>
+        <input
+          id="genui-settings-visual-dir"
+          className={`${styles.input} ${dirCheck.ok ? '' : styles.invalid}`}
+          type="text"
+          value={value.visualDir}
+          placeholder={DEFAULT_VISUAL_DIR_LABEL}
+          disabled={disabled}
+          aria-invalid={!dirCheck.ok}
+          aria-describedby={dirCheck.ok ? 'genui-settings-visual-dir-hint' : 'genui-settings-visual-dir-hint genui-settings-visual-dir-error'}
+          onChange={(event: ChangeEvent<HTMLInputElement>) => edit('visualDir', event.target.value)}
+        />
+        <p className={styles.hint} id="genui-settings-visual-dir-hint">{t('settings.visualDirHint')}</p>
+        {!dirCheck.ok ? (
+          <p className={styles.error} id="genui-settings-visual-dir-error" role="alert">
+            {t('settings.visualDirTooLong', { max: MAX_VISUAL_DIR_CHARS, length: dirCheck.length })}
+          </p>
+        ) : null}
+      </section>
+
       <section className={styles.section} aria-labelledby="genui-usage-title">
         <UsageControl disabled={!ready || !writable} />
         {ready && <UsageSummary writable={writable} />}
       </section>
 
       <footer className={styles.footer}>
-        <button type="button" className={styles.primary} disabled={disabled || !dirty || !check.ok || !sizeValid || !qrValid} onClick={save}>
+        <button type="button" className={styles.primary} disabled={disabled || !dirty || !check.ok || !sizeValid || !qrValid || !dirCheck.ok} onClick={save}>
           {state.phase === 'saving' ? t('settings.saving') : t('settings.save')}
         </button>
         <button type="button" className={styles.secondary} disabled={disabled || !dirty} onClick={discard}>
