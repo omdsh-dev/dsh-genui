@@ -784,7 +784,7 @@ const messages = {
   'settings.visualDirLabel': 'Visual directory',
   'settings.visualDirHint': 'Leave blank to use the default directory. Supports ~, absolute paths, or a path relative to DSH_HOME.',
   'settings.visualDirTooLong': 'Directory path is too long: {length} characters, at most {max} allowed.',
-} as const
+}
 
 // Publish the exact readonly keys without duplicating every translated
 // sentence as a literal type in the package's declaration files.
