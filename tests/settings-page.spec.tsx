@@ -385,6 +385,34 @@ describe('GenUI settings page', () => {
     await waitFor(() => expect(form.writes).toHaveLength(1))
     expect(form.writes[0]!.ops).toEqual([{ op: 'set', path: ['visualDir'], value: 'a'.repeat(512) }])
   })
+
+  it('accounts for the configured visual directory in custom prompt capacity and warnings', () => {
+    const longDir = 'C:/' + 'x'.repeat(509)
+    const cfg = {
+      fenceSection: 'strict' as const,
+      renderUiTool: true,
+      promptMode: 'append' as const,
+      visualMode: 'file' as const,
+      visualDir: longDir,
+    }
+    const fallback = customPromptCapacity(cfg)
+    const skill = customPromptCapacity(cfg, { skillAvailable: true })
+    expect(fallback).toBeLessThan(200)
+    expect(skill).toBeLessThan(1200)
+
+    const form = createStubForm({ fenceSection: 'strict', visualDir: longDir })
+    render(<GenuiSettingsPanel form={form} />)
+    expect(screen.getByText(`常规支持 skill 容量 ${skill} 字符 · 无 skill 降级保底 ${fallback} 字符`)).toBeTruthy()
+    const textarea = screen.getByLabelText('自定义提示词文本') as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: 'y'.repeat(fallback + 5) } })
+    expect(screen.getByRole('status').textContent).toContain(`${fallback}`)
+    expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(checkPrompt({ ...settingsValueOf(undefined), ...cfg, customPrompt: 'y'.repeat(skill + 1) }))
+      .toMatchObject({ ok: false, reason: 'over-capacity', capacity: skill })
+    // The host saves the trimmed directory, so a draft with surrounding spaces must use the same capacity.
+    expect(checkPrompt({ ...settingsValueOf(undefined), ...cfg, visualDir: `  ${longDir}  `, customPrompt: 'y'.repeat(fallback) }))
+      .toEqual({ ok: true })
+  })
 })
 
 describe('installGenuiSettings registration', () => {

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { lstatSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
@@ -11,7 +12,9 @@ import {
   resolveVisualDir,
 } from '../src/plugin/config.ts'
 import { ensureVisualDir, serveGenuiVisual } from '../src/plugin/index.ts'
-import { baseFenceText, composeFenceText, composeReferenceText, visualGuidance } from '../src/shared/fence-prompt.ts'
+import { createWriteVisualFileTool } from '../src/plugin/visual-file-tool.ts'
+import { resolveVisualTarget, saveVisualFragment } from '../src/plugin/visual-file-store.ts'
+import { baseFenceText, composeFenceText, composeReferenceText, customPromptCapacity, visualGuidance } from '../src/shared/fence-prompt.ts'
 import { SYSTEM_PROMPT_BUDGET } from '../src/shared/prompt-limits.ts'
 import {
   DEFAULT_VISUAL_MODE,
@@ -128,12 +131,16 @@ describe('visual file route', () => {
     return out
   }
 
-  it('serves an html fragment verbatim as no-store text/html', async () => {
+  it('serves an html fragment verbatim as no-store text/plain with sandboxed headers', async () => {
     const r = await call(`${URL_BASE}${FILE}`)
     expect(r.status).toBe(200)
-    expect(r.headers['content-type']).toBe('text/html; charset=utf-8')
+    expect(r.headers['content-type']).toBe('text/plain; charset=utf-8')
     expect(r.headers['cache-control']).toBe('no-store')
     expect(r.headers['x-content-type-options']).toBe('nosniff')
+    expect(r.headers['content-security-policy']).toBe("default-src 'none'; sandbox")
+    expect(r.headers['x-frame-options']).toBe('DENY')
+    expect(r.headers['referrer-policy']).toBe('no-referrer')
+    expect(r.headers['cross-origin-resource-policy']).toBe('same-origin')
     expect(String(r.body)).toContain('<h1>Poster</h1>')
   })
 
@@ -158,6 +165,97 @@ describe('visual file route', () => {
     const r = await call(`${URL_BASE}huge.html`)
     expect(r.status).toBe(413)
   })
+
+  it('refuses a symlink whose real target leaves the visual directory', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'genui-visual-outside-'))
+    try {
+      writeFileSync(join(outside, 'secret.html'), '<p>outside secret</p>')
+      try {
+        symlinkSync(join(outside, 'secret.html'), join(dir, 'escape.html'), 'file')
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code === 'EPERM' || code === 'EACCES' || code === 'ENOSYS') return // Windows without symlink privilege; CI POSIX runs this.
+        throw error
+      }
+      expect((await call(`${URL_BASE}escape.html`)).status).toBe(404)
+      await expect(resolveVisualTarget(dir, 'escape.html')).rejects.toThrow(/outside the visual directory/)
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('versioned visual file writer', () => {
+  it('saves each changed fragment under a new immutable file and reuses identical content', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'genui-visual-writer-'))
+    try {
+      const tool = createWriteVisualFileTool(() => dir)
+      const first = String(await tool.execute({ name: 'poster.html', content: '<p>version one</p>' }))
+      const file1 = /^file=(.+)$/mu.exec(first)?.[1]
+      expect(first).toContain('status=saved')
+      expect(file1).toMatch(/^poster-[0-9a-f]{10}\.html$/u)
+      expect(isVisualFileName(file1)).toBe(true)
+      expect(readFileSync(join(dir, file1!), 'utf8')).toBe('<p>version one</p>')
+
+      // Identical content + name is idempotent and does not create another version.
+      const same = String(await tool.execute({ name: 'poster.html', content: '<p>version one</p>' }))
+      expect(same).toContain(`file=${file1}`)
+
+      // Changed content gets a new file; the old fence/file still renders v1.
+      const second = String(await tool.execute({ name: 'poster.html', content: '<p>version two</p>' }))
+      const file2 = /^file=(.+)$/mu.exec(second)?.[1]
+      expect(file2).not.toBe(file1)
+      expect(readFileSync(join(dir, file1!), 'utf8')).toBe('<p>version one</p>')
+      expect(readFileSync(join(dir, file2!), 'utf8')).toBe('<p>version two</p>')
+
+      // A path-like/unicode display name is sanitized to a flat ASCII file name.
+      const odd = String(await tool.execute({ name: '../票据 path/poster.HTML', content: '<p>odd</p>' }))
+      const oddFile = /^file=(.+)$/mu.exec(odd)?.[1]
+      expect(oddFile).toMatch(/^poster-[0-9a-f]{10}\.html$/u)
+      expect(isVisualFileName(oddFile)).toBe(true)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('returns actionable protocol errors for invalid or oversized content', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'genui-visual-writer-errors-'))
+    try {
+      const tool = createWriteVisualFileTool(() => dir)
+      expect(String(await tool.execute({ content: '   ' }))).toContain('status=invalid')
+      expect(String(await tool.execute('not-an-object'))).toContain('status=invalid')
+      const tooLarge = '<p>' + 'x'.repeat(MAX_VISUAL_FILE_BYTES) + '</p>'
+      expect(String(await tool.execute({ content: tooLarge }))).toContain('content_too_large')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('never follows a pre-existing symlink at the versioned target', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'genui-visual-writer-link-'))
+    const outside = mkdtempSync(join(tmpdir(), 'genui-visual-writer-outside-'))
+    try {
+      const content = '<p>same bytes outside</p>'
+      const hash = createHash('sha256').update(content).digest('hex').slice(0, 10)
+      const expected = `x-${hash}.html`
+      writeFileSync(join(outside, 'trap.html'), content)
+      try {
+        symlinkSync(join(outside, 'trap.html'), join(dir, expected), 'file')
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code === 'EPERM' || code === 'EACCES' || code === 'ENOSYS') return
+        throw error
+      }
+      const saved = await saveVisualFragment(dir, content, 'x')
+      expect(saved.file).not.toBe(expected)
+      expect(isVisualFileName(saved.file)).toBe(true)
+      expect(readFileSync(join(dir, saved.file), 'utf8')).toBe(content)
+      expect(lstatSync(join(dir, expected)).isSymbolicLink()).toBe(true)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+      rmSync(outside, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('standalone visual file loader', () => {
@@ -178,6 +276,7 @@ describe('visual guidance in the fence prompt', () => {
     }, base) ?? ''
     expect(text).toContain('visual（文件模式）')
     expect(text).toContain('D:/genui/visuals')
+    expect(text).toContain('write_visual_file')
     expect(text).toContain('"type":"visual","file":"<name>.html"')
     expect(text).toContain('回退内联')
   })
@@ -224,5 +323,29 @@ describe('visual guidance in the fence prompt', () => {
         expect(text.length + ref.length + 2).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
       }
     }
+  })
+
+  it('subtracts the configured directory from custom-prompt capacity and preserves it verbatim', () => {
+    const longDir = 'C:/' + 'x'.repeat(509)
+    const cfg = {
+      fenceSection: 'strict' as const,
+      renderUiTool: true,
+      promptMode: 'append' as const,
+      visualMode: 'file' as const,
+      visualDir: longDir,
+    }
+    const short = customPromptCapacity({ ...cfg, visualDir: 'D:/v' })
+    const capacity = customPromptCapacity(cfg)
+    expect(capacity).toBeGreaterThan(0)
+    expect(capacity).toBeLessThan(short - 400)
+    const opts = { skillAvailable: false, referenceUpdate: '' }
+    const fitted = composeFenceText({ ...cfg, customPrompt: 'y'.repeat(capacity) }, opts) ?? ''
+    const overflow = composeFenceText({ ...cfg, customPrompt: 'y'.repeat(capacity + 5) }, opts) ?? ''
+    expect(fitted).toContain(longDir)
+    expect(fitted).toContain('write_visual_file')
+    expect(fitted.endsWith('y'.repeat(capacity))).toBe(true)
+    expect(overflow.endsWith('y'.repeat(capacity))).toBe(true)
+    expect(overflow.length).toBe(fitted.length)
+    expect(fitted.length).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
   })
 })

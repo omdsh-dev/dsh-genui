@@ -179,6 +179,8 @@ export function checkPrompt(value: GenuiSettingsValue): PromptCheck {
     fenceSection: value.fenceSection,
     renderUiTool: value.renderUiTool,
     promptMode: value.promptMode,
+    visualMode: value.visualMode,
+    visualDir: value.visualDir.trim(),
   }
   const skillCapacity = customPromptCapacity(cfg, { skillAvailable: true })
   if (length > skillCapacity) return { ok: false, reason: 'over-capacity', length, capacity: skillCapacity }
@@ -223,12 +225,19 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
   const writable = snapshot.writable
   const disabled = !ready || !writable || state.phase === 'saving'
   const promptDisabled = disabled || value.fenceSection === false
+  const capacityCfg = {
+    fenceSection: value.fenceSection,
+    renderUiTool: value.renderUiTool,
+    promptMode: value.promptMode,
+    visualMode: value.visualMode,
+    visualDir: value.visualDir.trim(),
+  }
   const skillCapacity = value.fenceSection === false
     ? 0
-    : customPromptCapacity({ fenceSection: value.fenceSection, renderUiTool: value.renderUiTool, promptMode: value.promptMode }, { skillAvailable: true })
+    : customPromptCapacity(capacityCfg, { skillAvailable: true })
   const fallbackCapacity = value.fenceSection === false
     ? 0
-    : customPromptCapacity({ fenceSection: value.fenceSection, renderUiTool: value.renderUiTool, promptMode: value.promptMode }, { skillAvailable: false })
+    : customPromptCapacity(capacityCfg, { skillAvailable: false })
 
   const edit = <K extends keyof GenuiSettingsValue>(key: K, next: GenuiSettingsValue[K]): void => {
     setState({ phase: 'idle' })

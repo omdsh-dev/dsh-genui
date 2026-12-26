@@ -24,8 +24,8 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
-import { accessSync, constants as fsConstants, mkdirSync } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
+import { constants as fsConstants } from 'node:fs'
+import { open, readFile, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -33,6 +33,8 @@ type WorkingDirectoryService = {
   ensure(agent: Agent, signal?: AbortSignal): Promise<string>
 }
 import { createRenderUiTool, createValidateDshUiTool } from './tool.ts'
+import { createWriteVisualFileTool } from './visual-file-tool.ts'
+import { ensureVisualDir, resolveVisualTarget } from './visual-file-store.ts'
 import { installFenceFeedback } from './fence-feedback.ts'
 import { installDshGoNative } from './dsh-go-native.ts'
 import {
@@ -219,16 +221,7 @@ export async function serveGenuiAsset(
 
 /* ---------------- file-backed visual route ---------------- */
 
-/** Create the visual directory when possible; report whether it is writable. */
-export function ensureVisualDir(dir: string): boolean {
-  try {
-    mkdirSync(dir, { recursive: true })
-    accessSync(dir, fsConstants.W_OK)
-    return true
-  } catch {
-    return false
-  }
-}
+export { ensureVisualDir } from './visual-file-store.ts'
 
 /**
  * Serve one flat `.html`/`.htm` fragment from the configured visual directory.
@@ -266,33 +259,45 @@ export async function serveGenuiVisual(
     res.end()
     return
   }
+  // Direct navigation must never execute the fragment in the host origin:
+  // serve text/plain with a locked-down CSP and only the renderer's fetch reads it.
+  const headers = {
+    'content-type': 'text/plain; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': "default-src 'none'; sandbox",
+    'x-frame-options': 'DENY',
+    'referrer-policy': 'no-referrer',
+    'cross-origin-resource-policy': 'same-origin',
+  }
   try {
-    const full = join(directory, file)
-    const info = await stat(full)
-    if (!info.isFile()) {
-      res.writeHead(404)
-      res.end()
-      return
+    // Resolve symlinks, then require the real target to stay inside the real
+    // visual directory before opening it without following a final symlink.
+    const target = await resolveVisualTarget(directory, file)
+    const handle = await open(target, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
+    try {
+      const info = await handle.stat()
+      if (!info.isFile()) {
+        res.writeHead(404)
+        res.end()
+        return
+      }
+      if (info.size > MAX_VISUAL_FILE_BYTES) {
+        res.writeHead(413, headers)
+        res.end()
+        return
+      }
+      if (req.method === 'HEAD') {
+        res.writeHead(200, { ...headers, 'content-length': String(info.size) })
+        res.end()
+        return
+      }
+      const body = await handle.readFile()
+      res.writeHead(200, headers)
+      res.end(body)
+    } finally {
+      await handle.close()
     }
-    if (info.size > MAX_VISUAL_FILE_BYTES) {
-      res.writeHead(413, { 'content-type': 'text/plain; charset=utf-8' })
-      res.end()
-      return
-    }
-    const headers = {
-      'content-type': 'text/html; charset=utf-8',
-      // The model can rewrite a fragment between turns; never serve a stale copy.
-      'cache-control': 'no-store',
-      'x-content-type-options': 'nosniff',
-    }
-    if (req.method === 'HEAD') {
-      res.writeHead(200, { ...headers, 'content-length': String(info.size) })
-      res.end()
-      return
-    }
-    const body = await readFile(full)
-    res.writeHead(200, headers)
-    res.end(body)
   } catch {
     res.writeHead(404)
     res.end()
@@ -629,9 +634,10 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
     }
     const renderUiVisible = cfg.renderUiTool && isToolPresent('render_ui')
     const validateVisible = isToolPresent('validate_dsh_ui')
+    const writeVisualVisible = isToolPresent('write_visual_file')
     const referenceEnabled = cfg.fenceSection !== false || renderUiVisible
     const fileVisualsReady = cfg.visualMode !== 'file' || ensureVisualDir(cfg.visualDir)
-    const options = { skillAvailable, referenceUpdate, renderUiVisible, validateVisible }
+    const options = { skillAvailable, referenceUpdate, renderUiVisible, validateVisible, writeVisualVisible }
     const fenceText = composeFenceText(
       fileVisualsReady ? cfg : { ...cfg, visualMode: 'inline' },
       options,
@@ -662,6 +668,7 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
         const cfg = live()
         if (cfg.renderUiTool) yield toolsCtx.tools.register(createRenderUiTool(usage.count))
         yield toolsCtx.tools.register(createValidateDshUiTool(cfg.fenceSection !== false, usage.count))
+        yield toolsCtx.tools.register(createWriteVisualFileTool(() => live().visualDir))
       }
       let disposers: Array<() => void> = []
       const rebuild = (): void => {

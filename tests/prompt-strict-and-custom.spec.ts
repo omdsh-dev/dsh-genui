@@ -210,7 +210,7 @@ describe('Config schema and live reads', () => {
       getAll: () => [],
     } as never)
     const genui = await ctx.plugin(GenUI, { fenceSection: 'full' })
-    expect([...registered.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui'])
+    expect([...registered.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui', 'write_visual_file'])
     // Simulate the Loader committing a volatile update into the live refs.
     const live = (ctx as unknown as { fiber?: { effectiveConfig?: Record<string, { get(): unknown; [k: symbol]: unknown }> } }).fiber?.effectiveConfig
     if (live === undefined) {
@@ -251,7 +251,7 @@ describe('Config schema and live reads', () => {
     }
     const fiber = await ctx.plugin(plugin, { fenceSection: 'full', customPrompt: '', promptMode: 'append' })
     expect(live).toBeDefined()
-    expect([...registered.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui'])
+    expect([...registered.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui', 'write_visual_file'])
     const writeSym = Symbol.for('cosmokit.volatile.write') as unknown as symbol
     const write = (field: string, value: unknown): void => {
       (live![field] as unknown as Record<symbol, (v: unknown) => void>)[writeSym]!(value)
@@ -268,7 +268,7 @@ describe('Config schema and live reads', () => {
     // Turn render_ui off live: the registered tool disappears and its guidance is stripped.
     write('renderUiTool', false)
     ctx.emit('loader/volatile-update' as never, [] as never)
-    expect([...registered.keys()].sort()).toEqual(['validate_dsh_ui'])
+    expect([...registered.keys()].sort()).toEqual(['validate_dsh_ui', 'write_visual_file'])
     const noRender = (await ctx.systemPrompt.assemble({})).sections.find(section => section.name === 'genui:fence')?.text ?? ''
     expect(noRender).not.toContain('render_ui')
     // Override mode with fenceSection false removes the fence section entirely.

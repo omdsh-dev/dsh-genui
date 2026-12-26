@@ -1,4 +1,5 @@
 import { fingerprint } from '../interaction-store.ts'
+import type { GenuiVisual } from '../spec.ts'
 
 export const VISUAL_MAX_STATE_BYTES = 16 * 1024
 export const VISUAL_MAX_STATE_DEPTH = 4
@@ -9,6 +10,19 @@ export const VISUAL_ACTION_MAX_PER_MINUTE = 10
 /** Stable state slot for a visual node: changing html starts from a clean slate. */
 export function visualStateSlot(id: string, html: string): string {
   return `${id}@${fingerprint(html)}`
+}
+
+/**
+ * Stable local state slot for a visual node. Inline nodes hash their HTML;
+ * file-backed nodes hash the immutable versioned file reference so GenuiBlock
+ * can register the slot before the fragment is fetched, and a new version gets
+ * a fresh slot.
+ */
+export function visualNodeSlot(node: Pick<GenuiVisual, 'id' | 'html' | 'file'>): string | undefined {
+  if (typeof node.id !== 'string' || node.id.trim() === '') return undefined
+  if (typeof node.file === 'string') return visualStateSlot(node.id, `file:${node.file}`)
+  if (typeof node.html === 'string') return visualStateSlot(node.id, node.html)
+  return undefined
 }
 
 function utf8ByteLength(text: string): number {

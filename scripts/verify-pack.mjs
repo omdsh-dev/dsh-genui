@@ -39,7 +39,7 @@ const { values: options } = parseArgs({
 // 解包体积实测 14,767,322 B（超出 14 MiB 上限 87,258 B），tarball 仍为 4,414,890 B
 //（低于 4.5 MiB）。将解包预算调整为 15 MiB。
 // 2026-12-25: 文件型 visual（PR #527）新增插件路由、文件加载器、设置项、
-// 运行时提示与 docs/visual-guide.md；实测 tarball 4,745,547 B、解包 15,852,202 B。
+// 运行时提示与 docs/visual-guide.md；实测 tarball 4,750,543 B、解包 15,871,543 B。
 // 两项均贴近旧上限，压缩包预算 4.5→4.6 MiB，解包预算 15→16 MiB。
 const MAX_TARBALL = Number(process.env.GENUI_PACK_MAX_TARBALL ?? 4.6 * 1024 * 1024)
 const MAX_UNPACKED = Number(process.env.GENUI_PACK_MAX_UNPACKED ?? 16 * 1024 * 1024)

@@ -521,4 +521,92 @@ describe('freeform visual', () => {
     fireEvent(window, new MessageEvent('message', { source: inlineFrame.contentWindow, origin: 'null', data: { bridge: VISUAL_BRIDGE, type: 'height', value: 5000 } }))
     expect(inlineFrame.style.height).toBe('4096px')
   })
+
+  it('saves and restores file-backed visual state under the file-version slot', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, text: async () => '<p>File board</p>' }) as Response))
+    const fileSpec: GenuiSpec = { items: [{ type: 'visual', id: 'board', title: 'Board', file: 'board-v1.html' }] }
+    const snapshots: Array<Record<string, string> | undefined> = []
+    const view = render(
+      <GenuiBlock
+        spec={fileSpec}
+        stateKey="file-visual-test-key"
+        onStateSnapshot={snapshot => snapshots.push(snapshot.visualStates)}
+      />,
+    )
+    const frame = await waitFor(() => {
+      const found = frameIn(view.container)
+      expect(found).toBeTruthy()
+      return found
+    })
+    fireEvent(window, new MessageEvent('message', {
+      source: frame.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'saveState', value: { zoom: 2, tab: 'flow' } },
+    }))
+    const slot = visualStateSlot('board', 'file:board-v1.html')
+    expect(snapshots.every(snapshot => snapshot === undefined)).toBe(true)
+    view.unmount()
+    expect(loadBlockState('file-visual-test-key')?.visualStates?.[slot]).toBe(JSON.stringify({ zoom: 2, tab: 'flow' }))
+
+    // Reopening the same file reference restores state into the loaded frame.
+    const view2 = render(<GenuiBlock spec={fileSpec} stateKey="file-visual-test-key" />)
+    const frame2 = await waitFor(() => {
+      const found = frameIn(view2.container)
+      expect(found).toBeTruthy()
+      return found
+    })
+    const postSpy = vi.spyOn(frame2.contentWindow!, 'postMessage')
+    fireEvent(window, new MessageEvent('message', {
+      source: frame2.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'ready' },
+    }))
+    expect(postSpy).toHaveBeenCalledWith(
+      { bridge: VISUAL_BRIDGE, type: 'restoreState', value: { zoom: 2, tab: 'flow' } },
+      '*',
+    )
+    view2.unmount()
+
+    // A new file version is a new slot: stale state is NOT restored.
+    const nextSpec: GenuiSpec = { items: [{ type: 'visual', id: 'board', title: 'Board', file: 'board-v2.html' }] }
+    const view3 = render(<GenuiBlock spec={nextSpec} stateKey="file-visual-test-key" />)
+    const frame3 = await waitFor(() => {
+      const found = frameIn(view3.container)
+      expect(found).toBeTruthy()
+      return found
+    })
+    const postSpy3 = vi.spyOn(frame3.contentWindow!, 'postMessage')
+    fireEvent(window, new MessageEvent('message', {
+      source: frame3.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'ready' },
+    }))
+    expect(postSpy3.mock.calls.some(call => (call[0] as { type?: string })?.type === 'restoreState')).toBe(false)
+  })
+
+  it('binds a file-backed frame and pending action preview to the visual id', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, text: async () => '<p>File frame</p>' }) as Response))
+    const onAction = vi.fn()
+    const renderCard = (id: string) => (
+      <GenuiActionContext.Provider value={onAction}>
+        <GenuiBlock spec={{ items: [{ type: 'visual', file: 'poster.html', id, actions: ['apply'] }] }} />
+      </GenuiActionContext.Provider>
+    )
+    const view = render(renderCard('one'))
+    const first = await waitFor(() => {
+      const found = frameIn(view.container)
+      expect(found).toBeTruthy()
+      return found
+    })
+    fireEvent(window, new MessageEvent('message', {
+      source: first.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'emitAction', value: { action: 'apply', payload: { qty: 4 }, userActivated: true } },
+    }))
+    expect(view.container.querySelector('[data-genui-visual-request]')).toBeTruthy()
+    view.rerender(renderCard('two'))
+    expect(frameIn(view.container)).not.toBe(first)
+    expect(view.container.querySelector('[data-genui-visual-request]')).toBeNull()
+    expect(onAction).not.toHaveBeenCalled()
+  })
 })

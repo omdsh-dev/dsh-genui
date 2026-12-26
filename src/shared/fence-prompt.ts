@@ -120,10 +120,20 @@ export interface FencePromptConfig {
 const INLINE_VISUAL_GUIDANCE = '- visual（内联模式）：写 {"type":"visual","html":"<自包含 HTML 片段>"}，单段 ≤12,000 字符；更长拆多个 visual 或改用文件模式/其它组件。'
 
 /** One compact line telling the model which visual authoring mode is configured. */
-export function visualGuidance(mode: VisualMode = DEFAULT_VISUAL_MODE, dir: string = DEFAULT_VISUAL_DIR_LABEL): string {
+export function visualGuidance(
+  mode: VisualMode = DEFAULT_VISUAL_MODE,
+  dir: string = DEFAULT_VISUAL_DIR_LABEL,
+  writeToolVisible = true,
+): string {
   if (mode === 'inline') return INLINE_VISUAL_GUIDANCE
+  const shown = dir.trim() === '' ? DEFAULT_VISUAL_DIR_LABEL : dir
+  if (!writeToolVisible) {
+    // No writer tool in this tool scope: fall back to the generic file writer
+    // instruction, never naming a tool the model cannot call.
+    return `- visual（文件模式）：把自包含 HTML 片段（≤1MB，无 doctype/html/head/body）写到 ${shown} 下的新 <name>.html（勿覆盖已有文件），围栏写 {"type":"visual","file":"<name>.html"}（不写 html）；写入不可用时回退内联。`
+  }
   // Never abbreviate the path: the model must be able to write straight to it.
-  return `- visual（文件模式）：把自包含 HTML 片段（无 doctype/html/head/body，≤1MB）写到 ${dir} 下的 <name>.html，围栏写 {"type":"visual","file":"<name>.html"}（不写 html）；写入不可用时回退内联。`
+  return `- visual（文件模式）：用 write_visual_file 写自包含 HTML 片段（≤1MB）到 ${shown}；围栏写 {"type":"visual","file":"<name>.html"}（用返回的 file，不写 html）；不可用时回退内联。`
 }
 
 const VALIDATE_RULE_LINE = "- JSON MUST 严格合法：≥3 节点或含 table 时 MUST 调 validate_dsh_ui 并按诊断重验；通过后 MUST 逐字复制 native_fence_json / validated_json / repaired_json；warning=block_markdown 按 replacement 改写重验。"
@@ -163,6 +173,8 @@ export interface ComposeFenceOptions {
   readonly renderUiVisible?: boolean
   /** Whether `validate_dsh_ui` is actually callable in the current scope (defaults to `true`). */
   readonly validateVisible?: boolean
+  /** Whether `write_visual_file` is actually callable in the current scope (defaults to `true`). */
+  readonly writeVisualVisible?: boolean
 }
 
 /** Return the built-in tier text with unavailable tool guidance removed or adapted. */
@@ -172,6 +184,7 @@ export function baseFenceText(
   validateVisible = true,
   visualMode: VisualMode = DEFAULT_VISUAL_MODE,
   visualDir: string = DEFAULT_VISUAL_DIR_LABEL,
+  writeVisualVisible = true,
 ): string {
   const base = fenceSection === 'minimal'
     ? GENUI_MINIMAL_SECTION_TEXT
@@ -186,7 +199,7 @@ export function baseFenceText(
   }
   // A configured directory that cannot fit beside the fence and the minimum
   // fallback reference silently falls back to inline guidance (never a clipped path).
-  const fileGuidance = visualGuidance(visualMode, visualDir)
+  const fileGuidance = visualGuidance(visualMode, visualDir, writeVisualVisible)
   const guidance = visualMode === 'file'
     && text.length + 1 + fileGuidance.length + 2 + MIN_FALLBACK_REFERENCE.length > SYSTEM_PROMPT_BUDGET
     ? INLINE_VISUAL_GUIDANCE
@@ -213,7 +226,7 @@ export function composeFenceText(cfg: FencePromptConfig, opts: ComposeFenceOptio
   if (custom.length > 0 && cfg.promptMode === 'override') {
     return fitPromptText(custom, room)
   }
-  let text = baseFenceText(cfg.fenceSection, renderUiVisible, validateVisible, cfg.visualMode, cfg.visualDir)
+  let text = baseFenceText(cfg.fenceSection, renderUiVisible, validateVisible, cfg.visualMode, cfg.visualDir, opts.writeVisualVisible ?? true)
   // Mirrors the original assembly rule: only announce skill precedence when
   // the skill is unavailable (fallback reference) or the bundled reference
   // actually updated a stale user skill.
@@ -269,7 +282,7 @@ export function composeReferenceText(opts: ComposeFenceOptions, fenceText: strin
  * fallback floor); pass `{ skillAvailable: true }` for hosts with a skill loader.
  */
 export function customPromptCapacity(
-  cfg: Pick<FencePromptConfig, 'fenceSection' | 'renderUiTool' | 'promptMode'>,
+  cfg: Pick<FencePromptConfig, 'fenceSection' | 'renderUiTool' | 'promptMode' | 'visualMode' | 'visualDir'>,
   opts?: { readonly skillAvailable?: boolean },
 ): number {
   if (cfg.fenceSection === false) return 0

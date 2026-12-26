@@ -15,7 +15,7 @@ import {
   VISUAL_MAX_ACTION_PAYLOAD_BYTES,
   VISUAL_MAX_STATE_BYTES,
   VISUAL_MAX_STATE_DEPTH,
-  visualStateSlot,
+  visualNodeSlot,
 } from './visual-state.ts'
 import blockCss from '../GenuiBlock.module.css'
 import css from './visual.module.css'
@@ -309,13 +309,13 @@ function FileVisual({
   }
 
   const html = state.html
-  const slot = node.id ? visualStateSlot(node.id, html) : undefined
+  const slot = visualNodeSlot(node)
   const savedState = slot !== undefined ? answers?.visualStates?.[slot] : undefined
   const onSaveState = slot !== undefined && answers?.setVisualState
     ? (serialized: string) => answers.setVisualState?.(slot, serialized)
     : undefined
   return <VisualFrame
-    key={JSON.stringify([file, html, node.actions])}
+    key={JSON.stringify([node.id, file, html, node.actions])}
     html={html}
     title={node.title || t('block.visualLabel')}
     maxHeight={GENUI_LIMITS.maxVisualFileHeight}
@@ -337,7 +337,7 @@ export function VisualNode({
   answers?: AnswersState | undefined
 }) {
   const inlineHtml = typeof node.html === 'string' && node.html.length <= GENUI_LIMITS.maxCode && node.html.trim() ? node.html : undefined
-  const slot = node.id && inlineHtml !== undefined ? visualStateSlot(node.id, inlineHtml) : undefined
+  const slot = inlineHtml !== undefined ? visualNodeSlot(node) : undefined
   const savedState = slot !== undefined ? answers?.visualStates?.[slot] : undefined
   const onSaveState = slot !== undefined && answers?.setVisualState
     ? (serialized: string) => answers.setVisualState?.(slot, serialized)
