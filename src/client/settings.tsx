@@ -42,6 +42,7 @@ import {
   type MermaidOverflowMode,
 } from '../shared/mermaid-size.ts'
 import { bindMermaidSizeConfig } from './mermaid-config.ts'
+import { bindGenuiBaseUrl } from './base-url.ts'
 import { DEFAULT_SKILL_MODE, SKILL_MODES, type SkillMode } from '../shared/skill-mode.ts'
 import {
   DEFAULT_QR_SCAN_TTL_MS,
@@ -576,6 +577,8 @@ export function installGenuiSettings(ctx: Context): void {
     const form: ConfigForm<Record<string, unknown>> = configForms.get<Record<string, unknown>>(GENUI_SETTINGS_NAMESPACE)
     // Live sizing: cards already on screen follow every committed settings change.
     scope.effect(() => bindMermaidSizeConfig(form), 'genui: mermaid sizing')
+    // Root-relative plugin URLs follow every committed `baseUrl` change.
+    scope.effect(() => bindGenuiBaseUrl(form), 'genui: base url')
     const slots = scope.slots ?? ctx.slots
     scope.effect(() => configForms.whileServed!([GENUI_SETTINGS_NAMESPACE], () => slots.inject(
       'settings.section',

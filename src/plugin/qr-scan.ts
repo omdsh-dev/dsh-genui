@@ -16,6 +16,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { GENUI_LIMITS } from '../client/genui-runtime/limits.ts'
 import { DEFAULT_QR_SCAN_TTL_MS, normalizePublicOrigin } from '../shared/qr-config.ts'
+import { isAbsoluteBaseUrl, normalizeBaseUrl } from '../shared/base-url.ts'
 
 export { DEFAULT_QR_SCAN_TTL_MS, normalizePublicOrigin }
 
@@ -182,6 +183,8 @@ export interface QrScanRouteDeps {
   readonly store: QrScanTokenStore
   /** Fixed or live-read origin configured as `publicOrigin`; empty/omitted derives it from the mint request. */
   readonly publicOrigin?: string | (() => string | undefined)
+  /** Fixed or live-read prefix configured as `baseUrl`; only an absolute http(s) value prefixes the scan link, ahead of `publicOrigin`. */
+  readonly baseUrl?: string | (() => string | undefined)
   /** Resolve the live agent id for a session when available (stored on the token). */
   readonly agentIdOf?: (sessionId: string) => string | undefined
   /** Deliver one claimed scan; resolves after the session accepts the message. */
@@ -272,27 +275,43 @@ export function createQrMintHandler(deps: QrScanRouteDeps): (req: IncomingMessag
       sendJson(res, 400, { error: 'invalid-once', message: 'once must be a boolean when present' })
       return
     }
-    let configuredOrigin: string | undefined
+    let configuredBase: string | undefined
     try {
-      const rawOrigin = typeof deps.publicOrigin === 'function' ? deps.publicOrigin() : deps.publicOrigin
-      const trimmed = typeof rawOrigin === 'string' ? rawOrigin.trim() : ''
-      configuredOrigin = trimmed === '' ? undefined : normalizePublicOrigin(trimmed)
+      const rawBase = typeof deps.baseUrl === 'function' ? deps.baseUrl() : deps.baseUrl
+      const trimmed = typeof rawBase === 'string' ? rawBase.trim() : ''
+      const normalized = trimmed === '' ? '' : normalizeBaseUrl(trimmed)
+      // The Host cannot resolve a relative base, so it keeps the origin-derived link.
+      configuredBase = isAbsoluteBaseUrl(normalized) ? normalized : undefined
     } catch (error) {
       sendJson(res, 400, {
-        error: 'invalid-public-origin',
-        message: error instanceof Error ? error.message : 'publicOrigin must be an absolute http(s) origin',
+        error: 'invalid-base-url',
+        message: error instanceof Error ? error.message : 'baseUrl must be an absolute http(s) URL or a path prefix',
       })
       return
     }
-    const origin = configuredOrigin ?? requestOrigin(req)
-    if (origin === undefined) {
-      sendJson(res, 400, { error: 'origin-unavailable', message: 'cannot determine the public origin; configure publicOrigin' })
-      return
+    if (configuredBase === undefined) {
+      let configuredOrigin: string | undefined
+      try {
+        const rawOrigin = typeof deps.publicOrigin === 'function' ? deps.publicOrigin() : deps.publicOrigin
+        const trimmed = typeof rawOrigin === 'string' ? rawOrigin.trim() : ''
+        configuredOrigin = trimmed === '' ? undefined : normalizePublicOrigin(trimmed)
+      } catch (error) {
+        sendJson(res, 400, {
+          error: 'invalid-public-origin',
+          message: error instanceof Error ? error.message : 'publicOrigin must be an absolute http(s) origin',
+        })
+        return
+      }
+      configuredBase = configuredOrigin ?? requestOrigin(req)
+      if (configuredBase === undefined) {
+        sendJson(res, 400, { error: 'origin-unavailable', message: 'cannot determine the public origin; configure publicOrigin' })
+        return
+      }
     }
     const agentId = deps.agentIdOf?.(sessionId)
     const minted = deps.store.mint({ sessionId, ...(agentId === undefined ? {} : { agentId }), message, once: once !== false })
     sendJson(res, 200, {
-      url: `${origin}${QR_SCAN_ROUTE_PREFIX}/${minted.token}`,
+      url: `${configuredBase}${QR_SCAN_ROUTE_PREFIX}/${minted.token}`,
       expiresAt: minted.expiresAt,
     })
   }

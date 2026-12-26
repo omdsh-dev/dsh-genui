@@ -6,10 +6,12 @@ const { renderMermaidMock } = vi.hoisted(() => ({ renderMermaidMock: vi.fn() }))
 vi.mock('../src/client/mermaid-lazy.ts', () => ({ renderMermaid: renderMermaidMock }))
 
 import { MermaidNode } from '../src/client/blocks/advanced.tsx'
+import { setGenuiBaseUrl } from '../src/client/base-url.ts'
 import type { GenuiMermaid } from '../src/client/spec.ts'
 
 afterEach(() => {
   cleanup()
+  setGenuiBaseUrl('')
   renderMermaidMock.mockReset()
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -78,6 +80,18 @@ describe('Mermaid render state', () => {
       expect(rendered!.innerHTML).toContain('valid diagram')
     })
     expect(screen.queryByText('图表渲染失败，已显示源码')).toBeNull()
+  })
+
+  it('recovers a mounted Mermaid fallback after a late baseUrl and does not redraw a ready diagram', async () => {
+    renderMermaidMock
+      .mockRejectedValueOnce(new Error('asset 404'))
+      .mockResolvedValueOnce('<svg><text>prefix diagram</text></svg>')
+    const view = render(<MermaidNode node={node('graph TD\nA --> B')} />)
+    await screen.findByText('图表渲染失败，已显示源码')
+    act(() => setGenuiBaseUrl('https://gw.example.com/ws'))
+    await waitFor(() => expect(view.container.querySelector('[data-genui-mermaid] svg')?.textContent).toBe('prefix diagram'))
+    act(() => setGenuiBaseUrl('https://gw.example.com/other'))
+    expect(renderMermaidMock).toHaveBeenCalledTimes(2)
   })
 
   it('clears an old rendered SVG while new code is loading', async () => {

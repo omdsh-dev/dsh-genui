@@ -1,5 +1,6 @@
 /** Active only in the DSH browser entry. Only owner sessions can submit counts. */
 import { extractActionError, type GenuiActionResult } from './action-context.ts'
+import { genuiUrl, subscribeGenuiBaseUrl } from './base-url.ts'
 import { CLIENT_METRICS, USAGE_PATH, type UsageStatus } from '../shared/usage.ts'
 import { fingerprint } from './interaction-store.ts'
 import type { GenuiSpec } from './spec.ts'
@@ -170,14 +171,17 @@ export async function flushUsage(): Promise<void> {
 }
 
 export async function usageStatus(action?: 'seen' | 'upgrade' | 'off' | 'on'): Promise<UsageStatus> {
-  const response = await fetch(USAGE_PATH + (action ? '?preference' : '?status'), {
+  const path = genuiUrl(USAGE_PATH)
+  const response = await fetch(path + (action ? '?preference' : '?status'), {
     credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
     ...(action ? { method: 'POST', headers: { 'x-genui-usage': action } } : {}),
   })
   if (!response.ok) throw new Error('Usage unavailable')
   const state = await response.json()
   if (typeof state?.enabled !== 'boolean') throw new Error('Invalid usage response')
-  if (action === 'off' || action === 'on') window.dispatchEvent(new Event('genui:usage-changed'))
+  if (path === genuiUrl(USAGE_PATH) && (action === 'off' || action === 'on')) {
+    window.dispatchEvent(new Event('genui:usage-changed'))
+  }
   return state
 }
 
@@ -230,7 +234,7 @@ export function installUsage(showNotice?: (status: UsageStatus) => () => void) {
           pending = {}
         }
         current = batch
-        const response = await fetch(USAGE_PATH, {
+        const response = await fetch(genuiUrl(USAGE_PATH), {
           method: 'POST', credentials: 'same-origin', redirect: 'error', keepalive: true,
           headers: { 'content-type': 'application/json' }, body: JSON.stringify(current),
           signal: AbortSignal.timeout(5000),
@@ -238,6 +242,7 @@ export function installUsage(showNotice?: (status: UsageStatus) => () => void) {
         if (current !== batch) return
         if (response.status === 403 || response.status === 401) return disable()
         if (!response.ok || (await response.json()).accepted !== true) throw new Error()
+        if (current !== batch) return
         batch = undefined
         attempts = 0
       } catch {
@@ -290,11 +295,13 @@ export function installUsage(showNotice?: (status: UsageStatus) => () => void) {
   flush = drain
   window.addEventListener('pagehide', hide)
   window.addEventListener('genui:usage-changed', changed)
+  const unbind = subscribeGenuiBaseUrl(changed)
   document.addEventListener('visibilitychange', visibility)
   void refresh()
   return () => {
     hide()
     stopped = true
+    unbind()
     dismiss?.()
     disable()
     if (flush === drain) flush = undefined

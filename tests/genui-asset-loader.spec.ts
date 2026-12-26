@@ -81,6 +81,28 @@ describe('loadGenuiAsset', () => {
     await expect(retry).resolves.toBe(api)
   })
 
+  it('retries the actual Mermaid iframe script at the newly configured prefix', async () => {
+    vi.resetModules()
+    const fresh = await import('../src/client/asset-loader.ts')
+    const live = await import('../src/client/base-url.ts')
+    const first = fresh.loadGenuiAsset('mermaid')
+    const original = document.querySelector<HTMLIFrameElement>('iframe[data-genui-mermaid-measure]')!
+    expect(original.contentDocument!.head.querySelector('script')!.getAttribute('src')).toBe(`/plugins/${PLUGIN_ID}/assets/mermaid.js`)
+    live.setGenuiBaseUrl('https://gw.example.com/ws')
+    original.contentDocument!.head.querySelector('script')!.dispatchEvent(new Event('error'))
+    await Promise.resolve()
+    const frame = document.querySelector<HTMLIFrameElement>('iframe[data-genui-mermaid-measure]')!
+    expect(frame).not.toBe(original)
+    expect(document.querySelectorAll('iframe[data-genui-mermaid-measure]')).toHaveLength(1)
+    const owner = frame.contentDocument!
+    const script = owner.head.querySelector('script')!
+    expect(script.getAttribute('src')).toBe(`https://gw.example.com/ws/plugins/${PLUGIN_ID}/assets/mermaid.js`)
+    const api = { renderMermaid: vi.fn() }
+    ;(owner.defaultView as unknown as Record<string, unknown>).__GenuiAssets__ = { mermaid: api }
+    script.dispatchEvent(new Event('load'))
+    await expect(first).resolves.toBe(api)
+  })
+
   it('rejects and removes the script when it loads but registers no engine', async () => {
     vi.resetModules()
     const fresh = await import('../src/client/asset-loader.ts')
