@@ -120,6 +120,11 @@ describe('qr scan token lifecycle', () => {
     const both = await mintToken(setup({ publicOrigin: 'https://dsh.example.com', baseUrl: 'https://gw.example.com/ws-1' }).mint, { sessionId: 's', message: 'm' })
     expect(both.url).toBe(`https://gw.example.com/ws-1/api/genui/qr/scan/${both.token}`)
 
+    const missingHost = await mintToken(setup({ baseUrl: 'https://gw.example.com/ws-1' }).mint, { sessionId: 's', message: 'm' }, { host: '' })
+    expect(missingHost.url).toBe(`https://gw.example.com/ws-1/api/genui/qr/scan/${missingHost.token}`)
+    const invalidOrigin = await mintToken(setup({ publicOrigin: 'https://dsh.example.com/old', baseUrl: 'https://gw.example.com/ws-1' }).mint, { sessionId: 's', message: 'm' })
+    expect(invalidOrigin.url).toBe(`https://gw.example.com/ws-1/api/genui/qr/scan/${invalidOrigin.token}`)
+
     // The Host cannot resolve a relative base, so the link stays origin-derived.
     const relative = await mintToken(setup({ baseUrl: 'ws-1' }).mint, { sessionId: 's', message: 'm' })
     expect(relative.url).toBe(`http://dsh.example.com:3080/api/genui/qr/scan/${relative.token}`)

@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
-import type { UsageStatus } from '../shared/usage.ts'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { USAGE_PATH, type UsageStatus } from '../shared/usage.ts'
+import { genuiUrl, subscribeGenuiBaseUrl } from './base-url.ts'
 import { t, useT } from './i18n/index.ts'
 import { usageStatus } from './usage.ts'
 import styles from './settings.module.css'
@@ -45,6 +46,11 @@ export function showUsageNotice(state: UsageStatus) {
 }
 
 export function UsageControl({ disabled, drawer = false }: { disabled: boolean; drawer?: boolean }) {
+  const path = useSyncExternalStore(subscribeGenuiBaseUrl, () => genuiUrl(USAGE_PATH))
+  return <UsageControlForHost key={path} path={path} disabled={disabled} drawer={drawer} />
+}
+
+function UsageControlForHost({ path, disabled, drawer }: { path: string; disabled: boolean; drawer: boolean }) {
   const id = drawer ? 'genui-panel-reporting' : 'genui-reporting'
   const t = useT()
   const [state, setState] = useState<UsageStatus>()
@@ -69,6 +75,7 @@ export function UsageControl({ disabled, drawer = false }: { disabled: boolean; 
     }
   }, [])
   const change = async (on: boolean) => {
+    if (path !== genuiUrl(USAGE_PATH)) return
     setBusy(true)
     try {
       setState(await usageStatus(on ? 'on' : 'off'))

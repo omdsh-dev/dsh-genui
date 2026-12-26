@@ -66,7 +66,7 @@ export function assetUrl(file: string): string {
 }
 
 const pending = new Map<string, Promise<unknown>>()
-const failedCooldown = new Map<string, { until: number; promise: Promise<never> }>()
+const failedCooldown = new Map<string, { url: string; until: number; promise: Promise<never> }>()
 
 /** Whether an asset is already registered globally or has an active/resolved load. */
 export function isGenuiAssetActive(name: GenuiAssetName): boolean {
@@ -87,9 +87,10 @@ export function loadGenuiAsset<T>(name: GenuiAssetName): Promise<T> {
   const file = `${name}.js`
   const existing = pending.get(file)
   if (existing !== undefined) return existing as Promise<T>
+  const url = assetUrl(file)
   const cooldown = failedCooldown.get(file)
   if (cooldown !== undefined) {
-    if (Date.now() < cooldown.until) return cooldown.promise as Promise<T>
+    if (url === cooldown.url && Date.now() < cooldown.until) return cooldown.promise as Promise<T>
     failedCooldown.delete(file)
   }
   let failed = false
@@ -104,15 +105,17 @@ export function loadGenuiAsset<T>(name: GenuiAssetName): Promise<T> {
         owner = document
       }
       const key = name.replace(/-(\w)/g, (_match, char: string) => char.toUpperCase())
-      return await loadAssetScript(owner, assetUrl(file), file, key) as T
+      return await loadAssetScript(owner, url, file, key) as T
     } catch (error) {
       failed = true
       mermaidFrame?.remove()
       pending.delete(file)
+      // The host may have delivered its prefix during the failed root request.
+      if (assetUrl(file) !== url) return loadGenuiAsset<T>(name)
       const rejected = Promise.reject(error)
       // Prevent unhandled rejection if no caller re-reads the cooldown entry.
       rejected.catch(() => {})
-      failedCooldown.set(file, { until: Date.now() + ASSET_RETRY_COOLDOWN_MS, promise: rejected })
+      failedCooldown.set(file, { url, until: Date.now() + ASSET_RETRY_COOLDOWN_MS, promise: rejected })
       throw error
     }
   })()

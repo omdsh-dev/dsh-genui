@@ -340,7 +340,7 @@ CI 用正式打包后的插件在 `0.2.3-alpha.3` 与 `0.2.3-alpha.4` 上验收�
 
 在 DSH 0.3+ 中，上述字段也可从 **设置 → GenUI** 图形化编辑（宿主 `settings.section` + `configForms`）：页面通过宿主配置编辑器保存，所有字段均为 volatile，改动无需重启 DSH 即可生效。
 
-`baseUrl` 为本插件用到的所有根相对地址加前缀（`/plugins/@changfenhuang/dsh-genui/assets/*`、`/api/genui/usage`、`/api/genui/qr/mint`）。留空（默认）保持现状。相对值（`ws-1`，不带前导斜杠）在浏览器按 `document.baseURI` 解析，带路径前缀的网关自动继承前缀；以 `/` 开头的值会被拒绝，因为它会锚到 origin 根并静默丢掉前缀。绝对 http(s) 值原样使用，并同时作为宿主为 `qrcode` `scan` 生成的扫码链接前缀，该链接上优先于 `publicOrigin`——宿主无法解析相对值，因此带前缀部署下的扫码需要绝对 `baseUrl`。既不是 http(s) URL 也不是纯路径前缀的值（`javascript:`、`data:`、带凭据、query、fragment）一律拒绝：mint 路由返回 HTTP 400；浏览器只告警并保持不带前缀的地址，因为客户端抛错会打断资源加载与渲染。浏览器端经宿主 `configForms` 服务读取该字段，绑定生效前发出的请求仍是根相对路径；没有 `configForms` 的宿主与独立导出页不会应用前缀。文档基址本身已带前缀时用 `.`，即直接继承文档基址。`baseUrl` 只能在 `cordis.patch.yml` 中配置，设置页不提供该项。
+`baseUrl` 为本插件用到的所有根相对地址加前缀（`/plugins/@changfenhuang/dsh-genui/assets/*`、`/api/genui/usage`、`/api/genui/qr/mint`）。留空（默认）保持现状。相对值（`ws-1`，不带前导斜杠）在浏览器按 `document.baseURI` 解析，带路径前缀的网关自动继承前缀；以 `/` 开头的值会被拒绝，因为它会锚到 origin 根并静默丢掉前缀。绝对 http(s) 值原样使用，并同时作为宿主为 `qrcode` `scan` 生成的扫码链接前缀，该链接上优先于 `publicOrigin`——宿主无法解析相对值，因此带前缀部署下的扫码需要绝对 `baseUrl`。既不是 http(s) URL 也不是纯路径前缀的值（`javascript:`、`data:`、带凭据、query、fragment）一律拒绝：mint 路由返回 HTTP 400；浏览器只告警并保持不带前缀的地址，因为客户端抛错会打断资源加载与渲染。浏览器端经宿主 `configForms` 服务读取该字段，绑定生效前发出的请求仍是根相对路径；没有 `configForms` 的宿主与独立导出页不会应用前缀。前缀变更时，GenUI 作废旧用量状态与待发送计数、重读统计偏好，并用新地址重试仍在加载中且失败的引擎请求；已显示源码的 Mermaid 卡片也会重新尝试渲染。文档基址本身已带前缀时用 `.`，即直接继承文档基址。`baseUrl` 只能在 `cordis.patch.yml` 中配置，设置页不提供该项。
 
 `fenceSection` 同时控制围栏提示的详略与使用倾向：
 

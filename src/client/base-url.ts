@@ -12,6 +12,14 @@ export interface BaseUrlSource {
 }
 
 let base = ''
+let binding: object | undefined
+const listeners = new Set<() => void>()
+
+/** React and non-React consumers follow committed prefix changes. */
+export function subscribeGenuiBaseUrl(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
 
 /**
  * Update the live prefix. Invalid input is treated as unset and warned instead
@@ -19,16 +27,15 @@ let base = ''
  * whereas the Host mint route can fail loud (HTTP 400) on the same value.
  */
 export function setGenuiBaseUrl(raw: unknown): void {
-  if (typeof raw !== 'string') {
-    base = ''
-    return
-  }
+  let next = ''
   try {
-    base = normalizeBaseUrl(raw)
+    if (typeof raw === 'string') next = normalizeBaseUrl(raw)
   } catch (error) {
-    base = ''
     console.warn('[genui] baseUrl ignored:', error instanceof Error ? error.message : error)
   }
+  if (next === base) return
+  base = next
+  for (const listener of listeners) listener()
 }
 
 /**
@@ -44,8 +51,16 @@ export function genuiUrl(path: string): string {
 
 /** Follow one host config form: every committed settings change reaches later requests. */
 export function bindGenuiBaseUrl(source: BaseUrlSource): () => void {
-  const sync = (): void => { setGenuiBaseUrl(source.getSnapshot().value?.baseUrl) }
+  const current = binding = {}
+  const sync = (): void => {
+    if (binding === current) setGenuiBaseUrl(source.getSnapshot().value?.baseUrl)
+  }
   const unsubscribe = source.subscribe(sync)
   sync()
-  return unsubscribe
+  return () => {
+    unsubscribe()
+    if (binding !== current) return
+    binding = undefined
+    setGenuiBaseUrl('')
+  }
 }
