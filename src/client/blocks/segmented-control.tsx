@@ -24,7 +24,7 @@ export function SegmentedControlNode({ node, onAction, answers }: {
   const value = id === undefined ? localValue : (answers?.fields[id] ?? localValue)
 
   useEffect(() => {
-    if (id !== undefined && restored === undefined && initial !== '') answers?.setField(id, initial)
+    if (id !== undefined && restored === undefined && initial !== '') answers?.setField(id, initial, { implicit: true })
   }, [])
 
   // 无共享字段时，流式更换选项也必须移除失效的本地选择。
@@ -34,7 +34,7 @@ export function SegmentedControlNode({ node, onAction, answers }: {
   }, [id, answers, options, validDefault])
 
   useEffect(() => {
-    if (id !== undefined && value !== '' && !options.includes(value)) answers?.setField(id, '')
+    if (id !== undefined && value !== '' && !options.includes(value)) answers?.setField(id, '', { implicit: true })
   }, [id, options, value, answers])
 
   return (

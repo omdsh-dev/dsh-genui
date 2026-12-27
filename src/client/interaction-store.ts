@@ -40,6 +40,25 @@ interface StoreShape {
 }
 
 let persistWarned = false
+let cachedRaw: string | null | undefined = undefined
+let cachedStore: StoreShape | null = null
+const clearEpochs = new Map<string, number>()
+
+function invalidateStoreCache(): void {
+  cachedRaw = undefined
+  cachedStore = null
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event: StorageEvent) => {
+    if (event.key === STORE_KEY || event.key === null) invalidateStoreCache()
+  })
+}
+
+/** Return the monotonic clear epoch for a state key (0 if never cleared). */
+export function getBlockClearEpoch(stateKey: string): number {
+  return clearEpochs.get(stateKey) ?? 0
+}
 
 function warnPersistFailure(reason: string): void {
   if (persistWarned) return
@@ -78,23 +97,42 @@ function emptyStore(): StoreShape {
 function readStore(): StoreShape {
   try {
     const raw = localStorage.getItem(STORE_KEY)
-    if (raw === null) return emptyStore()
+    if (cachedStore !== null && raw === cachedRaw) return cachedStore
+    if (raw === null) {
+      const empty = emptyStore()
+      cachedRaw = null
+      cachedStore = empty
+      return empty
+    }
     const parsed = JSON.parse(raw) as Partial<StoreShape>
     if (!Array.isArray(parsed.order) || typeof parsed.blocks !== 'object' || parsed.blocks === null) {
-      return emptyStore()
+      const empty = emptyStore()
+      cachedRaw = raw
+      cachedStore = empty
+      return empty
     }
-    return { order: parsed.order.filter(k => typeof k === 'string'), blocks: parsed.blocks as Record<string, BlockInteractionState> }
+    const store: StoreShape = {
+      order: parsed.order.filter(k => typeof k === 'string'),
+      blocks: parsed.blocks as Record<string, BlockInteractionState>,
+    }
+    cachedRaw = raw
+    cachedStore = store
+    return store
   } catch {
+    invalidateStoreCache()
     return emptyStore()
   }
 }
 
 function writeStore(store: StoreShape, protectedKey?: string): void {
-  const order = [...store.order]
-  const blocks = { ...store.blocks }
+  const { order, blocks } = store
+  let batchSize = 1
   while (true) {
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify({ order, blocks }))
+      const serialized = JSON.stringify({ order, blocks })
+      localStorage.setItem(STORE_KEY, serialized)
+      cachedRaw = serialized
+      cachedStore = { order, blocks }
       return
     } catch (error) {
       if (!isQuotaExceededError(error)) {
@@ -103,20 +141,24 @@ function writeStore(store: StoreShape, protectedKey?: string): void {
         warnPersistFailure('interaction state persistence unavailable; keeping state in memory.')
         return
       }
-      let evictedKey: string | undefined
-      for (let i = order.length - 1; i >= 0; i--) {
-        const candidate = order[i]!
-        if (candidate !== protectedKey) {
-          order.splice(i, 1)
-          evictedKey = candidate
-          break
-        }
+      let evictableCount = 0
+      for (let i = 0; i < order.length; i++) {
+        if (order[i] !== protectedKey) evictableCount += 1
       }
-      if (evictedKey === undefined) {
+      if (evictableCount === 0) {
         warnPersistFailure('localStorage quota exceeded; unable to persist interaction state.')
         return
       }
-      delete blocks[evictedKey]
+      let toEvict = Math.max(1, Math.min(batchSize, Math.floor(evictableCount / 2)))
+      for (let i = order.length - 1; i >= 0 && toEvict > 0; i--) {
+        const candidate = order[i]!
+        if (candidate !== protectedKey) {
+          order.splice(i, 1)
+          delete blocks[candidate]
+          toEvict -= 1
+        }
+      }
+      batchSize *= 2
     }
   }
 }
@@ -149,6 +191,7 @@ export function saveBlockState(stateKey: string, state: BlockInteractionState): 
 /** Forget a block's durable state (e.g. after a reset-to-empty). */
 export function clearBlockState(stateKey: string): void {
   if (stateKey === '') return
+  clearEpochs.set(stateKey, (clearEpochs.get(stateKey) ?? 0) + 1)
   const store = readStore()
   if (!(stateKey in store.blocks)) return
   const blocks = { ...store.blocks }

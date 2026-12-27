@@ -47,7 +47,7 @@ export function RadioNode({ node, onAction, answers }: {
     // A model-provided default selection IS the answer — but only when the
     // group has no durable answer yet (a restored user choice must win).
     if (node.selected !== undefined && options[node.selected] !== undefined && answers?.answers[group] === undefined) {
-      answers?.setAnswer(group, options[node.selected]!)
+      answers?.setAnswer(group, options[node.selected]!, { implicit: true })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [group, node.label, node.answer, node.explanation, node.options, node.selected])
@@ -296,7 +296,7 @@ export function SwitchNode({ node, onAction, answers }: {
   useEffect(() => {
     if (mounted.current) return
     mounted.current = true
-    if (id !== undefined && restored === undefined) answers?.setField(id, initial ? 'true' : 'false')
+    if (id !== undefined && restored === undefined) answers?.setField(id, initial ? 'true' : 'false', { implicit: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   return (
@@ -346,7 +346,7 @@ export function SliderNode({ node, onAction, answers }: {
   useEffect(() => {
     if (mounted.current) return
     mounted.current = true
-    if (id !== undefined) answers?.setField(id, String(initial))
+    if (id !== undefined) answers?.setField(id, String(initial), { implicit: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const send = (v: number): void => {
@@ -450,7 +450,7 @@ export function SelectNode({ node, onAction, answers }: {
     if (mounted.current) return
     mounted.current = true
     if (id !== undefined && defaultValue !== null) {
-      answers?.setField(id, defaultValue)
+      answers?.setField(id, defaultValue, { implicit: true })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -534,8 +534,21 @@ export function InputNode({ node, onAction, answers }: {
     hasError: invalidNumeric,
   })
   // renderNode 按字段标识和类型设置输入项身份，流式更新或切换标签页后不会串到其他字段。
+  const prevRestoredRef = useRef(restored)
   useEffect(() => {
-    if (!secret && id !== undefined && value.trim() !== '') setField?.(id, value)
+    if (prevRestoredRef.current === restored) return
+    prevRestoredRef.current = restored
+    if (secret || restored === undefined) return
+    const next = node.inputType === 'color'
+      ? (/^#[0-9a-f]{6}$/i.test(restored) ? restored.toLowerCase() : '#000000')
+      : restored
+    if (next !== value) {
+      setValue(next)
+      lastSent.current = next
+    }
+  }, [restored, secret, node.inputType, value])
+  useEffect(() => {
+    if (!secret && id !== undefined && value.trim() !== '') setField?.(id, value, { implicit: true })
   }, [id, value, secret, setField])
   return (
     <label className={css.field} htmlFor={field.inputId}>
@@ -613,6 +626,15 @@ export function TextareaNode({ node, onAction, answers }: {
     }
   }
   const ime = useImeComposing()
+  const prevRestoredRef = useRef(restored)
+  useEffect(() => {
+    if (prevRestoredRef.current === restored) return
+    prevRestoredRef.current = restored
+    if (restored !== undefined && restored !== value) {
+      setValue(restored)
+      lastSent.current = restored
+    }
+  }, [restored, value])
   // Field invariant: a non-blank initial value registers at mount. When a
   // durable value was restored, registering it is a no-op (setField dedupes);
   // otherwise the spec default registers — never the other way around.
@@ -621,7 +643,7 @@ export function TextareaNode({ node, onAction, answers }: {
     if (mounted.current) return
     mounted.current = true
     if (id !== undefined && value.trim() !== '') {
-      answers?.setField(id, value)
+      answers?.setField(id, value, { implicit: true })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

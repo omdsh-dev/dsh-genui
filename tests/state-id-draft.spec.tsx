@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GenuiActionContext } from '../src/client/action-context.ts'
+import { VISUAL_BRIDGE } from '../src/client/blocks/visual-document.ts'
+import { visualStateSlot } from '../src/client/blocks/visual-state.ts'
 import { renderGenuiFence } from '../src/client/fence-render.tsx'
 import { repairGenuiSpec, validateCanonicalGenuiSpec } from '../src/client/guard.ts'
-import { fenceStateKey, panelStateKey } from '../src/client/interaction-store.ts'
+import { fenceStateKey, loadBlockState, panelStateKey, sessionStateKey } from '../src/client/interaction-store.ts'
 import { applyPanelOperation, clearSessionPanel, getPanelStateKey } from '../src/client/panel-store.ts'
 import type { GenuiSpec } from '../src/client/spec.ts'
 
@@ -219,5 +221,242 @@ describe('multi-turn stateId draft continuity and safe pruning', () => {
       </GenuiActionContext.Provider>,
     )
     expect((screen.getByLabelText('姓名') as HTMLInputElement).value).toBe('')
+  })
+
+  it('Path A: hydrates surviving drafts and prunes invalid values when a streaming stateId fence settles, without overwriting on first edit', () => {
+    const onAction = vi.fn(async () => ({ status: 'sent' as const }))
+    const view1 = render(
+      <GenuiActionContext.Provider value={onAction}>
+        {renderGenuiFence(JSON.stringify(specV1), 'turn-1', {
+          sessionId: 'sess-stream-a',
+          source: { id: 'msg-1:0', order: [1, 0, 0] },
+        })}
+      </GenuiActionContext.Provider>,
+    )
+
+    fireEvent.change(screen.getByLabelText('服务名'), { target: { value: 'billing-api' } })
+    fireEvent.change(screen.getByLabelText('旧备注'), { target: { value: 'should-be-pruned' } })
+    fireEvent.change(screen.getByLabelText('密钥'), { target: { value: 'top-secret-password' } })
+    fireEvent.change(screen.getByLabelText('区域'), { target: { value: 'us-west' } })
+    fireEvent.change(screen.getByLabelText('截止日期'), { target: { value: '2026-12-20' } })
+    fireEvent.click(screen.getByLabelText('pro'))
+    fireEvent.click(screen.getByLabelText('单测通过'))
+    fireEvent.click(screen.getByLabelText('旧检查项'))
+    view1.unmount()
+
+    // Turn 2 mounts while streaming (source === undefined -> stateKey === undefined).
+    const view2 = render(
+      <GenuiActionContext.Provider value={onAction}>
+        {renderGenuiFence(JSON.stringify(specV2), 'turn-2', {
+          sessionId: 'sess-stream-a',
+          mountKey: 'mount-turn-2',
+        })}
+      </GenuiActionContext.Provider>,
+    )
+    expect((screen.getByLabelText('目标服务名') as HTMLInputElement).value).toBe('')
+
+    // Streaming settles: source arrives on the same mountKey -> delayed hydration without remounting.
+    view2.rerender(
+      <GenuiActionContext.Provider value={onAction}>
+        {renderGenuiFence(JSON.stringify(specV2), 'turn-2', {
+          sessionId: 'sess-stream-a',
+          mountKey: 'mount-turn-2',
+          source: { id: 'msg-2:0', order: [2, 0, 0] },
+        })}
+      </GenuiActionContext.Provider>,
+    )
+
+    expect((screen.getByLabelText('目标服务名') as HTMLInputElement).value).toBe('billing-api')
+    expect((screen.getByLabelText('密钥') as HTMLInputElement).value).toBe('')
+    expect((screen.getByLabelText('pro') as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText('单测通过') as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText('区域') as HTMLSelectElement).value).toBe('')
+    expect((screen.getByLabelText('截止日期') as HTMLInputElement).value).toBe('')
+
+    // First edit on the newly added field must merge with hydrated fields instead of wiping them.
+    fireEvent.change(screen.getByLabelText('负责人'), { target: { value: 'Alice' } })
+    view2.unmount()
+
+    const stored = loadBlockState(sessionStateKey('sess-stream-a', 'release-form'))
+    expect(stored?.fields).toEqual({
+      service: 'billing-api',
+      owner: 'Alice',
+      region: '',
+      due: '',
+    })
+    expect(stored?.answers).toEqual({ tier: 'pro' })
+    expect(stored?.multiAnswers).toEqual({ checks: ['单测通过'] })
+    expect(stored?.fields).not.toHaveProperty('legacyNote')
+    expect(stored?.fields).not.toHaveProperty('token')
+  })
+
+  it('Path B: merges streaming-phase user edits (including explicit clear to empty string) with prior drafts on settle', () => {
+    const specWithTwoFields: GenuiSpec = {
+      stateId: 'release-form',
+      title: '发布单',
+      items: [
+        { type: 'input', id: 'service', label: '服务名' },
+        { type: 'input', id: 'notes', label: '备注' },
+        { type: 'input', id: 'owner', label: '负责人' },
+        { type: 'radio', group: 'tier', label: '规格', options: ['standard', 'pro'] },
+        { type: 'checkbox', group: 'checks', label: '单测通过' },
+      ],
+    }
+
+    const view1 = render(
+      <GenuiActionContext.Provider value={vi.fn()}>
+        {renderGenuiFence(JSON.stringify(specWithTwoFields), 'turn-1', {
+          sessionId: 'sess-stream-b',
+          source: { id: 'msg-1:0', order: [1, 0, 0] },
+        })}
+      </GenuiActionContext.Provider>,
+    )
+    fireEvent.change(screen.getByLabelText('服务名'), { target: { value: 'billing-api' } })
+    fireEvent.change(screen.getByLabelText('备注'), { target: { value: 'old-note' } })
+    fireEvent.click(screen.getByLabelText('pro'))
+    fireEvent.click(screen.getByLabelText('单测通过'))
+    view1.unmount()
+
+    // Turn 2 mounts while streaming; user edits `owner` and explicitly clears `notes` to '' BEFORE settle.
+    const view2 = render(
+      <GenuiActionContext.Provider value={vi.fn()}>
+        {renderGenuiFence(JSON.stringify(specWithTwoFields), 'turn-2', {
+          sessionId: 'sess-stream-b',
+          mountKey: 'mount-turn-2',
+        })}
+      </GenuiActionContext.Provider>,
+    )
+    fireEvent.change(screen.getByLabelText('负责人'), { target: { value: 'Alice' } })
+    fireEvent.change(screen.getByLabelText('备注'), { target: { value: 'temp' } })
+    fireEvent.change(screen.getByLabelText('备注'), { target: { value: '' } })
+
+    // Settle -> field-level merge preserves streaming edits (`owner='Alice'`, `notes=''`) and restores untouched drafts.
+    view2.rerender(
+      <GenuiActionContext.Provider value={vi.fn()}>
+        {renderGenuiFence(JSON.stringify(specWithTwoFields), 'turn-2', {
+          sessionId: 'sess-stream-b',
+          mountKey: 'mount-turn-2',
+          source: { id: 'msg-2:0', order: [2, 0, 0] },
+        })}
+      </GenuiActionContext.Provider>,
+    )
+
+    expect((screen.getByLabelText('服务名') as HTMLInputElement).value).toBe('billing-api')
+    expect((screen.getByLabelText('负责人') as HTMLInputElement).value).toBe('Alice')
+    expect((screen.getByLabelText('备注') as HTMLInputElement).value).toBe('')
+    expect((screen.getByLabelText('pro') as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText('单测通过') as HTMLInputElement).checked).toBe(true)
+
+    const stored = loadBlockState(sessionStateKey('sess-stream-b', 'release-form'))
+    expect(stored?.fields).toEqual({
+      service: 'billing-api',
+      notes: '',
+      owner: 'Alice',
+    })
+    expect(stored?.answers).toEqual({ tier: 'pro' })
+    expect(stored?.multiAnswers).toEqual({ checks: ['单测通过'] })
+    view2.unmount()
+  })
+
+  it('Path C: sends delayed restoreState once to a ready VisualFrame on settle, and skips restoreState if iframe already saved locally during streaming', () => {
+    const html = '<div id="app">counter</div>'
+    const vizSpec: GenuiSpec = {
+      stateId: 'viz-card',
+      items: [{ type: 'visual', id: 'counter', title: '计数器', html }],
+    }
+    const slot = visualStateSlot('counter', html)
+
+    // Turn 1: persist visual state { count: 7 }
+    const view1 = render(
+      <GenuiActionContext.Provider value={vi.fn()}>
+        {renderGenuiFence(JSON.stringify(vizSpec), 'v1', {
+          sessionId: 'sess-viz',
+          source: { id: 'msg-1:0', order: [1, 0, 0] },
+        })}
+      </GenuiActionContext.Provider>,
+    )
+    const frame1 = view1.container.querySelector('iframe')!
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        source: frame1.contentWindow,
+        origin: 'null',
+        data: { bridge: VISUAL_BRIDGE, type: 'saveState', value: { count: 7 } },
+      }))
+    })
+    view1.unmount()
+    expect(loadBlockState(sessionStateKey('sess-viz', 'viz-card'))?.visualStates?.[slot]).toBe(JSON.stringify({ count: 7 }))
+
+    // Sub-case 1: Turn 2 iframe becomes ready during streaming, then settles -> receives restoreState once.
+    const view2 = render(
+      <GenuiActionContext.Provider value={vi.fn()}>
+        {renderGenuiFence(JSON.stringify(vizSpec), 'v2', {
+          sessionId: 'sess-viz',
+          mountKey: 'viz-mount-2',
+        })}
+      </GenuiActionContext.Provider>,
+    )
+    const frame2 = view2.container.querySelector('iframe')!
+    const postSpy2 = vi.spyOn(frame2.contentWindow!, 'postMessage')
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        source: frame2.contentWindow,
+        origin: 'null',
+        data: { bridge: VISUAL_BRIDGE, type: 'ready' },
+      }))
+    })
+    expect(postSpy2.mock.calls.filter(([msg]) => (msg as { type?: string })?.type === 'restoreState')).toHaveLength(0)
+
+    view2.rerender(
+      <GenuiActionContext.Provider value={vi.fn()}>
+        {renderGenuiFence(JSON.stringify(vizSpec), 'v2', {
+          sessionId: 'sess-viz',
+          mountKey: 'viz-mount-2',
+          source: { id: 'msg-2:0', order: [2, 0, 0] },
+        })}
+      </GenuiActionContext.Provider>,
+    )
+    const restoreCalls = postSpy2.mock.calls.filter(([msg]) => (msg as { type?: string })?.type === 'restoreState')
+    expect(restoreCalls).toHaveLength(1)
+    expect(restoreCalls[0]![0]).toEqual({ bridge: VISUAL_BRIDGE, type: 'restoreState', value: { count: 7 } })
+    view2.unmount()
+
+    // Sub-case 2: Turn 3 iframe sends ready AND saveState({ count: 99 }) during streaming -> settle keeps { count: 99 } and does NOT replay old { count: 7 }.
+    const view3 = render(
+      <GenuiActionContext.Provider value={vi.fn()}>
+        {renderGenuiFence(JSON.stringify(vizSpec), 'v3', {
+          sessionId: 'sess-viz',
+          mountKey: 'viz-mount-3',
+        })}
+      </GenuiActionContext.Provider>,
+    )
+    const frame3 = view3.container.querySelector('iframe')!
+    const postSpy3 = vi.spyOn(frame3.contentWindow!, 'postMessage')
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        source: frame3.contentWindow,
+        origin: 'null',
+        data: { bridge: VISUAL_BRIDGE, type: 'ready' },
+      }))
+      window.dispatchEvent(new MessageEvent('message', {
+        source: frame3.contentWindow,
+        origin: 'null',
+        data: { bridge: VISUAL_BRIDGE, type: 'saveState', value: { count: 99 } },
+      }))
+    })
+
+    view3.rerender(
+      <GenuiActionContext.Provider value={vi.fn()}>
+        {renderGenuiFence(JSON.stringify(vizSpec), 'v3', {
+          sessionId: 'sess-viz',
+          mountKey: 'viz-mount-3',
+          source: { id: 'msg-3:0', order: [3, 0, 0] },
+        })}
+      </GenuiActionContext.Provider>,
+    )
+    expect(postSpy3.mock.calls.filter(([msg]) => (msg as { type?: string })?.type === 'restoreState')).toHaveLength(0)
+    expect(loadBlockState(sessionStateKey('sess-viz', 'viz-card'))?.visualStates?.[slot]).toBe(JSON.stringify({ count: 99 }))
+    view3.unmount()
   })
 })

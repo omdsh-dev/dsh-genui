@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 // Achievements (0.9.5): rules, dedupe, persistence and the spec builder.
-import { beforeEach, describe, expect, it } from 'vitest'
+import { cleanup, render } from '@testing-library/react'
+import { createElement } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { GenuiBlock } from '../src/client/GenuiBlock.tsx'
 import { ACHIEVEMENTS, buildAchievementsSpec, checkAchievements, countSpecKinds, emptyState } from '../src/client/achievements.ts'
 import { getAchievementSnapshot, recordFence, recordInteraction, recordPanel, recordTemplateUse, subscribeAchievements } from '../src/client/achievement-store.ts'
 import { validateGenuiSpec } from '../src/client/guard.ts'
@@ -99,10 +102,68 @@ describe('埋点与持久化', () => {
   })
 })
 
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
 describe('成就页 spec', () => {
   it('生成的 spec 通过渲染器守卫', () => {
     const spec = buildAchievementsSpec({ ...emptyState(), fences: 5, charts: 2 }, { 'first-fence': 1 })
     const v = validateGenuiSpec(spec)
     expect(v.ok, v.errors.join('; ')).toBe(true)
+  })
+})
+
+describe('流式门控与已见指纹内存缓存', () => {
+  it('streaming=true 期间多次变更 spec 不写入 localStorage 也不计数，转稳态 streaming=false 时仅计数 +1', () => {
+    const before = getAchievementSnapshot().state.fences
+    const setSpy = vi.spyOn(Storage.prototype, 'setItem')
+
+    const chunk1: GenuiSpec = { title: '流式报告', items: [{ type: 'text', content: 'chunk 1' }] }
+    const chunk2: GenuiSpec = { title: '流式报告', items: [{ type: 'text', content: 'chunk 1' }, { type: 'text', content: 'chunk 2' }] }
+    const finalSpec: GenuiSpec = {
+      title: '流式报告',
+      items: [
+        { type: 'text', content: 'chunk 1' },
+        { type: 'text', content: 'chunk 2' },
+        { type: 'text', content: 'chunk 3' },
+      ],
+    }
+
+    const view = render(createElement(GenuiBlock, { spec: chunk1, streaming: true }))
+    view.rerender(createElement(GenuiBlock, { spec: chunk2, streaming: true }))
+    view.rerender(createElement(GenuiBlock, { spec: finalSpec, streaming: true }))
+
+    expect(getAchievementSnapshot().state.fences).toBe(before)
+    expect(setSpy).not.toHaveBeenCalled()
+
+    // Settle -> records exactly once (+1 fence, 2 setItem calls: seen + achievements).
+    view.rerender(createElement(GenuiBlock, { spec: finalSpec, streaming: false }))
+    expect(getAchievementSnapshot().state.fences).toBe(before + 1)
+    const achievementWrites = setSpy.mock.calls.filter(([k]) => k === 'dsh.genui.achievements' || k === 'dsh.genui.achievements.seen')
+    expect(achievementWrites).toHaveLength(2)
+  })
+
+  it('重复 recordFence 命中已见指纹内存缓存且不重复调用 JSON.parse，localStorage.clear 与 storage 事件可正确失效缓存', () => {
+    const spec: GenuiSpec = { title: '缓存验证', items: [{ type: 'text', content: 'unique-cache-spec' }] }
+    const before = getAchievementSnapshot().state.fences
+    recordFence(spec)
+    expect(getAchievementSnapshot().state.fences).toBe(before + 1)
+
+    const parseSpy = vi.spyOn(JSON, 'parse')
+    const setSpy = vi.spyOn(Storage.prototype, 'setItem')
+    for (let i = 0; i < 50; i++) {
+      recordFence(spec)
+    }
+    expect(parseSpy).not.toHaveBeenCalled()
+    expect(setSpy).not.toHaveBeenCalled()
+    expect(getAchievementSnapshot().state.fences).toBe(before + 1)
+
+    // Clearing localStorage or dispatching storage event invalidates cache cleanly.
+    localStorage.clear()
+    window.dispatchEvent(new StorageEvent('storage', { key: 'dsh.genui.achievements.seen' }))
+    recordFence(spec)
+    expect(getAchievementSnapshot().state.fences).toBe(before + 2)
   })
 })

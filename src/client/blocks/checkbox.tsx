@@ -35,7 +35,7 @@ export function CheckboxNode({ node, onAction, answers }: {
     if (group === undefined || node.checked !== true || hasRecordedGroup) return
     // Model-provided defaults are real initial selections, but never override
     // a restored user choice (including an explicitly empty group).
-    answers?.setMultiAnswer(group, value, true)
+    answers?.setMultiAnswer(group, value, true, { implicit: true })
     // answers is intentionally omitted: the callbacks are stable and a
     // registry update should not re-register the same default.
     // eslint-disable-next-line react-hooks/exhaustive-deps
