@@ -12,6 +12,8 @@ import { DiagramNode } from '../src/client/blocks/diagram/index.tsx'
 import { BarsNode, DonutNode, LineChartNode } from '../src/client/blocks/charts.tsx'
 import { ScheduleNode } from '../src/client/blocks/schedule.tsx'
 import { GanttNode } from '../src/client/blocks/gantt.tsx'
+import { MermaidZoomDialog } from '../src/client/blocks/mermaid-zoom.tsx'
+import { presetOption } from '../src/client/EChartNode.tsx'
 import { t } from '../src/client/i18n/index.ts'
 import type { GenuiSpec } from '../src/client/spec.ts'
 
@@ -282,5 +284,180 @@ describe('Accessible panel splitter and shared ViewportControls', () => {
 
     fireEvent.keyDown(svg, { key: '0' })
     expect(container.textContent).toContain(t('plot.hint'))
+  })
+})
+
+describe('Data visualization ARIA semantics, table cells, Gantt & EChart layout contracts', () => {
+  it('uses role="group" on native chart wrappers and role="graphics-symbol img" on every focusable chart item', () => {
+    const cases: Array<{ name: string; node: JSX.Element }> = [
+      {
+        name: 'vertical bars',
+        node: <BarsNode chart={{ type: 'chart', kind: 'bars', data: [{ label: 'Q1', value: 10 }, { label: 'Q2', value: 20 }] }} />,
+      },
+      {
+        name: 'horizontal bars',
+        node: <BarsNode chart={{ type: 'chart', kind: 'bars', horizontal: true, data: [{ label: 'A', value: 40 }, { label: 'B', value: 60 }] }} />,
+      },
+      {
+        name: 'multi-series horizontal bars',
+        node: (
+          <BarsNode chart={{
+            type: 'chart',
+            kind: 'bars',
+            horizontal: true,
+            data: [],
+            series: [
+              { label: 'S1', data: [{ label: 'Row', value: 10 }] },
+              { label: 'S2', data: [{ label: 'Row', value: 20 }] },
+            ],
+          }} />
+        ),
+      },
+      {
+        name: 'multi-series vertical bars',
+        node: (
+          <BarsNode chart={{
+            type: 'chart',
+            kind: 'bars',
+            data: [],
+            series: [
+              { label: 'S1', data: [{ label: 'Col', value: 10 }] },
+              { label: 'S2', data: [{ label: 'Col', value: 20 }] },
+            ],
+          }} />
+        ),
+      },
+      {
+        name: 'line chart',
+        node: <LineChartNode chart={{ type: 'chart', kind: 'line', data: [{ label: 'Mon', value: 5 }, { label: 'Tue', value: 9 }] }} />,
+      },
+      {
+        name: 'donut chart',
+        node: <DonutNode chart={{ type: 'chart', kind: 'donut', data: [{ label: 'A', value: 30 }, { label: 'B', value: 70 }] }} />,
+      },
+    ]
+
+    for (const c of cases) {
+      const view = render(c.node)
+      const wrapper = view.container.querySelector('[data-genui-chart]')!
+      expect(wrapper.getAttribute('role'), `${c.name} wrapper role`).toBe('group')
+      const items = Array.from(wrapper.querySelectorAll('[data-genui-chart-item]'))
+      expect(items.length, `${c.name} item count`).toBeGreaterThan(0)
+      for (const item of items) {
+        expect(item.getAttribute('role'), `${c.name} item role`).toBe('graphics-symbol img')
+        expect(item.getAttribute('aria-label'), `${c.name} item aria-label`).toBeTruthy()
+      }
+      view.unmount()
+    }
+  })
+
+  it('includes visible progress/done tag in Gantt task bar aria-label and marks boundary ruler ticks', () => {
+    const view = render(
+      <GanttNode
+        node={{
+          type: 'gantt',
+          axis: { start: '2026-11-01', end: '2026-12-02' },
+          rows: [{
+            group: 'Build',
+            items: [
+              { label: 'Core', start: '2026-11-01', end: '2026-11-15', progress: 65 },
+              { label: 'Ship', start: '2026-11-16', end: '2026-12-02', progress: 100 },
+            ],
+          }],
+        }}
+        onAction={undefined}
+      />,
+    )
+    const coreBtn = view.getByRole('button', { name: /Core/ })
+    expect(coreBtn.getAttribute('aria-label')).toContain('65%')
+    const shipBtn = view.getByRole('button', { name: /Ship/ })
+    expect(shipBtn.getAttribute('aria-label')).toContain('✓')
+
+    const ticks = Array.from(view.container.querySelectorAll('[data-edge]'))
+    expect(ticks.map(el => el.getAttribute('data-edge'))).toEqual(['start', 'end'])
+  })
+
+  it('provides CellSpark screen-reader trend summary, separates CellBar track/text, and hides decorative badge glyphs', () => {
+    const spec: GenuiSpec = {
+      items: [{
+        type: 'table',
+        columns: ['Item', 'Trend', 'Progress', 'Status'],
+        types: ['text', 'spark', 'bar', 'badge'],
+        rows: [
+          ['Alpha', '10,25,18,42', '85%', '正常'],
+          ['Beta', '5,2', '100%', '阻塞'],
+          ['Gamma', '7', '0%', '待定'],
+        ],
+      }],
+    }
+    const { container } = render(<GenuiBlock spec={spec} />)
+    const sparkSummaries = Array.from(container.querySelectorAll('[class*="cellSparkWrap"] [class*="visuallyHidden"]'))
+    // 2 multi-point sparklines get trend summaries; 1 single-point sparkline does not
+    expect(sparkSummaries).toHaveLength(2)
+    expect(sparkSummaries[0]!.textContent).toContain('4')
+    expect(sparkSummaries[0]!.textContent).toContain('10')
+    expect(sparkSummaries[0]!.textContent).toContain('42')
+
+    const tracks = container.querySelectorAll('[class*="cellBarTrack"]')
+    const texts = container.querySelectorAll('[class*="cellBarText"]')
+    expect(tracks).toHaveLength(3)
+    expect(texts).toHaveLength(3)
+
+    const decorativeSymbols = container.querySelectorAll('[class*="cellBadge"] [aria-hidden="true"]')
+    expect(decorativeSymbols.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('assigns role="region" to AccordionNode panels, MermaidZoomDialog stage, and Scene3DNode canvas', () => {
+    const acc = render(
+      <GenuiBlock spec={{
+        items: [{
+          type: 'accordion',
+          items: [{ title: 'Details', open: true, items: [{ type: 'text', content: 'Body' }] }],
+        }],
+      }} />,
+    )
+    expect(acc.getByRole('region', { name: 'Details' })).toBeTruthy()
+    acc.unmount()
+
+    const scene = render(
+      <GenuiBlock spec={{
+        items: [{
+          type: 'scene3d',
+          title: 'Cube Demo',
+          meshes: [{ kind: 'box', size: [1, 1, 1] }],
+        }],
+      }} />,
+    )
+    expect(scene.getByRole('region', { name: /Cube Demo/ })).toBeTruthy()
+    scene.unmount()
+
+    const zoom = render(
+      <MermaidZoomDialog open html="<svg><rect width='10' height='10'/></svg>" title="Flowchart" onClose={() => undefined} />,
+    )
+    const stage = zoom.container.querySelector('[data-genui-mermaid-stage]')
+    expect(stage?.getAttribute('role')).toBe('region')
+    expect(stage?.getAttribute('aria-label')).toBe('Flowchart')
+    zoom.unmount()
+  })
+
+  it('enables containLabel on cartesian grids and scroll legends in EChartNode presets', () => {
+    const lineOpt = presetOption({
+      type: 'echart',
+      preset: 'line',
+      series: [
+        { name: 'A', data: [1, 2] },
+        { name: 'B', data: [3, 4] },
+      ],
+      xAxis: ['Q1', 'Q2'],
+    }) as { grid?: { containLabel?: boolean }; legend?: { type?: string } }
+    expect(lineOpt.grid?.containLabel).toBe(true)
+    expect(lineOpt.legend?.type).toBe('scroll')
+
+    const pieOpt = presetOption({
+      type: 'echart',
+      preset: 'pie',
+      data: [{ label: 'X', value: 10 }, { label: 'Y', value: 20 }],
+    }) as { legend?: { type?: string } }
+    expect(pieOpt.legend?.type).toBe('scroll')
   })
 })

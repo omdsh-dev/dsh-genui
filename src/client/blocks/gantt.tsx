@@ -130,11 +130,23 @@ function GanttRuler({ axis, nowPos, defaultNowLabel }: {
             )
           })
         ) : (
-          axis.ticks.map((tick, idx) => (
-            <span key={`t-${tick.value}-${idx}`} className={css.tick} style={{ '--pos': `${tick.pos}%` } as CSSProperties}>
-              {tick.label}
-            </span>
-          ))
+          axis.ticks.map((tick, idx) => {
+            const edge = idx === 0 && tick.pos <= 0.5
+              ? 'start'
+              : idx === axis.ticks.length - 1 && tick.pos >= 99.5
+                ? 'end'
+                : undefined
+            return (
+              <span
+                key={`t-${tick.value}-${idx}`}
+                className={css.tick}
+                data-edge={edge}
+                style={{ '--pos': `${tick.pos}%` } as CSSProperties}
+              >
+                {tick.label}
+              </span>
+            )
+          })
         )}
         {nowPos !== undefined && axis.dayColumns === undefined && (
           <span
@@ -198,6 +210,15 @@ function GanttEventItem({ event, group, axis, onAction }: {
     progress === undefined ? undefined : t('block.gantt.progress', { percent: progress }),
   ].filter(Boolean).join(', ')
 
+  const barAriaLabel = [
+    event.label,
+    barTag,
+    group,
+    timeText,
+    fullDur !== barTag ? fullDur : undefined,
+    progress === undefined ? undefined : t('block.gantt.progress', { percent: progress }),
+  ].filter(Boolean).join(', ')
+
   const style = {
     '--start': `${startPct}%`,
     '--length': `${lengthPct}%`,
@@ -240,7 +261,7 @@ function GanttEventItem({ event, group, axis, onAction }: {
       ) : (
         <button
           {...getReferenceProps({
-            'aria-label': ariaLabel,
+            'aria-label': barAriaLabel,
             'aria-expanded': canSend ? undefined : open,
             onClick: canSend ? () => {
               setOpen(false)

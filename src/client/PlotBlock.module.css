@@ -68,8 +68,10 @@
   overflow-wrap: anywhere;
 }
 .value {
-  flex: 0 0 10ch;
+  flex: 0 0 auto;
+  min-width: 6.5ch;
   font: var(--dsl-g-font-data) var(--dsl-g-font-mono);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--dsw-alias-label-primary);
 }
@@ -96,7 +98,8 @@
   font-family: var(--dsl-g-font-mono);
 }
 
-.surface { cursor: grab; touch-action: pan-y; }
+.surfaceWrap { width: 100%; min-width: 0; }
+.surface { display: block; width: 100%; height: auto; cursor: grab; touch-action: pan-y; }
 .surface:focus-visible { outline: 2px solid var(--dsl-g-accent); outline-offset: 2px; border-radius: 6px; }
 /* The current x-domain only shows when it differs from the initial one, next
    to the way back. Without this, an accidental zoom left the reader with a
@@ -106,6 +109,7 @@
   display: grid;
   align-items: center;
   min-width: 0;
+  min-height: calc(var(--dsl-g-font-meta) * 1.5);
   flex: 1 0 min(136px, 100%);
   overflow-wrap: anywhere;
 }
@@ -138,7 +142,18 @@
 
 .sliders { border-top: 1px solid var(--dsl-g-border); padding-top: var(--dsl-g-gap-sm); display: flex; flex-direction: column; gap: var(--dsl-g-gap-sm); }
 .sliderRow { display: flex; align-items: center; gap: var(--dsl-g-gap-sm); font-size: var(--dsl-g-font-meta); }
-.sliderName { color: var(--dsw-alias-label-secondary); max-width: 38%; min-width: min(26%, 90px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sliderName {
+  display: inline-flex;
+  align-items: baseline;
+  color: var(--dsw-alias-label-secondary);
+  max-width: 44%;
+  min-width: 0;
+  flex: 0 1 auto;
+  white-space: nowrap;
+}
+.sliderSeries { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sliderSep { flex-shrink: 0; white-space: pre; }
+.sliderParam { flex-shrink: 0; white-space: nowrap; color: var(--dsw-alias-label-primary); font-weight: 500; }
 .slider { flex: 1; min-width: 0; accent-color: var(--dsl-g-accent); min-height: var(--a11y-target-min, 24px); border-radius: var(--dsl-g-radius-control); cursor: pointer; }
 .sliderValue { color: var(--dsw-alias-label-primary); font-family: var(--dsl-g-font-mono); min-width: 34px; text-align: right; }
 
@@ -197,19 +212,17 @@
 
 .readout {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 2px 12px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.5;
   font-family: var(--dsl-g-font-mono);
   font-size: var(--dsl-g-font-data);
   color: var(--dsw-alias-label-primary);
-}
-
-/* A fixed SVG viewBox would scale the text below 8px in a message column. */
-@container (max-width: 400px) {
-  .surface .tick { font-size: calc(var(--dsl-g-font-data) * 1.35); }
-}
-@container (max-width: 310px) {
-  .surface .tick { font-size: calc(var(--dsl-g-font-data) * 1.55); }
 }
 
 [data-genui-card] .block { border: 0; background: transparent; padding: 0; }

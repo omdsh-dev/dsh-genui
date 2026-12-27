@@ -156,6 +156,22 @@
   border-inline-start: 1px solid var(--dsl-g-border-strong);
 }
 
+.tick[data-edge='start'] {
+  transform: translate(0, -50%);
+}
+
+.tick[data-edge='start']::after {
+  inset-inline-start: 0;
+}
+
+.tick[data-edge='end'] {
+  transform: translate(-100%, -50%);
+}
+
+.tick[data-edge='end']::after {
+  inset-inline-start: 100%;
+}
+
 .dayLabel {
   position: absolute;
   inset-inline-start: var(--pos);

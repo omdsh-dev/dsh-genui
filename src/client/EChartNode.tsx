@@ -165,11 +165,19 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
   })
 
   const reducedMotion = prefersReducedMotion()
+  const scrollLegend = (bottom = 0): Record<string, unknown> => ({
+    type: 'scroll',
+    bottom,
+    textStyle: { color: t.labelTertiary, fontSize: t.fontData },
+    pageTextStyle: { color: t.labelTertiary, fontSize: t.fontData },
+    pageIconColor: t.labelSecondary,
+    pageIconInactiveColor: t.border,
+  })
   const base = {
     color: colors,
     textStyle: { color: t.labelSecondary, fontFamily: 'inherit', fontSize: t.fontData },
     backgroundColor: 'transparent',
-    grid: { left: 48, right: 16, top: 24, bottom: 32 },
+    grid: { left: 12, right: 16, top: 24, bottom: series !== undefined ? 36 : 16, containLabel: true },
     tooltip: tt({ trigger: 'item' }),
     ...(reducedMotion ? { animation: false } : {}),
   }
@@ -192,7 +200,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
       return {
         ...base,
         tooltip: tt({ trigger: 'item', formatter: '{b}: {c} ({d}%)' }),
-        legend: { bottom: 0, textStyle: { color: t.labelTertiary, fontSize: t.fontData } },
+        legend: scrollLegend(0),
         series: [{
           type: 'pie',
           radius: ['40%', '70%'],
@@ -232,7 +240,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
           data: s.data.map(d => d.value),
           ...optItemStyleColor(s.color, i, series),
         })),
-        legend: series !== undefined ? { bottom: 0, textStyle: { color: t.labelTertiary, fontSize: t.fontData } } : undefined,
+        legend: series !== undefined ? scrollLegend(0) : undefined,
       }
     }
     case 'line': {
@@ -250,7 +258,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
           data: s.data.map(d => d.value),
           ...optItemStyleColor(s.color, i, series),
         })),
-        legend: series !== undefined ? { bottom: 0, textStyle: { color: t.labelTertiary, fontSize: t.fontData } } : undefined,
+        legend: series !== undefined ? scrollLegend(0) : undefined,
       }
     }
     case 'radar': {
@@ -267,7 +275,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
       return {
         ...base,
         tooltip: tt({ trigger: 'item' }),
-        legend: { bottom: 0, textStyle: { color: t.labelTertiary, fontSize: t.fontData } },
+        legend: scrollLegend(0),
         radar: {
           indicator: indicators.map(i => ({ name: i.name, max: Math.ceil(max * 1.1) })),
           splitLine: { lineStyle: { color: t.border } },
@@ -316,7 +324,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
       return {
         ...base,
         tooltip: tt({ trigger: 'item', formatter: '{b}: {c}' }),
-        legend: { bottom: 0, textStyle: { color: t.labelTertiary, fontSize: t.fontData } },
+        legend: scrollLegend(0),
         series: [{
           type: 'funnel',
           left: '8%',
@@ -407,7 +415,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
       return {
         ...base,
         tooltip: tt({ trigger: 'item', position: 'top' }),
-        grid: { left: 64, right: 16, top: 16, bottom: 48 },
+        grid: { left: 12, right: 16, top: 16, bottom: 48, containLabel: true },
         xAxis: { type: 'category', data: cols, splitArea: { show: false }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, axisLine: { lineStyle: { color: t.border } } },
         yAxis: { type: 'category', data: rows.map(r => r.label), splitArea: { show: false }, axisLabel: { color: t.labelTertiary, fontSize: t.fontData }, axisLine: { lineStyle: { color: t.border } } },
         visualMap: { min: 0, max, calculable: true, orient: 'horizontal', left: 'center', bottom: 0, textStyle: { color: t.labelTertiary, fontSize: t.fontData } },
@@ -419,7 +427,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
       return {
         ...base,
         tooltip: tt({ trigger: 'axis' }),
-        grid: { left: 48, right: 20, top: 24, bottom: 56 },
+        grid: { left: 12, right: 20, top: 24, bottom: series !== undefined ? 64 : 56, containLabel: true },
         dataZoom: [
           { type: 'inside', start: 0, end: 45 },
           { type: 'slider', height: 16, bottom: 8, borderColor: t.border, textStyle: { color: t.labelTertiary, fontSize: t.fontData } },
@@ -435,7 +443,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
           data: s2.data.map(d => d.value),
           ...optItemStyleColor(s2.color, i, series),
         })),
-        legend: series !== undefined ? { bottom: 26, textStyle: { color: t.labelTertiary, fontSize: t.fontData } } : undefined,
+        legend: series !== undefined ? scrollLegend(26) : undefined,
       }
     }
     default: {
@@ -452,7 +460,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
           itemStyle: { borderRadius: [4, 4, 2, 2], ...(s.color !== undefined ? { color: s.color } : {}) },
           data: s.data.map(d => d.value),
         })),
-        legend: series !== undefined ? { bottom: 0, textStyle: { color: t.labelTertiary, fontSize: t.fontData } } : undefined,
+        legend: series !== undefined ? scrollLegend(0) : undefined,
       }
     }
   }

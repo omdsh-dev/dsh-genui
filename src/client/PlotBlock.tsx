@@ -9,7 +9,7 @@
  * curve in place. The plot itself supports drag-to-pan and wheel-to-zoom.
  */
 import { renderInline } from './inline.ts'
-import { memo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { compileMathExprProgram, sampleExpr } from './safe-math.ts'
 import './tokens.module.css'
 import css from './PlotBlock.module.css'
@@ -75,13 +75,36 @@ export interface PlotBlockProps {
   title?: string | undefined
 }
 
-const WIDTH = 480
+const DEFAULT_WIDTH = 480
 const HEIGHT = 220
-const PAD_L = 34
+const PAD_L_MIN = 34
 const PAD_R = 10
 const PAD_T = 14
 const PAD_B = 24
 const SAMPLES = 240
+
+/** Measured plot width in CSS pixels (1 SVG unit = 1px) so axis labels keep
+ *  their true pixel size at every container width, matching LineChartNode. */
+function useMeasuredWidth(defaultWidth = DEFAULT_WIDTH): [RefObject<HTMLDivElement>, number] {
+  const ref = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(defaultWidth)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (el === null) return
+    const measure = (): void => {
+      const cs = getComputedStyle(el)
+      const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0)
+      const next = Math.round(el.clientWidth - padX)
+      if (next > 0) setWidth(next)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  return [ref, width]
+}
 
 /** Auto-fit y-range from finite samples with a small margin. */
 function fitY(points: ReadonlyArray<readonly [number, number]>): [number, number] {
@@ -310,14 +333,19 @@ export const PlotBlock = memo(function PlotBlock({
     animParam?.param.loop,
   ])
 
+  const [plotBoxRef, measuredWidth] = useMeasuredWidth(DEFAULT_WIDTH)
+  const width = Math.max(measuredWidth, 220)
   const xMin = view.xMin
   const xMax = view.xMax
   const lo = view.yMin
   const hi = view.yMax
-  const plotW = WIDTH - PAD_L - PAD_R
+  const yTicks = niceTicks(lo, hi)
+  const maxYTickChars = yTicks.reduce((max, tick) => Math.max(max, formatTick(tick).length), 0)
+  const padL = Math.max(PAD_L_MIN, Math.ceil(maxYTickChars * 7.5) + 12)
+  const plotW = Math.max(1, width - padL - PAD_R)
   const plotH = HEIGHT - PAD_T - PAD_B
-  const fromX = (px: number): number => xMin + ((px - PAD_L) / plotW) * (xMax - xMin)
-  const toX = (x: number): number => PAD_L + ((x - xMin) / (xMax - xMin)) * plotW
+  const fromX = (px: number): number => xMin + ((px - padL) / plotW) * (xMax - xMin)
+  const toX = (x: number): number => padL + ((x - xMin) / (xMax - xMin)) * plotW
   const toY = (y: number): number => PAD_T + (1 - (y - lo) / (hi - lo)) * plotH
 
   // Sample with current parameter values, then convert to screen coordinates
@@ -337,15 +365,15 @@ export const PlotBlock = memo(function PlotBlock({
     }
   })
 
-  const xTicks = niceTicks(xMin, xMax)
-  const yTicks = niceTicks(lo, hi)
+  const xTickCount = Math.max(3, Math.min(5, Math.floor(plotW / 64)))
+  const xTicks = niceTicks(xMin, xMax, xTickCount)
   const hasData = sampled.some(p => p.points.length > 1)
   const hasValidRange = Number.isFinite(xMin) && Number.isFinite(xMax) && xMax > xMin && Number.isFinite(hi) && Number.isFinite(lo) && hi > lo
 
   const hoverReadout = (() => {
     if (hoverX === null || !hasData || !hasValidRange || !Number.isFinite(hoverX)) return null
     const cx = toX(hoverX)
-    if (cx < PAD_L - 0.5 || cx > WIDTH - PAD_R + 0.5) return null
+    if (cx < padL - 0.5 || cx > width - PAD_R + 0.5) return null
     const values = sampled.map(({ series: s, paramValues }, i) => {
       const compiled = compileMathExprProgram(s.expr, { vars: paramValues })
       const y = compiled === null ? NaN : compiled.evaluateWithVars(paramValues, hoverX)
@@ -397,8 +425,8 @@ export const PlotBlock = memo(function PlotBlock({
     const rect = e.currentTarget.getBoundingClientRect()
     if (!Number.isFinite(rect.width) || rect.width <= 0) return
     if (d === null) {
-      const svgX = ((e.clientX - rect.left) / rect.width) * WIDTH
-      if (svgX >= PAD_L && svgX <= WIDTH - PAD_R) {
+      const svgX = ((e.clientX - rect.left) / rect.width) * width
+      if (svgX >= padL && svgX <= width - PAD_R) {
         setHoverX(fromX(svgX))
       } else {
         setHoverX(null)
@@ -413,7 +441,7 @@ export const PlotBlock = memo(function PlotBlock({
     // units. Use the SVG surface (not the event's curve/tick target) so
     // responsive plots track the pointer at both wide and narrow widths.
     const span = d.xMax - d.xMin
-    const dx = (((d.startX - e.clientX) * WIDTH / rect.width) / plotW) * span
+    const dx = (((d.startX - e.clientX) * width / rect.width) / plotW) * span
     userMovedViewRef.current = true
     setView(prev => ({ xMin: d.xMin + dx, xMax: d.xMax + dx, yMin: prev.yMin, yMax: prev.yMax }))
   }
@@ -444,7 +472,7 @@ export const PlotBlock = memo(function PlotBlock({
       const factor = e.deltaY > 0 ? 1.15 : 1 / 1.15
       const next = span * factor
       const rect = el.getBoundingClientRect()
-      const cx = fromX(((e.clientX - rect.left) / rect.width) * WIDTH)
+      const cx = fromX(((e.clientX - rect.left) / rect.width) * width)
       const left = cx - ((cx - xMin) / span) * next
       userMovedViewRef.current = true
       setView(prev => ({ xMin: left, xMax: left + next, yMin: prev.yMin, yMax: prev.yMax }))
@@ -492,12 +520,12 @@ export const PlotBlock = memo(function PlotBlock({
   const domainText = `x ∈ [${formatTick(xMin)}, ${formatTick(xMax)}]`
 
   return (
-    <div className={css.block} data-genui-plot>
+    <div ref={plotBoxRef} className={css.block} data-genui-plot>
       {title !== undefined && <div className={css.title}>{renderInline(title)}</div>}
       {hasData && hasValidRange ? (
         <svg
           width="100%"
-          viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+          viewBox={`0 0 ${width} ${HEIGHT}`}
           role="img"
           tabIndex={0}
           aria-label={title ?? 'function plot'}
@@ -514,8 +542,8 @@ export const PlotBlock = memo(function PlotBlock({
           {/* y grid */}
           {yTicks.map(t => (
             <g key={`y${t}`}>
-              <line x1={PAD_L} x2={WIDTH - PAD_R} y1={toY(t)} y2={toY(t)} className={css.gridLine} />
-              <text x={PAD_L - 6} y={toY(t) + 4} className={css.tick} textAnchor="end">{formatTick(t)}</text>
+              <line x1={padL} x2={width - PAD_R} y1={toY(t)} y2={toY(t)} className={css.gridLine} />
+              <text x={padL - 6} y={toY(t) + 4} className={css.tick} textAnchor="end">{formatTick(t)}</text>
             </g>
           ))}
           {/* x grid */}
@@ -526,11 +554,11 @@ export const PlotBlock = memo(function PlotBlock({
             </g>
           ))}
           {/* axes */}
-          <line x1={PAD_L} x2={WIDTH - PAD_R} y1={HEIGHT - PAD_B} y2={HEIGHT - PAD_B} className={css.axis} />
-          <line x1={PAD_L} x2={PAD_L} y1={PAD_T} y2={HEIGHT - PAD_B} className={css.axis} />
+          <line x1={padL} x2={width - PAD_R} y1={HEIGHT - PAD_B} y2={HEIGHT - PAD_B} className={css.axis} />
+          <line x1={padL} x2={padL} y1={PAD_T} y2={HEIGHT - PAD_B} className={css.axis} />
           {/* Explicit y limits can put sampled points beyond the axes. */}
           <defs>
-            <clipPath id={clipId}><rect x={PAD_L} y={PAD_T} width={plotW} height={plotH} /></clipPath>
+            <clipPath id={clipId}><rect x={padL} y={PAD_T} width={plotW} height={plotH} /></clipPath>
           </defs>
           <g clipPath={`url(#${clipId})`}>
             {sampled.map(({ series: s, points }, i) => renderSeries(s, i, points))}
@@ -639,9 +667,14 @@ export const PlotBlock = memo(function PlotBlock({
             if (p === null || p === undefined) return null
             const key = `${si}:${p.name}`
             const value = params[key] ?? p.value
+            const seriesName = s.label ?? s.expr
             return (
               <label key={key} className={css.sliderRow}>
-                <span className={css.sliderName}>{s.label ?? s.expr} · {p.name}</span>
+                <span className={css.sliderName} title={`${seriesName} · ${p.name}`}>
+                  <span className={css.sliderSeries}>{seriesName}</span>
+                  <span className={css.sliderSep} aria-hidden="true"> · </span>
+                  <span className={css.sliderParam}>{p.name}</span>
+                </span>
                 <input
                   type="range"
                   className={css.slider}

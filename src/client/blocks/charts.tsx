@@ -159,6 +159,7 @@ function badgeTone(value: unknown): 'success' | 'warn' | 'danger' | null {
 /** `types: ["spark"]` cell: comma/space separated numbers drawn as a micro
  *  trend line (area wash + end dot, same geometry as stat.spark). */
 function CellSpark({ cell }: { cell: TableCell }) {
+  useT()
   const display = tableCellText(cell)
   const values = display.split(/[\s,;]+/).map(Number).filter(Number.isFinite)
   if (values.length < 2) return <>{renderInline(display, false)}</>
@@ -173,12 +174,22 @@ function CellSpark({ cell }: { cell: TableCell }) {
   const points = coords.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(' ')
   const last = coords[coords.length - 1]!
   const area = `M ${pad},${H - pad} L ${points.split(' ').join(' L ')} L ${last[0].toFixed(1)},${H - pad} Z`
+  const summary = tr('block.table.sparkSummary', {
+    count: values.length,
+    first: formatTick(values[0]!),
+    last: formatTick(values[values.length - 1]!),
+    min: formatTick(min),
+    max: formatTick(max),
+  })
   return (
-    <svg className={css.cellSpark} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
-      <path d={area} fill="var(--dsl-g-accent)" opacity="0.14" />
-      <polyline points={points} fill="none" stroke="var(--dsl-g-accent)" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-      <path d={`M ${last[0].toFixed(1)} ${last[1].toFixed(1)} L ${last[0].toFixed(1)} ${last[1].toFixed(1)}`} stroke="var(--dsl-g-accent)" strokeWidth={4} strokeLinecap="round" vectorEffect="non-scaling-stroke" fill="none" />
-    </svg>
+    <span className={css.cellSparkWrap}>
+      <svg className={css.cellSpark} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
+        <path d={area} fill="var(--dsl-g-accent)" opacity="0.14" />
+        <polyline points={points} fill="none" stroke="var(--dsl-g-accent)" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+        <path d={`M ${last[0].toFixed(1)} ${last[1].toFixed(1)} L ${last[0].toFixed(1)} ${last[1].toFixed(1)}`} stroke="var(--dsl-g-accent)" strokeWidth={4} strokeLinecap="round" vectorEffect="non-scaling-stroke" fill="none" />
+      </svg>
+      <span className={css.visuallyHidden}>{summary}</span>
+    </span>
   )
 }
 
@@ -235,13 +246,15 @@ function TableExportChips({ columns, rows }: { columns: string[]; rows: Array<Ar
   )
 }
 
-/** `types: ["bar"]` cell: an inline 0-100 track with the value printed on it. */
+/** `types: ["bar"]` cell: an inline 0-100 track with a separated tabular value. */
 function CellBar({ cell }: { cell: TableCell }) {
   const n = parseSortableNumber(cell)
   const pct = Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0
   return (
     <span className={css.cellBar}>
-      <span className={css.cellBarFill} style={{ width: `${pct}%` }} />
+      <span className={css.cellBarTrack} aria-hidden="true">
+        <span className={css.cellBarFill} style={{ width: `${pct}%` }} />
+      </span>
       <span className={css.cellBarText}>{renderInline(tableCellText(cell), false)}</span>
     </span>
   )
@@ -409,9 +422,17 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
           .join(' ') || undefined}
       >
         {type === 'badge'
-          ? <span className={[css.cellBadge, pillTone === null ? undefined : css[pillTone]]
+          ? (
+            <span className={[css.cellBadge, pillTone === null ? undefined : css[pillTone]]
               .filter(part => part !== undefined)
-              .join(' ')}>{renderInline(tableCellText(cell), true)}</span>
+              .join(' ')}
+            >
+              {pillTone === 'success' && <span className={css.cellBadgeDot} aria-hidden="true" />}
+              {pillTone === 'warn' && <span className={css.cellBadgeIcon} aria-hidden="true">▲</span>}
+              {pillTone === 'danger' && <span className={css.cellBadgeIcon} aria-hidden="true">✕</span>}
+              <span>{renderInline(tableCellText(cell), true)}</span>
+            </span>
+          )
           : type === 'bar'
             ? <CellBar cell={cell} />
             : type === 'spark'
@@ -458,7 +479,7 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
                   <button type="button" className={css.thSort} onClick={() => clickHeader(i)}>
                     <span className={css.thSortLabel}>{renderInline(c, false)}</span>
                     {sort !== null && sort.col === i
-                      ? <span className={css.thSortMark} aria-hidden>{sort.dir === 1 ? ' ▲' : ' ▼'}</span>
+                      ? <span className={css.thSortMark} aria-hidden="true">{sort.dir === 1 ? '▲' : '▼'}</span>
                       : (
                         <svg className={css.thSortIdle} width="8" height="10" viewBox="0 0 8 10" aria-hidden="true" focusable="false">
                           <path d="M4 1L7 4H1L4 1Z" fill="currentColor" />
@@ -886,7 +907,7 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
       )
       : null
     return (
-      <div className={css.chart} data-genui-chart="bars" role="img" aria-label={hSummary} aria-describedby={summaryId} onMouseLeave={hide}>
+      <div className={css.chart} data-genui-chart="bars" role="group" aria-label={hSummary} aria-describedby={summaryId} onMouseLeave={hide}>
         <div className={css.hbars}>
           {labels.map((label, i) => (
             <div key={i} className={css.hbarRow}>
@@ -906,6 +927,7 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
                           <div
                             key={si}
                             id={itemId(idx)}
+                            role="graphics-symbol img"
                             tabIndex={roving.getTabIndex(idx)}
                             className={css.hbarSeg}
                             data-genui-chart-item=""
@@ -931,6 +953,7 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
                       <div key={si} className={css.hbarTrack}>
                         <div
                           id={itemId(idx)}
+                          role="graphics-symbol img"
                           tabIndex={roving.getTabIndex(idx)}
                           className={css.hbarFill}
                           data-genui-chart-item=""
@@ -972,7 +995,7 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
   const zero = pct(0)
   const summary = tr('block.chart.barsSummary', { count: labels.length, max: formatTick(Math.max(...flat, 0)) })
   return (
-    <div className={css.chart} data-genui-chart="bars" role="img" aria-label={summary} aria-describedby={summaryId} onMouseLeave={hide}>
+    <div className={css.chart} data-genui-chart="bars" role="group" aria-label={summary} aria-describedby={summaryId} onMouseLeave={hide}>
       <ChartTip tip={tip} />
       <div className={css.chartBody}>
         <YAxis ticks={ticks} lo={lo} span={span} />
@@ -1003,6 +1026,7 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
                           <div
                             key={si}
                             id={itemId(idx)}
+                            role="graphics-symbol img"
                             tabIndex={roving.getTabIndex(idx)}
                             className={css.stackSeg}
                             data-genui-chart-item=""
@@ -1035,6 +1059,7 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
                           {showValues && <span className={css.groupValue}>{String(value)}</span>}
                           <div
                             id={itemId(idx)}
+                            role="graphics-symbol img"
                             tabIndex={roving.getTabIndex(idx)}
                             className={css.groupedFill}
                             data-genui-chart-item=""
@@ -1067,6 +1092,7 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
                       )}
                       <div
                         id={itemId(idx)}
+                        role="graphics-symbol img"
                         tabIndex={roving.getTabIndex(idx)}
                         className={css.barFill}
                         data-genui-chart-item=""
@@ -1203,7 +1229,7 @@ export const LineChartNode = memo(function LineChartNode({ chart }: { chart: Gen
   })), [labels, multi, grouped, seriesValues])
   let dotIdx = 0
   return (
-    <div className={css.lineChart} data-genui-chart="line" data-genui-line ref={ref} role="img" aria-label={summary} aria-describedby={summaryId} onMouseLeave={handleLeave}>
+    <div className={css.lineChart} data-genui-chart="line" data-genui-line ref={ref} role="group" aria-label={summary} aria-describedby={summaryId} onMouseLeave={handleLeave}>
       <ChartTip tip={tip} />
       <svg width="100%" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
         <defs>
@@ -1254,6 +1280,7 @@ export const LineChartNode = memo(function LineChartNode({ chart }: { chart: Gen
             <circle
               key={`${si}-${i}`}
               id={dotId(idx)}
+              role="graphics-symbol img"
               tabIndex={roving.getTabIndex(idx)}
               cx={x(i)}
               cy={y(v)}
@@ -1326,7 +1353,7 @@ export const DonutNode = memo(function DonutNode({ chart }: { chart: GenuiChart 
     value: `${String(d.value)} (${(d.v / total * 100).toFixed(1)}%)`,
   })), [clamped, total])
   return (
-    <div className={css.donut} data-genui-chart="donut" data-genui-donut role="img" aria-label={summary} aria-describedby={summaryId} onMouseLeave={hide}>
+    <div className={css.donut} data-genui-chart="donut" data-genui-donut role="group" aria-label={summary} aria-describedby={summaryId} onMouseLeave={hide}>
       <ChartTip tip={tip} />
       <svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`}>
         <circle cx={SIZE / 2} cy={SIZE / 2} r={R} fill="none" strokeWidth={STROKE} className={css.donutTrack} />
@@ -1338,6 +1365,7 @@ export const DonutNode = memo(function DonutNode({ chart }: { chart: GenuiChart 
             <circle
               key={i}
               id={sliceId(i)}
+              role="graphics-symbol img"
               tabIndex={roving.getTabIndex(i)}
               cx={SIZE / 2}
               cy={SIZE / 2}

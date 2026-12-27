@@ -941,12 +941,27 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   transition: color var(--dsl-g-dur-fast);
 }
 .thSortLabel { min-width: 0; }
-.table th.thNum .thSort { justify-content: flex-end; text-align: right; width: 100%; }
+.table th.thNum .thSort {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+  text-align: right;
+  width: 100%;
+  padding-right: 0;
+}
+.table th.thNum .thSortLabel { white-space: nowrap; }
 .thSort:hover { color: var(--dsw-alias-label-primary); }
 /* The ACTIVE sort column stays at full contrast — the sort direction mark
    alone is too faint to read which header owns the order. */
 .table th[aria-sort]:not([aria-sort="none"]) .thSort { color: var(--dsw-alias-label-primary); }
-.thSortMark { color: var(--dsl-g-accent); flex-shrink: 0; }
+.thSortMark {
+  color: var(--dsl-g-accent);
+  flex-shrink: 0;
+  display: inline-block;
+  width: 8px;
+  text-align: center;
+  font-size: 0.78em;
+  line-height: 1;
+}
 .thSortIdle {
   flex-shrink: 0;
   opacity: 0.32;
@@ -995,7 +1010,11 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   background: var(--dsw-alias-border-l1, rgba(255, 255, 255, 0.06));
   pointer-events: none;
 }
-.chartLabels { display: flex; gap: var(--dsl-g-gap-sm); }
+.chartLabels {
+  display: flex;
+  gap: var(--dsl-g-gap-sm);
+  padding-inline-start: 48px;
+}
 .chartLabels > span { flex: 1; min-width: 0; }
 .chartLegend {
   display: flex;
@@ -1413,13 +1432,14 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 .track { position: relative; overflow: visible; }
 .targetMark {
   position: absolute;
-  top: -3px;
-  bottom: -3px;
+  top: -4px;
+  bottom: -4px;
   width: 2px;
   margin-left: -1px;
   border-radius: 1px;
   background: var(--dsw-alias-label-primary);
-  opacity: 0.6;
+  box-shadow: 0 0 0 1px var(--dsl-g-canvas);
+  z-index: 1;
 }
 
 /* Live-filter feedback: how many rows survived the bound control. */
@@ -1643,6 +1663,7 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
 .hbarSeg { height: 100%; }
 .hbarTrack {
   display: flex;
+  gap: 2px;
   height: 14px;
   border-radius: var(--dsl-g-radius-sm);
   background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
@@ -1664,37 +1685,70 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   color: var(--dsw-alias-label-primary);
   font-variant-numeric: tabular-nums;
 }
+@container (max-width: 400px) {
+  .hbarRow { gap: var(--dsl-g-gap-sm); }
+  .hbarLabel { width: 72px; }
+  .hbarValue { width: 46px; }
+}
+@media (max-width: 440px) {
+  .hbarRow { gap: var(--dsl-g-gap-sm); }
+  .hbarLabel { width: 72px; }
+  .hbarValue { width: 46px; }
+}
 
 /* ---------- table cell types (types: ["bar"|"badge"|...]) ---------- */
 
-/* Same tone system as the standalone `badge` node (see .badge.success above):
-   the cell resolves a state keyword in charts.tsx and gets the matching wash,
-   so a 状态 column finally encodes state. Unknown labels stay accent. */
+/* State hierarchy: normal (`success`) recedes without pill chrome; warning and
+   danger stand out via semantic `--dsl-g-ink-*` tokens + dual-coded symbols;
+   unknown labels keep a restrained accent pill. */
 .cellBadge {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 1px 8px;
   border-radius: var(--dsl-g-radius-pill);
   background: color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint), transparent);
-  color: var(--dsw-alias-label-primary);
+  color: var(--dsl-g-ink-accent);
   border: 1px solid color-mix(in srgb, var(--dsl-g-accent) 30%, transparent);
   font-size: var(--dsl-g-font-meta);
-  font-weight: 600;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.cellBadgeDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+.cellBadgeIcon {
+  font-size: 0.75em;
+  line-height: 1;
+  flex-shrink: 0;
+  user-select: none;
 }
 .cellBadge.success {
-  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #3ecf8e) var(--dsl-g-tint), transparent);
-  color: var(--dsw-alias-state-success-secondary, #7fe3b4);
-  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, #3ecf8e) 30%, transparent);
+  padding: 1px 0;
+  background: transparent;
+  color: var(--dsl-g-ink-success);
+  border-color: transparent;
+  font-weight: 500;
 }
 .cellBadge.warn {
   background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #f5b83d) var(--dsl-g-tint), transparent);
-  color: var(--dsw-alias-state-warn-secondary, #f7cf7d);
+  color: var(--dsl-g-ink-warn);
   border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #f5b83d) 30%, transparent);
+  font-weight: 600;
 }
 .cellBadge.danger {
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #ff6b6b) var(--dsl-g-tint), transparent);
-  color: var(--dsw-alias-state-error-primary, #ff9d9d);
+  color: var(--dsl-g-ink-danger);
   border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #ff6b6b) 30%, transparent);
+  font-weight: 650;
 }
+.cellSparkWrap { position: relative; display: inline-flex; align-items: center; }
 .cellSpark { display: block; width: 88px; height: 22px; overflow: visible; }
 .cellRing { display: inline-flex; align-items: center; gap: 6px; }
 .cellRingText {
@@ -1712,29 +1766,37 @@ img.mediaPlayer { aspect-ratio: 16 / 9; object-fit: cover; background: var(--dsl
   font-variant-numeric: tabular-nums;
 }
 .cellBar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 112px;
+  width: 100%;
+}
+.cellBarTrack {
   position: relative;
-  display: block;
-  min-width: 104px;
-  height: 18px;
-  border-radius: var(--dsl-g-radius-sm);
-  background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
+  flex: 1 1 64px;
+  min-width: 56px;
+  height: 8px;
+  border-radius: var(--dsl-g-radius-pill);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
   overflow: hidden;
 }
 .cellBarFill {
   position: absolute;
   inset: 0 auto 0 0;
-  border-radius: var(--dsl-g-radius-sm);
-  background: color-mix(in srgb, var(--dsl-g-accent) 72%, transparent);
+  border-radius: var(--dsl-g-radius-pill);
+  background: color-mix(in srgb, var(--dsl-g-accent) 82%, transparent);
 }
 .cellBarText {
-  position: relative;
-  display: block;
+  flex: 0 0 auto;
+  min-width: 3.2ch;
   text-align: right;
-  padding: 0 6px;
   font-family: var(--dsl-g-font-mono);
   font-size: var(--dsl-g-font-data);
-  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
   color: var(--dsw-alias-label-primary);
+  white-space: nowrap;
 }
 
 /* ---------- radio / switch / textarea ---------- */
@@ -2428,17 +2490,17 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
 @supports (-webkit-touch-callout: none) {
   .block { container-type: normal; }
   .reveal { animation: none; }
-  /* 最后一道兜底：不再依赖横向滚动层，避免 iOS WebKit 对滚动容器的
-     合成层整块不绘制；窄表按容器宽度铺开，长文本换行显示。 */
+  /* 窄屏保留受控横向滚动（参照 gantt .viewport），避免 table-layout: fixed
+     将 cellSpark / cellBar 等内嵌数据列挤爆；长文本表仍由 .tableWrapProse 负责换行。 */
   @media (max-width: 760px) {
-    .tableWrap { overflow-x: visible; }
-    .table { width: 100%; min-width: 0; table-layout: fixed; font-size: var(--dsl-g-font-data); }
+    .tableWrap {
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+    }
+    .table { font-size: var(--dsl-g-font-data); }
     .table th, .table td {
-      white-space: normal;
-      overflow-wrap: anywhere;
-      word-break: normal;
-      padding-left: 6px;
-      padding-right: 6px;
+      padding-left: 8px;
+      padding-right: 8px;
     }
   }
 }
@@ -2447,14 +2509,14 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
 @media (max-width: 760px) and (hover: none) and (pointer: coarse) {
   .block { container-type: normal; }
   .reveal { animation: none; }
-  .tableWrap { overflow-x: visible; }
-  .table { width: 100%; min-width: 0; table-layout: fixed; font-size: var(--dsl-g-font-data); }
+  .tableWrap {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+  .table { font-size: var(--dsl-g-font-data); }
   .table th, .table td {
-    white-space: normal;
-    overflow-wrap: anywhere;
-    word-break: normal;
-    padding-left: 6px;
-    padding-right: 6px;
+    padding-left: 8px;
+    padding-right: 8px;
   }
 }
 /* 原 @container (max-width:560px) 的等价兜底：容器查询在窄屏已被关掉。 */
