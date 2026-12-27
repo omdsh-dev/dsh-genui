@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { fromMarkdown } from 'mdast-util-from-markdown'
 import type { AssistantBlock, ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import { hostFenceIndexOf } from '../src/client/dom-fence.tsx'
 import { sourceFencesOf, sourceFencesOfAssistant, sourceLanguageAt } from '../src/client/source-fence.ts'
@@ -143,5 +144,85 @@ describe('sourceFencesOf language normalization', () => {
       { lang: 'ts', value: 'a()', openingLineComplete: true },
       { lang: null, value: 'plain', openingLineComplete: true },
     ])
+  })
+})
+
+describe('sourceFencesOf CommonMark edge cases & mdast differential parity', () => {
+  interface MdastNode {
+    type: string
+    lang?: string | null
+    value?: string
+    children?: MdastNode[]
+    position?: { start: { offset?: number } }
+  }
+
+  function referenceSourceFencesOf(markdown: string) {
+    const out: Array<{ lang: string | null; value: string; openingLineComplete: boolean }> = []
+    const visit = (node: MdastNode): void => {
+      if (node.type === 'code') {
+        const offset = node.position?.start.offset
+        const nl = offset === undefined ? -1 : markdown.indexOf('\n', offset)
+        const rawLang = node.lang ?? null
+        out.push({
+          lang: rawLang === null ? null : normalizeFenceLanguage(rawLang),
+          value: node.value ?? '',
+          openingLineComplete: nl >= 0,
+        })
+      }
+      for (const child of node.children ?? []) visit(child)
+    }
+    visit(fromMarkdown(markdown) as unknown as MdastNode)
+    return out
+  }
+
+  it('respects 0-3 space fence indentation vs 4-space indented code blocks', () => {
+    expect(sourceFencesOf('   ```ts\n   const a = 1\n     const b = 2\n   ```')).toEqual([
+      { lang: 'ts', value: 'const a = 1\n  const b = 2', openingLineComplete: true },
+    ])
+    expect(sourceFencesOf('    ```ts\n    not a fence\n    ```')).toEqual([
+      { lang: null, value: '```ts\nnot a fence\n```', openingLineComplete: true },
+    ])
+  })
+
+  it('rejects backtick info strings containing backticks per CommonMark', () => {
+    expect(sourceFencesOf('```foo`bar\nnot a fence\n```')).toEqual([
+      { lang: null, value: '', openingLineComplete: false },
+    ])
+  })
+
+  it('handles nested fences of different lengths, empty bodies, and blockquote interruption', () => {
+    expect(sourceFencesOf('````md\n```ts\nx\n```\n````')).toEqual([
+      { lang: 'md', value: '```ts\nx\n```', openingLineComplete: true },
+    ])
+    expect(sourceFencesOf('```dsh-ui\n```')).toEqual([
+      { lang: 'dsh-ui', value: '', openingLineComplete: true },
+    ])
+    expect(sourceFencesOf('> ```dsh-ui\n> {"items":[]}\noutside paragraph')).toEqual([
+      { lang: 'dsh-ui', value: '{"items":[]}', openingLineComplete: true },
+    ])
+  })
+
+  it('matches mdast-util-from-markdown across diverse Markdown documents', () => {
+    const samples = [
+      'before `inline` text\n\n```dsh-ui\n{"items":[]}\n```\n\nafter',
+      '```dsh-ui title=demo meta=1\n{"items":[{"type":"text","content":"ok"}]}\n```',
+      '~~~dsh-ui\n{"items":[{"type":"stat","label":"k","value":"1"}]}\n~~~',
+      '````dsh-ui\n{"items":[{"type":"code","code":"```js\\n1\\n```"}]}\n````',
+      '```dsh-ui\r\n{"items":[]}\r\n```\r\n',
+      '```dsh-ui\n{"items":[{',
+      '```dsh-ui',
+      '> ```foobar\n> nested\n> ```',
+      '> > ```ts\n> > deep\n> > ```\n> outside',
+      '- item\n\n  ```dsh-ui\n  {"items":[]}\n  ```\n\n- next',
+      '1. first\n   ```ts\n   const x = 1\n   ```',
+      'Paragraph\n\n    indented()\n    code()\n\nAfter',
+      'Paragraph without blank\n    not indented code\n\n```js\nok()\n```',
+      '```dsh-ui>\n{"items":[]}\n```',
+      '```ts\n```',
+      '~~~foo`bar\nok\n~~~',
+    ]
+    for (const sample of samples) {
+      expect(sourceFencesOf(sample), `sample:\n${sample}`).toEqual(referenceSourceFencesOf(sample))
+    }
   })
 })

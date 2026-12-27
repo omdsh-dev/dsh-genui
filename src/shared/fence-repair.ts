@@ -29,6 +29,8 @@ export interface FenceJsonRepair {
   repairs: number
   /** Original content outside the adopted JSON root. Never silently discard it. */
   unconsumedText?: string
+  /** True only when tier-2 appended missing closing quotes or brackets at EOF. */
+  readonly completedTail?: boolean
 }
 
 /** Diagnose a component pasted after the root without ever dropping or executing that suffix. */
@@ -122,6 +124,7 @@ type RepairScan = {
   choices: number[]
   unfinishedString: boolean
   invalidValue: boolean
+  completedTail: boolean
 }
 
 function isJsonSpace(ch: string | undefined): boolean {
@@ -364,11 +367,12 @@ function scanFenceCandidate(raw: string, complete: boolean, contentQuotes: Reado
     out += ch
   }
   const unfinishedString = inString
+  let completedTail = false
   if (complete) {
-    if (inString) { out += '"'; repairs++ }
-    while (scopes.length > 0) { out += scopes.pop()!.closer; repairs++ }
+    if (inString) { out += '"'; repairs++; completedTail = true }
+    while (scopes.length > 0) { out += scopes.pop()!.closer; repairs++; completedTail = true }
   }
-  return { text: out, repairs, rootEnd, rawRootEnd, choices, unfinishedString, invalidValue }
+  return { text: out, repairs, rootEnd, rawRootEnd, choices, unfinishedString, invalidValue, completedTail }
 }
 
 /** Find an authoritative, already-valid object/array prefix without repair. */
@@ -424,7 +428,9 @@ function scanFenceJson(raw: string, complete: boolean): FenceJsonRepair | null {
     if (scanned.repairs > 0 && !(forced.length > 0 && scanned.unfinishedString)) {
       try {
         JSON.parse(scanned.text)
-        return { text: scanned.text, repairs: scanned.repairs }
+        return scanned.completedTail
+          ? { text: scanned.text, repairs: scanned.repairs, completedTail: true }
+          : { text: scanned.text, repairs: scanned.repairs }
       } catch { /* try a different bounded quote interpretation */ }
     }
     // Validate possible prefixes now, but do not adopt one until all whole-
@@ -452,8 +458,9 @@ function scanFenceJson(raw: string, complete: boolean): FenceJsonRepair | null {
   return null
 }
 
-function repairedPrefix(text: string, repairs: number, remainder: string): FenceJsonRepair {
-  return remainder.trim() === '' ? { text, repairs } : { text, repairs, unconsumedText: remainder }
+function repairedPrefix(text: string, repairs: number, remainder: string, completedTail?: boolean): FenceJsonRepair {
+  const base: FenceJsonRepair = completedTail ? { text, repairs, completedTail: true } : { text, repairs }
+  return remainder.trim() === '' ? base : { ...base, unconsumedText: remainder }
 }
 
 /**
@@ -773,7 +780,7 @@ export function completeFenceJson(raw: string): FenceJsonRepair | null {
     // possible; otherwise retain the whole original input for a safe fallback.
     const remainder = scanned.unconsumedText
     return repairedPrefix(scanned.text, scanned.repairs + shaped.repairs,
-      remainder === undefined ? '' : raw.endsWith(remainder) ? remainder : raw)
+      remainder === undefined ? '' : raw.endsWith(remainder) ? remainder : raw, scanned.completedTail)
   }
   return scanFenceJson(raw, true)
 }

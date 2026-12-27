@@ -753,31 +753,6 @@ function rowOf(block: Element): Element {
   return block.closest('[data-chat-anchor-key]') ?? block.closest(FLOW_ROW) ?? block
 }
 
-/** Return a stable one-based ordinal among GenUI fences in this row (including streaming fences). */
-function fenceIndexOf(row: Element, block: Element, sourceLanguage: (block: Element) => string | null | undefined, documentIndex: (block: Element) => number): number {
-  if (row.getAttribute('data-chat-anchor-key') === null) return documentIndex(block)
-  if (!row.matches(ASSISTANT_FLOW_ROW)) {
-    let fallbackIndex = 0
-    for (const candidate of findFenceCandidates(row)) {
-      const language = resolveFenceLanguage(candidate, sourceLanguage)
-      if (language !== 'dsh-ui' && !(language === undefined && isSettled(candidate) && isGenericGenuiFence(candidate, rawOf(candidate)))) continue
-      fallbackIndex += 1
-      if (candidate === block) return fallbackIndex
-    }
-    return fallbackIndex + 1
-  }
-  let index = 0
-  for (const candidate of findFenceCandidates(row)) {
-    if (candidate.closest(ASSISTANT_FLOW_ROW) !== row) continue
-    if (candidate.closest('[data-chat-group-part="reasoning"]') !== null) continue
-    const language = resolveFenceLanguage(candidate, sourceLanguage)
-    if (language !== 'dsh-ui' && !(language === undefined && isSettled(candidate) && isGenericGenuiFence(candidate, rawOf(candidate)))) continue
-    index += 1
-    if (candidate === block) return index
-  }
-  return index + 1
-}
-
 /** Return outer host Markdown code surfaces in one assistant row's DOM order. */
 function hostFenceBlocksOf(row: Element): HTMLElement[] {
   return codeBlockSurfaces(row).filter(candidate => {
@@ -1050,12 +1025,66 @@ export function installDomFenceRenderer(
   let documentOrdinalsDirty = true
   let documentFenceCount = 0
   let documentRows: Map<Element, number> | undefined
+  interface RowFenceCacheEntry {
+    ordinals: Map<Element, number>
+    count: number
+    version: number
+  }
+  let rowFenceCache = new WeakMap<Element, RowFenceCacheEntry>()
+  let rowOrdinalsVersion = 0
+  let hasRowFenceCache = false
   let nextMountId = 0
+
+  function markOrdinalsDirty(): void {
+    documentOrdinalsDirty = true
+    rowOrdinalsVersion += 1
+  }
 
   function invalidateDocumentTopology(): void {
     documentFences = undefined
     documentOrdinalsDirty = true
     documentRows = undefined
+    if (hasRowFenceCache) {
+      rowFenceCache = new WeakMap()
+      hasRowFenceCache = false
+    }
+    rowOrdinalsVersion += 1
+  }
+
+  function isCachedFence(element: Element): boolean {
+    if (documentFences?.has(element) === true) return true
+    if (!hasRowFenceCache) return false
+    return rowFenceCache.get(rowOf(element))?.ordinals.has(element) === true
+  }
+
+  function rowFenceIndex(row: Element, block: Element): number {
+    let entry = rowFenceCache.get(row)
+    if (entry === undefined) {
+      const isAssistantRow = row.matches(ASSISTANT_FLOW_ROW)
+      const ordinals = new Map<Element, number>()
+      for (const candidate of findFenceCandidates(row)) {
+        if (isAssistantRow) {
+          if (candidate.closest(ASSISTANT_FLOW_ROW) !== row) continue
+          if (candidate.closest('[data-chat-group-part="reasoning"]') !== null) continue
+        }
+        ordinals.set(candidate, 0)
+      }
+      entry = { ordinals, count: 0, version: -1 }
+      rowFenceCache.set(row, entry)
+      hasRowFenceCache = true
+    }
+    if (entry.version !== rowOrdinalsVersion) {
+      let count = 0
+      for (const candidate of entry.ordinals.keys()) {
+        const language = resolveFenceLanguage(candidate, sourceLanguages.get)
+        const eligible = language === 'dsh-ui'
+          || (language === undefined && isSettled(candidate) && isGenericGenuiFence(candidate, rawOf(candidate)))
+        entry.ordinals.set(candidate, eligible ? ++count : 0)
+      }
+      entry.count = count
+      entry.version = rowOrdinalsVersion
+    }
+    return entry.ordinals.get(block) || entry.count + 1
   }
 
   function isNativeCoveredCodeBlock(block: Element): boolean {
@@ -1091,12 +1120,12 @@ export function installDomFenceRenderer(
    * Plugin commits, syntax-highlighting spans and ordinary reader-word spans
    * do not add host fences/rows. Unknown-class surfaces remain covered by pre. */
   function invalidateDocumentMutation(record: MutationRecord): void {
-    if (documentFences === undefined && documentRows === undefined) return
+    if (documentFences === undefined && documentRows === undefined && !hasRowFenceCache) return
     const element = record.target instanceof Element ? record.target : record.target.parentElement
     if (element === null) return
     if (record.type === 'attributes') {
-      if (record.attributeName === 'data-streaming') documentOrdinalsDirty = true
-      else if (record.attributeName !== 'class' || documentFences?.has(element)
+      if (record.attributeName === 'data-streaming') markOrdinalsDirty()
+      else if (record.attributeName !== 'class' || isCachedFence(element)
         || element.matches(CODE_BLOCK_SELECTORS)
         || (element.closest('pre') === null && element.querySelector('pre') !== null)) {
         invalidateDocumentTopology()
@@ -1105,13 +1134,16 @@ export function installDomFenceRenderer(
     }
     if (record.type === 'childList') {
       const topology = `${CODE_BLOCK_SELECTORS}, [data-code-block-content], pre, [data-chat-anchor-key], ${FLOW_ROW}`
+      const targetRowOrdinals = hasRowFenceCache ? rowFenceCache.get(rowOf(element))?.ordinals : undefined
+      const isKnownRemovedOrAdded = (candidate: Element): boolean =>
+        documentFences?.has(candidate) === true || targetRowOrdinals?.has(candidate) === true
       for (const node of [...record.addedNodes, ...record.removedNodes]) {
         if (!(node instanceof Element)) continue
         // Removed nodes may already live under an excluded ancestor by the
         // time this batch runs. Their old membership still invalidates order.
-        if (documentFences?.has(node) || [...node.querySelectorAll('pre, span')].some(child => {
+        if (isKnownRemovedOrAdded(node) || [...node.querySelectorAll('pre, span')].some(child => {
           for (let current: Element | null = child; current !== null && current !== node; current = current.parentElement) {
-            if (documentFences?.has(current)) return true
+            if (isKnownRemovedOrAdded(current)) return true
           }
           return false
         })) {
@@ -1132,11 +1164,11 @@ export function installDomFenceRenderer(
     if (pre !== null) {
       const block = outermostSurfaceOf(pre) ?? surfaceOf(pre)
       // Only the generic-language fallback derives eligibility from body text.
-      if (block !== null && resolveFenceLanguage(block, sourceLanguages.get) === undefined) documentOrdinalsDirty = true
+      if (block !== null && resolveFenceLanguage(block, sourceLanguages.get) === undefined) markOrdinalsDirty()
       return
     }
     if (element.tagName === 'SPAN') {
-      const known = documentFences?.has(element) === true
+      const known = isCachedFence(element)
       const eligible = isTakeoverTagText(element)
       if (known !== eligible) invalidateDocumentTopology()
       if (known || eligible) return
@@ -1149,7 +1181,7 @@ export function installDomFenceRenderer(
     }
     // A banner edit or a changed surface shape can change language/discovery.
     for (let current: Element | null = element; current !== null; current = current.parentElement) {
-      if (documentFences?.has(current)) {
+      if (isCachedFence(current)) {
         invalidateDocumentTopology()
         return
       }
@@ -1243,13 +1275,13 @@ export function installDomFenceRenderer(
         // on screen before its rows exist in the snapshot, and only the source
         // can name an unlabelled surface dsh-ui.
         sourceChanged = true
-        documentOrdinalsDirty = true
+        markOrdinalsDirty()
         schedule()
       })
       if (unsubscribe !== undefined) {
         unsubscribeChat = unsubscribe
         sourceChanged = true
-        documentOrdinalsDirty = true
+        markOrdinalsDirty()
         if (sourceRetryTimer !== null) {
           window.clearTimeout(sourceRetryTimer)
           sourceRetryTimer = null
@@ -1278,7 +1310,9 @@ export function installDomFenceRenderer(
       // per block so the degraded path is visible in the console.
       warnOnce(block, 'no [data-chat-anchor-key] ancestor for a dsh-ui fence (host render path without row anchor — e.g. Safari); using fallback identity dom:unknown:N')
     }
-    const fenceIndex = fenceIndexOf(row, block, sourceLanguages.get, documentFenceIndex)
+    const fenceIndex = row.getAttribute('data-chat-anchor-key') === null
+      ? documentFenceIndex(block)
+      : rowFenceIndex(row, block)
     const anchorKey = row.getAttribute('data-chat-anchor-key') ?? 'unknown'
     const key = `dom:${anchorKey}:${fenceIndex}` as Key
     const sessionId = sessionIdForRender(preserveSessionIdentity)

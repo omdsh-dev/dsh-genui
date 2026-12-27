@@ -427,3 +427,64 @@ it('starts fresh document ordinals when switching sessions without replacing the
     expect(render.mock.calls.findLast(([raw]) => raw === active.code.textContent)?.[2]?.sessionId).toBe(session)
   } finally { dispose(); clearSessionPanel(session) }
 })
+
+it('caches per-row fence ordinals on anchored rows and invalidates on add/remove, settle, and source updates', async () => {
+  const row = document.createElement('div')
+  row.dataset.chatFlowKind = 'assistant-step'
+  row.dataset.chatAnchorKey = 'assistant:42:step:1'
+  row.dataset.chatNodeKey = 'anchored-row-node'
+
+  const makeBlock = (index: number, lang = 'dsh-ui') => {
+    const block = document.createElement('div')
+    block.className = 'md-code-block'
+    const banner = document.createElement('div')
+    banner.dataset.codeBlockBanner = ''
+    const label = document.createElement('div')
+    label.textContent = lang
+    banner.append(label)
+    const pre = document.createElement('pre')
+    const code = document.createElement('code')
+    code.textContent = spec(`anchored-${index}`)
+    pre.append(code)
+    block.append(banner, pre)
+    return { block, code, label }
+  }
+
+  const blocks = Array.from({ length: 12 }, (_, i) => makeBlock(i))
+  row.append(...blocks.map(b => b.block))
+  document.body.append(row)
+
+  const rowQueries = vi.spyOn(row, 'querySelectorAll')
+  const render = vi.spyOn(fenceRender, 'renderResolvedFenceNode')
+  const keyOf = (text: string) => render.mock.calls.findLast(([raw]) => raw.includes(text))?.[1]
+
+  const dispose = installDomFenceRenderer(context().ctx, () => {})
+  try {
+    await until(() => blocks.every(b => b.block.hasAttribute('data-genui-rendered')
+      && (b.block.nextElementSibling?.textContent ?? '').includes('anchored-')))
+    // 12 个围栏同属一个带 data-chat-anchor-key 的消息行，行级缓存只发现一次候选节点（1 次 span 查询），而非 12 次。
+    const spanQueries = rowQueries.mock.calls.filter(([selector]) => selector === 'span')
+    expect(spanQueries.length).toBeLessThanOrEqual(2)
+    expect(keyOf('anchored-0')).toBe('dom:assistant:42:step:1:1')
+    expect(keyOf('anchored-11')).toBe('dom:assistant:42:step:1:12')
+
+    // 更新最后一个围栏正文时命中行级缓存，不重复扫描行内候选节点。
+    await tick()
+    rowQueries.mockClear()
+    blocks[11]!.code.firstChild!.textContent = spec('anchored-11-updated')
+    await until(() => (blocks[11]!.block.nextElementSibling?.textContent ?? '').includes('anchored-11-updated'))
+    expect(rowQueries.mock.calls.filter(([selector]) => selector === 'span')).toHaveLength(0)
+    expect(keyOf('anchored-11-updated')).toBe('dom:assistant:42:step:1:12')
+
+    // 删除第 1 个围栏后行级缓存失效，后续围栏序号顺移。
+    blocks[0]!.block.remove()
+    blocks[11]!.code.firstChild!.textContent = spec('anchored-11-after-remove')
+    await until(() => keyOf('anchored-11-after-remove') === 'dom:assistant:42:step:1:11')
+
+    // 在头部插入新围栏后行级缓存失效，序号递增回 12。
+    const inserted = makeBlock(99)
+    row.prepend(inserted.block)
+    blocks[11]!.code.firstChild!.textContent = spec('anchored-11-after-insert')
+    await until(() => keyOf('anchored-11-after-insert') === 'dom:assistant:42:step:1:12')
+  } finally { dispose() }
+})
