@@ -33,7 +33,7 @@ import { GENUI_LIMITS } from './genui-runtime/limits.ts'
 import { analyzeSubmissionRegistry } from './submission-registry.ts'
 import { isTableRowDetailReachable, prepareTableRows, tableRowsForDetails } from './table-details.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
-import { color, enu, int, num, obj, opt, safeMediaSrc, str } from './genui-runtime/value-utils.ts'
+import { color, enu, int, num, obj, opt, safeEChartLink, safeMediaSrc, str } from './genui-runtime/value-utils.ts'
 import { repairMap, validateMap } from './map-data.ts'
 import { isDatePickerValueValid, isIsoDate } from './date-picker.ts'
 import { repairSchedule, validateSchedule } from './schedule-data.ts'
@@ -1679,6 +1679,10 @@ function repairQuizOptions(v: unknown, answer?: unknown): Array<{ label: string;
  * `javascript:` inside a chart option string.
  */
 const ECHART_HTML_DANGER_RE = /<(?:script|img|svg|iframe|video|audio|object|embed|source|style|form|input|meta|link|base)\b|on[a-z]+\s*=|javascript:/i
+const ECHART_ASCII_CONTROL_RE = /[\u0000-\u001f\u007f]+/g
+const ECHART_ASCII_CONTROL_AND_SPACE_RE = /[\u0000-\u001f\u007f\s]+/g
+const ECHART_DANGER_SCHEME_RE = /^(?:javascript|vbscript|data):/i
+const ECHART_INLINE_SCHEME_RE = /(?:javascript|vbscript):/i
 
 /**
  * Mutable budget counter for the sanitize walk — passed by reference so
@@ -1689,6 +1693,21 @@ interface EChartSanitizeBudget { count: number }
 function hardenEChartTooltipEntry(entry: Record<string, unknown>): Record<string, unknown> {
   delete entry.extraCssText
   entry.renderMode = 'richText'
+  return entry
+}
+
+function hardenEChartToolboxEntry(entry: Record<string, unknown>): Record<string, unknown> {
+  const feature = obj(entry.feature)
+  if (feature !== undefined) {
+    delete feature.dataView
+    if (Object.keys(feature).length === 0) delete entry.feature
+  }
+  return entry
+}
+
+function hardenEChartTitleEntry(entry: Record<string, unknown>): Record<string, unknown> {
+  if ('target' in entry) entry.target = 'blank'
+  if ('subtarget' in entry) entry.subtarget = 'blank'
   return entry
 }
 
@@ -1704,16 +1723,20 @@ function hardenEChartTooltipEntry(entry: Record<string, unknown>): Record<string
  * with empty series (blank canvas). This is a safety walk, not an ECharts
  * semantic validator.
  *
- * Security: `tooltip.renderMode` is forced to `'richText'` on every tooltip
- * object (including array-shaped `tooltip: [{ ... }]` and nested
- * `series[].tooltip`, `xAxis.tooltip`, `yAxis.tooltip`, `baseOption.tooltip`,
- * `options[].tooltip`), and `extraCssText` is stripped. ECharts' default
- * `'html'` mode writes tooltip content via `innerHTML`, which is an XSS
- * vector when the option originates from model output — a prompt-injected
- * model could emit `{"tooltip":{"formatter":"<img src=x onerror=...>"}}`
- * or `{"tooltip":[{"formatter":"<div ...><style>..."}]}` and inject
- * arbitrary HTML/CSS or script. `richText` renders as text, never touching
- * innerHTML.
+ * Security:
+ * - `tooltip.renderMode` is forced to `'richText'` on every tooltip object
+ *   (including array-shaped `tooltip: [{ ... }]` and nested
+ *   `series[].tooltip`, `xAxis.tooltip`, `yAxis.tooltip`, `baseOption.tooltip`,
+ *   `options[].tooltip`), and `extraCssText` is stripped so ECharts never
+ *   writes tooltip content via `innerHTML` or `style.cssText`.
+ * - `toolbox.feature.dataView` is stripped along all paths (single object,
+ *   array, `baseOption`/`options`/`media`, and any `feature` object) because
+ *   ECharts' `DataView` writes `lang`/`title`/`buttonColor`/`buttonTextColor`
+ *   directly into `innerHTML` and `style.cssText`.
+ * - String `link` / `sublink` fields across all paths (`title`, `title[]`,
+ *   `baseOption.title`, `options[].title`, `treemap`/`sunburst` data items)
+ *   must pass the strict `http:` / `https:` allowlist without ASCII control
+ *   characters, and `target`/`subtarget` are tightened to `'blank'`.
  */
 function sanitizeEChartOption(v: unknown, depth: number, budget: EChartSanitizeBudget): unknown {
   if (budget.count <= 0) return undefined
@@ -1723,10 +1746,18 @@ function sanitizeEChartOption(v: unknown, depth: number, budget: EChartSanitizeB
   // values both as object fields and as array elements.
   if (typeof v === 'string') {
     const s = v.slice(0, GENUI_LIMITS.maxString)
-    // Reject strings containing HTML/script injection patterns or CSS url()
-    // (exfiltration channel). Preserves legitimate ECharts string values
-    // (labels, plain-text formatter templates, etc.).
-    if (s.toLowerCase().includes('url(') || ECHART_HTML_DANGER_RE.test(s)) return undefined
+    // Reject strings containing HTML/script injection patterns, CSS url()
+    // (exfiltration channel), or dangerous URI schemes (even when obfuscated
+    // with ASCII control characters or whitespace). Preserves legitimate
+    // ECharts string values (labels, plain-text formatter templates, etc.).
+    const withoutControls = s.replace(ECHART_ASCII_CONTROL_RE, '')
+    const compact = s.replace(ECHART_ASCII_CONTROL_AND_SPACE_RE, '')
+    if (
+      withoutControls.toLowerCase().includes('url(')
+      || ECHART_HTML_DANGER_RE.test(s)
+      || ECHART_DANGER_SCHEME_RE.test(compact)
+      || ECHART_INLINE_SCHEME_RE.test(compact)
+    ) return undefined
     return s
   }
   if (typeof v === 'number' && Number.isFinite(v)) return v
@@ -1748,6 +1779,14 @@ function sanitizeEChartOption(v: unknown, depth: number, budget: EChartSanitizeB
     // Strip HTML-only tooltip CSS injection surface (`extraCssText` writes
     // directly to `style.cssText` when tooltip is in HTML mode).
     if (key === 'extraCssText') continue
+    // Enforce strict http(s) allowlist on string link/sublink fields while
+    // leaving non-string `link` (e.g. `axisPointer.link` arrays) to normal
+    // recursive sanitization.
+    if ((key === 'link' || key === 'sublink') && typeof val === 'string') {
+      const safeLink = safeEChartLink(val)
+      if (safeLink !== undefined) out[key] = safeLink
+      continue
+    }
     const s = sanitizeEChartOption(val, depth + 1, budget)
     if (s === undefined) continue
     // Defense-in-depth: never allow `renderMode` to be set to anything other
@@ -1755,6 +1794,49 @@ function sanitizeEChartOption(v: unknown, depth: number, budget: EChartSanitizeB
     if (key === 'renderMode' && s !== 'richText') {
       out[key] = 'richText'
       continue
+    }
+    // Defense-in-depth: strip `dataView` from any `feature` object so ECharts
+    // DataView cannot inject untrusted HTML/CSS into the host DOM.
+    if (key === 'feature') {
+      const featureObj = obj(s)
+      if (featureObj !== undefined) {
+        delete featureObj.dataView
+        if (Object.keys(featureObj).length === 0) continue
+        out[key] = featureObj
+        continue
+      }
+    }
+    // Strip `toolbox.feature.dataView` on both single-object and array toolbox
+    // configs (and safely skip non-object entries).
+    if (key === 'toolbox') {
+      if (Array.isArray(s)) {
+        out[key] = s.map(item => {
+          const entry = obj(item)
+          return entry !== undefined ? hardenEChartToolboxEntry(entry) : item
+        })
+        continue
+      }
+      const entry = obj(s)
+      if (entry !== undefined) {
+        out[key] = hardenEChartToolboxEntry(entry)
+        continue
+      }
+    }
+    // Tighten `target` / `subtarget` on single-object and array `title`
+    // configs so title clicks cannot navigate the host session (`_self`).
+    if (key === 'title') {
+      if (Array.isArray(s)) {
+        out[key] = s.map(item => {
+          const entry = obj(item)
+          return entry !== undefined ? hardenEChartTitleEntry(entry) : item
+        })
+        continue
+      }
+      const entry = obj(s)
+      if (entry !== undefined) {
+        out[key] = hardenEChartTitleEntry(entry)
+        continue
+      }
     }
     // Force tooltip.renderMode: 'richText' on both single-object and array
     // tooltip configs (and strip non-object elements from tooltip arrays) to
@@ -1777,6 +1859,13 @@ function sanitizeEChartOption(v: unknown, depth: number, budget: EChartSanitizeB
     }
     out[key] = s
   }
+  // Whenever an object carries a validated `link` / `sublink` (e.g. `title`,
+  // `treemap` / `sunburst` data items), force `target` / `subtarget` to
+  // `'blank'` so ECharts' `windowOpen` uses a noopener new window instead of
+  // navigating the host page. `sankey`/`graph` edges (`links: [{ source, target }]`)
+  // do not have a `link` field and remain untouched.
+  if (typeof out.link === 'string') out.target = 'blank'
+  if (typeof out.sublink === 'string') out.subtarget = 'blank'
   // Empty axes/tooltip enable ECharts defaults; an empty data array clears it.
   // Keep intentional empties, while still dropping objects stripped by guards.
   return Object.keys(out).length > 0 || Object.keys(o).length === 0 ? out : undefined

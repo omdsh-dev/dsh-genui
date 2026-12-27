@@ -44,6 +44,21 @@ export function safeMediaSrc(value: unknown): string | undefined {
   return normalized
 }
 
+/** Keep only absolute http(s) URLs without ASCII control characters for ECharts links. */
+export function safeEChartLink(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  if (/[\u0000-\u001f\u007f]/.test(value)) return undefined
+  const normalized = value.trim()
+  if (normalized === '' || normalized.length > 2048) return undefined
+  try {
+    const parsed = new URL(normalized)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
+    return normalized
+  } catch {
+    return undefined
+  }
+}
+
 /** Finite-number field: clamp into [min, max], or undefined when not finite. */
 export function num(value: unknown, min: number, max: number): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : undefined
