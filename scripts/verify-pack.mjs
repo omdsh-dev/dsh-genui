@@ -26,7 +26,9 @@ const { values: options } = parseArgs({
 // +0.29 MB tarball / +1.80 MB unpacked，其中 lib/assets/icons.js 是运行时
 // 懒加载资源、src/client/icons/icon-data-full.ts 是它的可复现构建输入（issue #15）。
 // 两者都不可裁掉，因此把上限显式抬一档；若上游决定缩减字形集，同步回落这两个值。
-const MAX_TARBALL = Number(process.env.GENUI_PACK_MAX_TARBALL ?? 4.5 * 1024 * 1024)
+// 2026-12-27: main（0.22.0）压缩包已达 4.49 MB，本 PR 无障碍修复后实测 4,714,971 B
+//（距 4.5 MiB 仅剩 3.6 KB 余量，易受不同环境压缩波动触线），将压缩包预算抬一档至 5 MiB。
+const MAX_TARBALL = Number(process.env.GENUI_PACK_MAX_TARBALL ?? 5 * 1024 * 1024)
 // 2026-10-23: 内置懒加载 MapLibre 的 CSP 主包、CSS 和独立 worker（issue #358 / PR #362）
 // 使解包体积达到约 12.33 MiB。维护者同意保留完整引擎、许可和可复现源码，
 // 将解包预算从 12 MiB 调整为 13 MiB；压缩包预算仍为上面的 4 MiB。
@@ -39,7 +41,9 @@ const MAX_TARBALL = Number(process.env.GENUI_PACK_MAX_TARBALL ?? 4.5 * 1024 * 10
 // 2026-11-28: 新增 schedule / gantt 区块与 3 尺度时间引擎（issue #472）后，
 // 解包体积实测 14,767,322 B（超出 14 MiB 上限 87,258 B），tarball 仍为 4,414,890 B
 //（低于 4.5 MiB）。将解包预算调整为 15 MiB。
-const MAX_UNPACKED = Number(process.env.GENUI_PACK_MAX_UNPACKED ?? 15 * 1024 * 1024)
+// 2026-12-27: main（0.22.0）解包已贴边 15.00 MB，本 PR 无障碍修复后实测 15,741,202 B
+//（超出 15 MiB 上限 12,562 B）。将解包预算调整为 16 MiB。
+const MAX_UNPACKED = Number(process.env.GENUI_PACK_MAX_UNPACKED ?? 16 * 1024 * 1024)
 
 const pkgJson = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
