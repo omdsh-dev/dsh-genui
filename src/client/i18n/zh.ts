@@ -426,6 +426,7 @@ export const ZH: Record<keyof typeof EN, string> = {
   'block.action.failed': '发送失败。',
   'block.action.failedWithReason': '发送失败：{reason}',
   'block.action.unavailable': '当前会话不可用，未发送。',
+  'block.tabs.aria': '标签页',
   'block.tabs.previous': '向左滚动标签',
   'block.tabs.next': '向右滚动标签',
   'block.action.retry': '重试',

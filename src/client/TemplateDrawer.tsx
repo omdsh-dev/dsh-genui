@@ -79,6 +79,9 @@ export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) 
   const [editingName, setEditingName] = useState('')
   const [toolNotice, setToolNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const renameInputRef = useRef<HTMLInputElement>(null)
+  const renameButtonRefs = useRef(new Map<string, HTMLButtonElement>())
+  const restoreRenameIdRef = useRef<string | null>(null)
   const copyStatus = useLiveStatus()
   // Achievements tab: live state snapshot.
   const achievements = useSyncExternalStore(subscribeAchievements, () => getAchievementSnapshot())
@@ -88,6 +91,22 @@ export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) 
   )
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
+
+  useEffect(() => {
+    if (editingToolId !== null) {
+      const input = renameInputRef.current
+      if (input !== null) {
+        input.focus({ preventScroll: true })
+        input.select()
+      }
+      return
+    }
+    const idToRestore = restoreRenameIdRef.current
+    if (idToRestore === null) return
+    restoreRenameIdRef.current = null
+    const button = renameButtonRefs.current.get(idToRestore)
+    if (button?.isConnected) button.focus({ preventScroll: true })
+  }, [editingToolId])
 
   // Rebuilt when the locale changes: `t` keeps a stable identity, so the
   // revision — not `t` — is what invalidates this memo.
@@ -156,8 +175,14 @@ export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) 
     }
   }
 
+  const cancelRename = (toolId: string): void => {
+    restoreRenameIdRef.current = toolId
+    setEditingToolId(null)
+  }
+
   const commitRename = (toolId: string): void => {
     if (renameSavedTool(toolId, editingName)) {
+      restoreRenameIdRef.current = toolId
       setEditingToolId(null)
       setEditingName('')
     }
@@ -232,20 +257,26 @@ export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) 
                     {isEditing ? (
                       <div className={css.toolRenameRow}>
                         <input
+                          ref={renameInputRef}
                           type="text"
                           className={css.toolRenameInput}
                           value={editingName}
                           aria-label={t('tools.renameInputAria')}
                           onChange={event => setEditingName(event.target.value)}
                           onKeyDown={event => {
-                            if (event.key === 'Enter') commitRename(tool.id)
-                            else if (event.key === 'Escape') setEditingToolId(null)
+                            if (event.key === 'Enter') {
+                              event.preventDefault()
+                              commitRename(tool.id)
+                            } else if (event.key === 'Escape') {
+                              event.preventDefault()
+                              cancelRename(tool.id)
+                            }
                           }}
                         />
                         <button type="button" className={css.try} onClick={() => commitRename(tool.id)}>
                           {t('tools.renameSave')}
                         </button>
-                        <button type="button" className={css.copy} onClick={() => setEditingToolId(null)}>
+                        <button type="button" className={css.copy} onClick={() => cancelRename(tool.id)}>
                           {t('tools.renameCancel')}
                         </button>
                       </div>
@@ -265,6 +296,10 @@ export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) 
                       </button>
                       {!isEditing && (
                         <button
+                          ref={el => {
+                            if (el !== null) renameButtonRefs.current.set(tool.id, el)
+                            else renameButtonRefs.current.delete(tool.id)
+                          }}
                           type="button"
                           className={css.copy}
                           onClick={() => {

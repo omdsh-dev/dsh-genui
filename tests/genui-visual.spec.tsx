@@ -443,4 +443,56 @@ describe('freeform visual', () => {
     act(() => { vi.advanceTimersByTime(VISUAL_LOAD_TIMEOUT_MS + 1000) })
     expect(view.queryByRole('alert')).toBeNull()
   })
+
+  it('announces confirm/sent via permanent StatusAnnouncer, focuses cancel on open, and restores iframe focus on Escape', () => {
+    vi.useFakeTimers()
+    const sent: Array<[string, Record<string, unknown>]> = []
+    const visualSpec: GenuiSpec = {
+      items: [{ type: 'visual', id: 'v-a11y', title: 'Actionable', html, actions: ['apply'] }],
+    }
+    const view = render(
+      <GenuiActionContext.Provider value={(action, payload) => { sent.push([action, payload]); return true }}>
+        <GenuiBlock spec={visualSpec} />
+      </GenuiActionContext.Provider>,
+    )
+    const frame = frameIn(view.container)
+    fireEvent(window, new MessageEvent('message', {
+      source: frame.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'ready' },
+    }))
+    // StatusAnnouncer is permanently mounted even before any action is emitted.
+    const statusRegion = view.getByRole('status')
+    expect(statusRegion.textContent).toBe('')
+
+    const emit = () => {
+      fireEvent(window, new MessageEvent('message', {
+        source: frame.contentWindow,
+        origin: 'null',
+        data: { bridge: VISUAL_BRIDGE, type: 'emitAction', value: { action: 'apply', payload: { ok: true }, userActivated: true } },
+      }))
+    }
+
+    emit()
+    const requestEl = view.container.querySelector<HTMLElement>('[data-genui-visual-request]')!
+    expect(requestEl).not.toBeNull()
+    const cancelBtn = view.getByRole('button', { name: /取消|Cancel/i })
+    expect(document.activeElement).toBe(cancelBtn)
+    expect(statusRegion.textContent).toContain('apply')
+
+    // Pressing Escape inside the confirmation bar cancels and returns focus to the iframe.
+    fireEvent.keyDown(requestEl, { key: 'Escape' })
+    expect(view.container.querySelector('[data-genui-visual-request]')).toBeNull()
+    expect(document.activeElement).toBe(frame)
+
+    // Trigger again after rate-limit interval and confirm send -> announces sent receipt via permanent StatusAnnouncer.
+    act(() => { vi.advanceTimersByTime(5000) })
+    emit()
+    const sendBtn = view.getByRole('button', { name: /发送|Send/i })
+    sendBtn.focus()
+    fireEvent.click(sendBtn)
+    expect(sent).toHaveLength(1)
+    expect(statusRegion.textContent).toMatch(/已发送|Sent|已触发|Triggered/i)
+    expect(document.activeElement).toBe(frame)
+  })
 })

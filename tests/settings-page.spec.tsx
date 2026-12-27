@@ -357,6 +357,49 @@ describe('installGenuiSettings registration', () => {
     const ctx = { slots: {}, inject: (_names: readonly string[], callback: (scope: unknown) => void) => { callback({ get: () => undefined }) ; called = true } }
     expect(() => installGenuiSettings(ctx as never)).not.toThrow()
   })
+
+  it('binds aria-invalid and aria-describedby to stable error alert IDs for all 5 validated fields', () => {
+    const form = createStubForm({ fenceSection: 'strict', mermaidHeightMode: 'fixed' })
+    render(<GenuiSettingsPanel form={form} />)
+
+    const promptInput = document.getElementById('genui-settings-custom-prompt') as HTMLTextAreaElement
+    const mermaidHeight = document.getElementById('genui-settings-mermaid-height') as HTMLInputElement
+    const mermaidMaxWidth = document.getElementById('genui-settings-mermaid-max-width') as HTMLInputElement
+    const publicOrigin = document.getElementById('genui-settings-qr-origin') as HTMLInputElement
+    const qrTtl = document.getElementById('genui-settings-qr-ttl') as HTMLInputElement
+
+    // Valid defaults
+    expect(promptInput.getAttribute('aria-describedby')).toBeNull()
+    expect(mermaidHeight.getAttribute('aria-describedby')).toBeNull()
+    expect(mermaidMaxWidth.getAttribute('aria-describedby')).toBeNull()
+    expect(publicOrigin.getAttribute('aria-describedby')).toBe('genui-settings-qr-hint')
+    expect(qrTtl.getAttribute('aria-describedby')).toBeNull()
+
+    // Trigger invalid state on all 5 fields
+    fireEvent.change(promptInput, { target: { value: 'x'.repeat(MAX_CUSTOM_PROMPT_CHARS + 1) } })
+    fireEvent.change(mermaidHeight, { target: { value: '10' } })
+    fireEvent.change(mermaidMaxWidth, { target: { value: '10' } })
+    fireEvent.change(publicOrigin, { target: { value: 'not-a-url' } })
+    fireEvent.change(qrTtl, { target: { value: '0' } })
+
+    expect(promptInput.getAttribute('aria-invalid')).toBe('true')
+    expect(promptInput.getAttribute('aria-describedby')).toBe('genui-settings-custom-prompt-error')
+    expect(document.getElementById('genui-settings-custom-prompt-error')?.getAttribute('role')).toBe('alert')
+
+    expect(mermaidHeight.getAttribute('aria-invalid')).toBe('true')
+    expect(mermaidHeight.getAttribute('aria-describedby')).toBe('genui-settings-mermaid-size-error')
+    expect(mermaidMaxWidth.getAttribute('aria-invalid')).toBe('true')
+    expect(mermaidMaxWidth.getAttribute('aria-describedby')).toBe('genui-settings-mermaid-size-error')
+    expect(document.getElementById('genui-settings-mermaid-size-error')?.getAttribute('role')).toBe('alert')
+
+    expect(publicOrigin.getAttribute('aria-invalid')).toBe('true')
+    expect(publicOrigin.getAttribute('aria-describedby')).toBe('genui-settings-qr-hint genui-settings-qr-origin-error')
+    expect(document.getElementById('genui-settings-qr-origin-error')?.getAttribute('role')).toBe('alert')
+
+    expect(qrTtl.getAttribute('aria-invalid')).toBe('true')
+    expect(qrTtl.getAttribute('aria-describedby')).toBe('genui-settings-qr-ttl-error')
+    expect(document.getElementById('genui-settings-qr-ttl-error')?.getAttribute('role')).toBe('alert')
+  })
 })
 
 it('saves the single reporting switch immediately, outside the prompt draft', async () => {

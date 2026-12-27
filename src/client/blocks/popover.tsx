@@ -50,7 +50,7 @@ export function PopoverNode({ node }: { node: GenuiPopover }): ReactElement {
 
   const click = useClick(context, { enabled: trigger === 'click' })
   const hover = useHover(context, { enabled: trigger === 'hover', handleClose: safePolygon() })
-  const focus = useFocus(context)
+  const focus = useFocus(context, { enabled: trigger === 'hover' })
   const dismiss = useDismiss(context)
   const role = useRole(context, { role: 'dialog' })
   const { getReferenceProps, getFloatingProps } = useInteractions([click, hover, focus, dismiss, role])

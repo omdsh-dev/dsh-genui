@@ -375,6 +375,7 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
           placeholder={t('settings.promptPlaceholder')}
           disabled={promptDisabled}
           aria-invalid={!check.ok}
+          aria-describedby={!check.ok ? 'genui-settings-custom-prompt-error' : undefined}
           onChange={(event: ChangeEvent<HTMLTextAreaElement>) => edit('customPrompt', event.target.value)}
         />
         <div className={styles.counter}>
@@ -396,7 +397,7 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
           </p>
         ) : null}
         {!check.ok ? (
-          <p className={styles.error} role="alert">
+          <p id="genui-settings-custom-prompt-error" className={styles.error} role="alert">
             {check.reason === 'too-long'
               ? t('settings.promptTooLong', { max: MAX_CUSTOM_PROMPT_CHARS })
               : t('settings.promptOverCapacity', { length: check.length, capacity: check.capacity })}
@@ -445,6 +446,7 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
             value={Number.isFinite(value.mermaidHeight) ? value.mermaidHeight : ''}
             disabled={disabled || value.mermaidHeightMode !== 'fixed'}
             aria-invalid={!sizeValid}
+            aria-describedby={!sizeValid ? 'genui-settings-mermaid-size-error' : undefined}
             onChange={(event: ChangeEvent<HTMLInputElement>) => edit('mermaidHeight', event.target.value === '' ? Number.NaN : Number(event.target.value))}
           />
         </div>
@@ -467,6 +469,7 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
             value={Number.isFinite(value.mermaidMaxWidth) ? value.mermaidMaxWidth : ''}
             disabled={disabled}
             aria-invalid={!sizeValid}
+            aria-describedby={!sizeValid ? 'genui-settings-mermaid-size-error' : undefined}
             onChange={(event: ChangeEvent<HTMLInputElement>) => edit('mermaidMaxWidth', event.target.value === '' ? Number.NaN : Number(event.target.value))}
           />
         </div>
@@ -493,7 +496,7 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
             ))}
           </div>
         ) : null}
-        {!sizeValid ? <p className={styles.error} role="alert">{t('settings.mermaidSizeInvalid', { minHeight: MIN_MERMAID_HEIGHT, maxHeight: MAX_MERMAID_HEIGHT, minWidth: MIN_MERMAID_MAX_WIDTH, maxWidth: MAX_MERMAID_MAX_WIDTH })}</p> : null}
+        {!sizeValid ? <p id="genui-settings-mermaid-size-error" className={styles.error} role="alert">{t('settings.mermaidSizeInvalid', { minHeight: MIN_MERMAID_HEIGHT, maxHeight: MAX_MERMAID_HEIGHT, minWidth: MIN_MERMAID_MAX_WIDTH, maxWidth: MAX_MERMAID_MAX_WIDTH })}</p> : null}
       </section>
 
       <section className={styles.section} aria-labelledby="genui-settings-qr">
@@ -508,14 +511,14 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
           placeholder={t('settings.qrPublicOriginPlaceholder')}
           disabled={disabled}
           aria-invalid={!originValid}
-          aria-describedby="genui-settings-qr-hint"
+          aria-describedby={originValid ? 'genui-settings-qr-hint' : 'genui-settings-qr-hint genui-settings-qr-origin-error'}
           onChange={(event: ChangeEvent<HTMLInputElement>) => edit('publicOrigin', event.target.value)}
         />
         <p id="genui-settings-qr-hint" className={styles.hint} aria-live="polite">
           {loopback ? t('settings.qrLoopbackHint') : t('settings.qrPublicOriginHint')}
         </p>
         {!originValid ? (
-          <p className={styles.error} role="alert">{t('settings.qrPublicOriginInvalid')}</p>
+          <p id="genui-settings-qr-origin-error" className={styles.error} role="alert">{t('settings.qrPublicOriginInvalid')}</p>
         ) : null}
         <div className={styles.row}>
           <label className={styles.rowText} htmlFor="genui-settings-qr-ttl">
@@ -532,11 +535,12 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
             value={Number.isFinite(value.qrScanTtlMs) ? value.qrScanTtlMs / 60_000 : ''}
             disabled={disabled}
             aria-invalid={!ttlValid}
+            aria-describedby={!ttlValid ? 'genui-settings-qr-ttl-error' : undefined}
             onChange={(event: ChangeEvent<HTMLInputElement>) => edit('qrScanTtlMs', event.target.value === '' ? Number.NaN : Number(event.target.value) * 60_000)}
           />
         </div>
         {!ttlValid ? (
-          <p className={styles.error} role="alert">{t('settings.qrTtlInvalid')}</p>
+          <p id="genui-settings-qr-ttl-error" className={styles.error} role="alert">{t('settings.qrTtlInvalid')}</p>
         ) : null}
       </section>
 

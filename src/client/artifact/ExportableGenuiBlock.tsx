@@ -1,6 +1,6 @@
 import { CardResult, useCardResult, type LocalResult } from '../card-result.ts'
 import { cardResult, interactCard, observeCard, track, trackCard } from '../usage.ts'
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useGenuiDraft } from '../action-context.ts'
 import type { BlockInteractionState } from '../interaction-store.ts'
 import { useT } from '../i18n/index.ts'
@@ -64,6 +64,7 @@ async function copyFallback(text: string): Promise<boolean> {
 /** 提供卡片微调入口、收藏为工具，以及 JSON 和 HTML 的本地化导出菜单。 */
 const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRefineDraft }: ArtifactExportMenuProps) {
   const t = useT()
+  const menuId = useId()
   const insertDraft = useGenuiDraft()
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -137,7 +138,7 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRe
   }
 
   const saveAsTool = (): void => {
-    setOpen(false)
+    closeAndRestoreFocus()
     setErrorMessage('')
     setStatusMessage('')
     try {
@@ -183,6 +184,11 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRe
     }
   }
 
+  const inlineNoticeId = mediaNotice?.inline ? `${menuId}-inline-notice` : undefined
+  const externalNoticeId = mediaNotice?.external ? `${menuId}-external-notice` : undefined
+  const customNoticeId = report.customTypes.length > 0 ? `${menuId}-custom-notice` : undefined
+  const htmlDescribedBy = [inlineNoticeId, externalNoticeId, customNoticeId].filter(Boolean).join(' ') || undefined
+
   return (
     <div className={css.chrome} ref={rootRef} data-genui-export>
       {statusMessage !== '' && <span className={css.statusOk} role="status" aria-live="polite">{statusMessage}</span>}
@@ -212,13 +218,15 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRe
         <ExportGlyph />
       </button>
       {open && (
-        <div ref={menuRef} className={css.menu} role="menu" onKeyDown={onMenuKeyDown}>
-          <button type="button" role="menuitem" tabIndex={-1} className={css.item} onClick={saveAsTool}>{t('artifact.saveTool')}</button>
-          <button type="button" role="menuitem" tabIndex={-1} className={css.item} disabled={report.customTypes.length > 0} onClick={() => void exportAs('html')}>{t('artifact.exportHtml')}</button>
-          {mediaNotice?.inline && <span className={css.menuNotice}>{t('artifact.inlineMediaNotice')}</span>}
-          {mediaNotice?.external && <span className={css.menuNotice}>{t('artifact.externalMediaNotice')}</span>}
-          {report.customTypes.length > 0 && <span className={css.menuNotice}>{t('artifact.unsupportedCustom', { types: report.customTypes.join(', ') })}</span>}
-          <button type="button" role="menuitem" tabIndex={-1} className={css.item} onClick={() => void exportAs('json')}>{t('artifact.exportJson')}</button>
+        <div className={css.menu}>
+          <div ref={menuRef} className={css.menuList} role="menu" onKeyDown={onMenuKeyDown}>
+            <button type="button" role="menuitem" tabIndex={-1} className={css.item} onClick={saveAsTool}>{t('artifact.saveTool')}</button>
+            <button type="button" role="menuitem" tabIndex={-1} className={css.item} disabled={report.customTypes.length > 0} aria-describedby={htmlDescribedBy} onClick={() => void exportAs('html')}>{t('artifact.exportHtml')}</button>
+            <button type="button" role="menuitem" tabIndex={-1} className={css.item} onClick={() => void exportAs('json')}>{t('artifact.exportJson')}</button>
+          </div>
+          {mediaNotice?.inline && <span id={inlineNoticeId} className={css.menuNotice}>{t('artifact.inlineMediaNotice')}</span>}
+          {mediaNotice?.external && <span id={externalNoticeId} className={css.menuNotice}>{t('artifact.externalMediaNotice')}</span>}
+          {report.customTypes.length > 0 && <span id={customNoticeId} className={css.menuNotice}>{t('artifact.unsupportedCustom', { types: report.customTypes.join(', ') })}</span>}
         </div>
       )}
     </div>

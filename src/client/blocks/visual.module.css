@@ -7,6 +7,13 @@
   color-scheme: light;
 }
 
+.frame:focus-visible {
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+  outline-offset: var(--dsl-g-ring-offset, 2px);
+  box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff);
+  border-radius: var(--dsl-g-radius-control, 8px);
+}
+
 .framePending {
   min-height: 180px;
   border-radius: 8px;
