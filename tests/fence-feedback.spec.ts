@@ -1391,3 +1391,90 @@ describe('AST fence extraction, unvalidated misplaced fences, JSON diagnostics, 
     expect(fenceFailures(reply(warningOnly))).toEqual([])
   })
 })
+
+describe('prefilter and incremental history restoration', () => {
+  it('fast-returns [] for plain Markdown without dsh-ui while still matching case/punctuation variants and prose mentions accurately', () => {
+    const plain = '# Heading\n\n```ts\nconst x = 1\n```\n\n' + 'Ordinary markdown paragraph.\n'.repeat(200)
+    expect(extractDshUiFences(plain)).toEqual([])
+
+    const variant = '~~~DSH-UI>\n{"items":[{"type":"text","content":"ok"}]}\n~~~'
+    const extracted = extractDshUiFences(variant)
+    expect(extracted).toHaveLength(1)
+    expect(extracted[0]!.closed).toBe(true)
+
+    const proseOnly = 'We mention dsh-ui in prose and `dsh-ui` inline code, plus ```ts\n// dsh-ui\n```.'
+    expect(extractDshUiFences(proseOnly)).toEqual([])
+  })
+
+  it('restores only the latest turn after turn/start or user prompt and skips finished historical turns', () => {
+    const events: Record<string, unknown>[] = []
+    // Turn 1: finished turn with broken fence and correction
+    events.push({ type: 'turn/start', data: { turn: 1 } })
+    events.push({ type: 'user/message', data: { id: 'u1', content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } } })
+    events.push({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '```dsh-ui\n{broken-old\n```' }] } } })
+    events.push({ type: 'user/message', data: { id: 'c1', content: [{ type: 'text', text: `[genui-fence-repair #${fenceFingerprint('{broken-old')}]` }], source: { kind: FEEDBACK_SOURCE_KIND } } })
+    // Turn 2: active turn with a new broken fence
+    const currentBroken = '{broken-current'
+    events.push({ type: 'turn/start', data: { turn: 2 } })
+    events.push({ type: 'user/message', data: { id: 'u2', content: [{ type: 'text', text: 'second' }], source: { kind: 'user' } } })
+    events.push({ type: 'tool/call', data: { name: 'validate_dsh_ui', callId: 'v2' } })
+    events.push({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: `\`\`\`dsh-ui\n${currentBroken}\n\`\`\`` }] } } })
+
+    const listeners = new Map<string, Array<(...args: unknown[]) => unknown>>()
+    const session = {
+      id: 'sess-multi-turn',
+      header: { version: 4, parentSession: undefined },
+      snapshotEvents: () => events,
+    }
+    const ctx = {
+      on: (name: string, fn: (...args: unknown[]) => unknown) => {
+        const list = listeners.get(name) ?? []
+        list.push(fn)
+        listeners.set(name, list)
+      },
+      inject: () => {},
+      reflect: { get: (name: string) => name === 'sessions' ? { list: () => [session] } : undefined },
+      logger: { warn: vi.fn() },
+    }
+
+    installFenceFeedback(ctx as never, true)
+    const steer = vi.fn()
+    const stopping = listeners.get('agent/turn-stopping')![0]!
+    stopping({ agent: { session, steer }, turn: 2, signal: { aborted: false } })
+    expect(steer).toHaveBeenCalledTimes(1)
+    const steeredText = steer.mock.calls[0]![0].content[0].text as string
+    expect(steeredText).toContain(fenceFingerprint(currentBroken))
+    expect(steeredText).not.toContain(fenceFingerprint('{broken-old'))
+  })
+
+  it('skips subagent history restoration and live assistant/message fence parsing', () => {
+    const events: Record<string, unknown>[] = [
+      { type: 'turn/start', data: { turn: 1 } },
+      { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '```dsh-ui\n{broken\n```' }] } } },
+    ]
+    const listeners = new Map<string, Array<(...args: unknown[]) => unknown>>()
+    const subagentSession = {
+      id: 'sess-subagent',
+      header: { version: 4, parentSession: 'parent-1' },
+      snapshotEvents: () => events,
+    }
+    const count = vi.fn()
+    const ctx = {
+      on: (name: string, fn: (...args: unknown[]) => unknown) => {
+        const list = listeners.get(name) ?? []
+        list.push(fn)
+        listeners.set(name, list)
+      },
+      inject: () => {},
+      reflect: { get: (name: string) => name === 'sessions' ? { list: () => [subagentSession] } : undefined },
+      logger: { warn: vi.fn() },
+    }
+    installFenceFeedback(ctx as never, true, true, count)
+    const onEvent = listeners.get('session/event')![0]!
+    onEvent(subagentSession, {
+      type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text: '```dsh-ui\n{"items":[{"type":"text","content":"x"}]}\n```' }] } },
+    })
+    expect(count).not.toHaveBeenCalled()
+  })
+})

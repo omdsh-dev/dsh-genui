@@ -31,8 +31,9 @@ import { bracketDiagnostic, COMMON_CAUSES, droppedNodeFailure, trailingContentGu
 import { collectInlineContentWarnings } from './inline-content-diagnostic.ts'
 import { collectEfficiencyWarnings } from './efficiency-diagnostic.ts'
 import type { GenuiSpec } from '../client/spec.ts'
-import { toDshGoView } from './dsh-go-view.ts'
-import { dualNativeFence } from './dsh-go-compiler.ts'
+import { compileDshGoView } from './dsh-go-view.ts'
+import { compileDualNativeFence } from './dsh-go-compiler.ts'
+import type { DualNativeFenceResult } from './dsh-go-compiler.ts'
 
 /**
  * Arguments schema: an open `spec` slot. The schema must NOT reject anything
@@ -200,6 +201,20 @@ function formatProcessFailure(processed: GenuiProcessResult, extraLines: readonl
   ])
 }
 
+/** Format non-blocking native projection diagnostics for validate_dsh_ui output. */
+function formatNativeNoticeLines(result: DualNativeFenceResult): string[] {
+  const details = [...new Set(result.degradations.map(d => d.componentType ?? d.reason ?? d.kind))]
+  const detailSuffix = details.length > 0 ? ` components=${details.join(',')}` : ''
+  if (result.dual === null && result.skipReason !== undefined) {
+    if (result.skipReason === 'panel_or_append') return []
+    return [`native_notice=fence_skipped reason=${result.skipReason}${detailSuffix}`]
+  }
+  if (result.degradations.length > 0) {
+    return [`native_notice=degraded${detailSuffix}`]
+  }
+  return []
+}
+
 /** Tool-call title shared by the pending and completed presentations. */
 function cardTitle(args: unknown): string | undefined {
   const processed = processRenderableValue(specOf(args))
@@ -235,11 +250,11 @@ export function createRenderUiTool(count?: CountHost): ToolDefinition {
         // fields after repair), so the widening cast is lossless.
         const processed = processRenderableValue(specOf(args))
         if (!isRenderableProcess(processed) || processed.spec === null) return null
-        const nativeView = toDshGoView(processed.spec)
+        const native = compileDshGoView(processed.spec)
         // Keep the original root fields for existing web clients and replay.
         // dsh-go reads only the namespaced, read-only native projection.
-        return (nativeView === null ? processed.spec : {
-          ...processed.spec, 'dsh-go/view': nativeView,
+        return (native.view === null ? processed.spec : {
+          ...processed.spec, 'dsh-go/view': native.view,
         }) as unknown as JsonValue
       },
     },
@@ -253,6 +268,9 @@ export function createRenderUiTool(count?: CountHost): ToolDefinition {
         throw new Error('render_ui spec invalid: ' + processed.errors.join('; '))
       }
       const spec = processed.spec
+      const native = compileDshGoView(spec)
+      if (native.degradations.length > 0) count?.('native.degraded')
+      if (native.view === null && !spec.panel && !spec.append) count?.('native.tool_null')
       const warnings = [...formatProcessWarnings(processed), ...formatInlineContentWarnings(spec)]
       return [
         '[genui-render]',
@@ -391,11 +409,19 @@ function validateParsedSpec(
   }
 
   count?.(requiresCorrection ? 'validate.warning' : 'validate.valid')
+  const nativeResult = requiresCorrection ? null : compileDualNativeFence(processed.spec)
+  if (nativeResult !== null) {
+    if (nativeResult.degradations.length > 0) count?.('native.degraded')
+    if (nativeResult.dual === null && nativeResult.skipReason !== undefined && nativeResult.skipReason !== 'panel_or_append') {
+      count?.('native.fence_skipped')
+    }
+  }
+  const nativeNotices = nativeResult === null ? [] : formatNativeNoticeLines(nativeResult)
   const verdict = validationProtocol([
-    'status=valid', `rendered=${processed.renderedCount}`, ...warnings, ...inlineWarnings,
+    'status=valid', `rendered=${processed.renderedCount}`, ...warnings, ...inlineWarnings, ...nativeNotices,
     requiresCorrection ? 'next=fix_and_revalidate' : 'next=emit_fence',
   ])
-  const native = requiresCorrection ? null : dualNativeFence(processed.spec)
+  const native = nativeResult?.dual ?? null
   if (native !== null) return `${verdict}\nnative_fence_json:\n\`\`\`\n${JSON.stringify(native)}\n\`\`\``
   return !requiresCorrection && fenceEnabled
     ? `${verdict}\nvalidated_json:\n\`\`\`\n${JSON.stringify(processed.spec)}\n\`\`\``

@@ -5,7 +5,8 @@ import * as GenUI from '../src/plugin/index.ts'
 import type { Session as SessionType } from '@deepseek-ai/dsh-session'
 import { Session, createStandaloneSession, hasNativeRecords, mountSystemPrompt } from './helpers/host-session.ts'
 import { installDshGoNative,nativeDocument } from '../src/plugin/dsh-go-native.ts'
-import { compileDshGo,dualNativeFence,fitsNativeView } from '../src/plugin/dsh-go-compiler.ts'
+import { compileDshGo,compileDualNativeFence,dualNativeFence,fitsNativeView } from '../src/plugin/dsh-go-compiler.ts'
+import * as fenceFeedback from '../src/plugin/fence-feedback.ts'
 import { emptyNativeState } from '../src/plugin/dsh-go-types.ts'
 import type { NativeBridge,NativeView } from '../src/plugin/dsh-go-types.ts'
 import type { GenuiSpec } from '../src/client/spec.ts'
@@ -342,7 +343,10 @@ describe('existing native surfaces without changing the App',() => {
     expect(compiled.issues).toEqual(['n.0.export0: clipboard limit','n.0.export1: clipboard limit'])
     expect(compiled.actions.size).toBe(0)
     expect(JSON.stringify(compiled.view)).toContain('"type":"table"')
-    expect(compileDshGo(spec,'tool').issues).not.toHaveLength(0)
+    const toolCompiled = compileDshGo(spec,'tool')
+    expect(toolCompiled.issues).toEqual([])
+    expect(toolCompiled.hasEffectiveContent).toBe(false)
+    expect(toolCompiled.degradations).toContainEqual(expect.objectContaining({kind:'unsupported',reason:'panel_only',blocking:false}))
   })
 
   it('does not offer an empty CSV effect that the native bridge would reject',() => {
@@ -413,5 +417,204 @@ describe('existing native surfaces without changing the App',() => {
     const next = await host([restored])
     expect(next.view(s.id)).toEqual(before)
     await next.plugin.dispose()
+  })
+
+  nativeIt('keeps incremental projection equivalent to full replay across mixed turns, panel append, tool results, and truncation',async () => {
+    const s = createStandaloneSession('incremental-eq')
+    const h = await host([s])
+    // Plain text message should not produce a document
+    s.append('assistant/message',{turn:1,step:1,message:{id:'m1' as never,role:'assistant',source:{kind:'model',provider:'test',model:'test'},content:[{type:'text',text:'plain reply'}]},stream:[]},{surfaceOp:'append'})
+    expect(nativeDocument(s.snapshotEvents(),s.id)).toBeNull()
+    // Panel spec + append spec
+    append(s,{panel:true,title:'Board',items:[{type:'stat',label:'A',value:'1'}]})
+    expect(JSON.stringify(h.view(s.id))).toContain('"label":"A"')
+    append(s,{panel:true,append:true,items:[{type:'stat',label:'B',value:'2'}]})
+    const afterAppend = h.view(s.id)
+    expect(JSON.stringify(afterAppend)).toContain('"label":"A"')
+    expect(JSON.stringify(afterAppend)).toContain('"label":"B"')
+    // Interrupted message must be ignored
+    s.append('assistant/message',{turn:2,step:1,interrupted:true,message:{id:'m-int' as never,role:'assistant',source:{kind:'model',provider:'test',model:'test'},content:[{type:'text',text:'```dsh-ui\n{"items":[{"type":"text","content":"interrupted"}]}\n```'}]},stream:[]},{surfaceOp:'append'})
+    expect(h.view(s.id)).toEqual(afterAppend)
+    // render_ui tool result replaces panel
+    s.append('tool/call',{turn:3,step:1,callId:'call-1',name:'render_ui',arguments:{}})
+    s.append('tool/result',{turn:3,step:1,message:{id:'tr-1' as never,role:'tool',toolCallId:'call-1',isError:false,content:[{type:'text',text:'[genui-render]\nstatus=rendered'}]},meta:{items:[{type:'text',content:'From tool'}]}},{surfaceOp:'append'})
+    expect(JSON.stringify(h.view(s.id))).toContain('From tool')
+    expect(nativeDocument(s.snapshotEvents(),s.id)?.spec).toEqual({items:[{type:'text',content:'From tool'}]})
+    // Truncated / reset snapshot falls back cleanly to full replay
+    const truncated = createStandaloneSession(s.id,s.snapshotEvents().slice(0,2))
+    h.store.set(s.id,truncated)
+    expect(JSON.stringify(h.view(s.id))).toContain('"label":"A"')
+    expect(JSON.stringify(h.view(s.id))).not.toContain('From tool')
+    await h.plugin.dispose()
+  })
+
+  nativeIt('avoids reparsing history on click and filters non-GenUI session events from bridge.refresh',async () => {
+    const s = createStandaloneSession('cache-perf')
+    for (let i = 0; i < 10; i++) {
+      s.append('assistant/message',{turn:i+1,step:1,message:{id:`plain-${i}` as never,role:'assistant',source:{kind:'model',provider:'test',model:'test'},content:[{type:'text',text:`Ordinary message ${i} with no fence.`}]},stream:[]},{surfaceOp:'append'})
+    }
+    append(s,{items:[{type:'select',id:'tier',options:['Pro','Team']}]})
+    const h = await host([s])
+    const spy = vi.spyOn(fenceFeedback,'extractDshUiFences')
+    // Initial view warms cache
+    const initial = h.view(s.id)
+    const callsAfterWarmup = spy.mock.calls.length
+    const id = nodeIds(initial)[0]!
+    // Tap + view should hit incremental cache and never re-run extractDshUiFences
+    await h.tap(s.id,id,{value:'Team'})
+    expect(JSON.stringify(h.view(s.id))).toContain('"selected":["Team"]')
+    expect(spy.mock.calls.length).toBe(callsAfterWarmup)
+
+    // Non-GenUI events must not trigger bridge.refresh
+    h.bridge.refresh.mockClear()
+    const plainEvent = {type:'assistant/message',seq:999,surfaceOp:'append',data:{turn:20,step:1,message:{id:'plain-live',role:'assistant',content:[{type:'text',text:'just text'}]}}}
+    s.append('assistant/message',{turn:20,step:1,message:{id:'plain-live' as never,role:'assistant',source:{kind:'model',provider:'test',model:'test'},content:[{type:'text',text:'just text'}]},stream:[]},{surfaceOp:'append'})
+    h.ctx.emit('session/event' as never,s,plainEvent)
+    s.append('tool/call',{turn:20,step:2,callId:'other-call',name:'bash',arguments:{}})
+    s.append('tool/result',{turn:20,step:2,message:{id:'other-res' as never,role:'tool',toolCallId:'other-call',isError:false,content:[{type:'text',text:'ok'}]}},{surfaceOp:'append'})
+    h.ctx.emit('session/event' as never,s,s.snapshotEvents().at(-1)!)
+    expect(h.bridge.refresh).not.toHaveBeenCalled()
+    spy.mockRestore()
+    await h.plugin.dispose()
+  })
+
+  nativeIt('supports segmented-control defaults, computed updates, and form submit without submit_unsupported_input',async () => {
+    const spec: GenuiSpec = {
+      items: [
+        { type: 'segmented-control', id: 'plan', label: 'Plan', options: ['Basic', 'Pro'], value: 'Basic', numericValues: { Basic: 10, Pro: 30 } },
+        { type: 'stat', label: 'Price', value: '${{priceLabel}}' },
+        { type: 'submit', label: 'Confirm', groups: ['plan'], action: 'choose_plan' },
+      ],
+      computed: [
+        { id: 'priceLabel', expr: 'plan * 2', format: { prefix: '$' } },
+      ],
+    }
+    const s = makeSession('segmented-form',spec), h = await host([s])
+    const initialView = h.view(s.id)
+    expect(JSON.stringify(initialView)).toContain('"selected":["Basic"]')
+    expect(JSON.stringify(initialView)).toContain('$20')
+    expect(JSON.stringify(initialView)).not.toContain('Unavailable')
+
+    const ids = nodeIds(initialView)
+    await h.tap(s.id,ids[0]!,{value:'Pro'})
+    const updatedView = h.view(s.id)
+    expect(JSON.stringify(updatedView)).toContain('"selected":["Pro"]')
+    expect(JSON.stringify(updatedView)).toContain('$60')
+
+    await h.tap(s.id,nodeIds(updatedView).at(-1)!)
+    expect(h.agents.get(s.id)!.followup).toHaveBeenCalledTimes(1)
+    expect(h.agents.get(s.id)!.followup.mock.calls[0]![0]).toMatchObject({
+      content:[{text:'[genui-action] choose_plan {"type":"submit","answers":{},"fields":{"plan":"Pro"},"total":1,"answered":1}'}],
+    })
+    await h.plugin.dispose()
+  })
+
+  it('keeps submit_unsupported_input guardrail for input, textarea, slider, and date-picker',() => {
+    for (const field of [
+      { type: 'input' as const, id: 'f', label: 'Name' },
+      { type: 'textarea' as const, id: 'f', label: 'Notes' },
+      { type: 'slider' as const, id: 'f', label: 'Rate', min: 0, max: 10, value: 5 },
+      { type: 'date-picker' as const, id: 'f', label: 'Date' },
+    ]) {
+      const compiled = compileDshGo({ items: [field, { type: 'submit', label: 'Send', groups: ['f'], action: 'send' }] }, 'panel')
+      expect(compiled.degradations).toContainEqual(expect.objectContaining({ kind: 'unsupported', reason: 'submit_unsupported_input' }))
+    }
+  })
+
+  it('projects entity-card, compare, diff, and file-tree cleanly across tool, fence, and panel surfaces within budgets',() => {
+    const specs: GenuiSpec[] = [
+      {
+        items: [{
+          type: 'entity-card',
+          name: 'DeepSeek Harness',
+          description: 'Runtime plugin host',
+          metadata: [{ label: 'Version', value: '0.22.0' }, { label: 'License', value: 'MIT' }],
+          href: 'https://example.com/dsh',
+          sourceLabel: 'Docs',
+          actions: [{ label: 'Open', action: 'open_dsh', tone: 'primary' }],
+        }],
+      },
+      {
+        items: [{
+          type: 'compare',
+          title: 'Before vs After',
+          mode: 'slider',
+          before: { src: 'https://example.com/a.png', label: 'Old', caption: 'v1' },
+          after: { src: 'https://example.com/b.png', label: 'New', caption: 'v2' },
+        }],
+      },
+      {
+        items: [{
+          type: 'diff',
+          diffs: Array.from({ length: 15 }, (_, i) => ({
+            path: `src/file-${i}.ts`,
+            oldText: Array.from({ length: 40 }, (_, l) => `const old_${l} = ${l}`).join('\n'),
+            newText: Array.from({ length: 40 }, (_, l) => `const new_${l} = ${l + 1}`).join('\n'),
+          })),
+        }],
+      },
+      {
+        items: [{
+          type: 'file-tree',
+          items: Array.from({ length: 8 }, (_, i) => ({
+            name: `dir-${i}`,
+            type: 'dir' as const,
+            children: Array.from({ length: 10 }, (_, j) => ({
+              name: `sub-${j}`,
+              type: 'dir' as const,
+              children: [{ name: 'deep', type: 'dir' as const, children: [{ name: 'deeper', type: 'dir' as const, children: [{ name: 'leaf.ts', type: 'file' as const }] }] }],
+            })),
+          })),
+        }],
+      },
+    ]
+
+    for (const spec of specs) {
+      for (const surface of ['tool', 'fence', 'panel'] as const) {
+        const compiled = compileDshGo(spec, surface)
+        expect(compiled.hasEffectiveContent).toBe(true)
+        expect(fitsNativeView(compiled.view, surface)).toBe(true)
+      }
+    }
+    // Truncated diff & file-tree should include omission notices
+    expect(JSON.stringify(compileDshGo(specs[2]!, 'tool').view)).toContain('省略')
+    expect(JSON.stringify(compileDshGo(specs[3]!, 'tool').view)).toContain('省略')
+  })
+
+  it('reports non-blocking native_notice diagnostics and host metrics in validate_dsh_ui',async () => {
+    const counts: string[] = []
+    const validator = createValidateDshUiTool(true, metric => counts.push(metric))
+
+    const multiControl: GenuiSpec = {
+      items: [
+        { type: 'select', options: ['A', 'B'], action: 'one' },
+        { type: 'select', options: ['C', 'D'], action: 'two' },
+      ],
+    }
+    expect(compileDualNativeFence(multiControl).skipReason).toBe('multiple_controls')
+    const multiOut = String(await validator.execute({ spec: multiControl }))
+    expect(multiOut).toContain('status=valid')
+    expect(multiOut).toContain('next=emit_fence')
+    expect(multiOut).toContain('native_notice=fence_skipped reason=multiple_controls')
+    expect(multiOut).toContain('validated_json:')
+    expect(counts).toContain('native.fence_skipped')
+
+    const oversized: GenuiSpec = { items: Array.from({ length: 10 }, () => ({ type: 'text', content: 'x'.repeat(1000) })) }
+    expect(compileDualNativeFence(oversized).skipReason).toBe('dual_size_exceeded')
+    const oversizedOut = String(await validator.execute({ spec: oversized }))
+    expect(oversizedOut).toContain('status=valid')
+    expect(oversizedOut).toContain('native_notice=fence_skipped reason=dual_size_exceeded')
+
+    const degraded: GenuiSpec = {
+      items: [
+        { type: 'stat', label: 'Total', value: '42' },
+        { type: 'echart', title: 'Chart', preset: 'bar', data: [{ label: 'A', value: 1 }] },
+      ],
+    }
+    const degradedOut = String(await validator.execute({ spec: degraded }))
+    expect(degradedOut).toContain('status=valid')
+    expect(degradedOut).toContain('native_notice=degraded components=echart')
+    expect(degradedOut).toContain('native_fence_json:')
+    expect(counts).toContain('native.degraded')
   })
 })

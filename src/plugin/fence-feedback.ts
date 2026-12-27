@@ -99,6 +99,7 @@ function isClosedFence(text: string, node: MarkdownCodeNode): boolean {
  * @returns the fences in document order (at most {@link MAX_FENCES}).
  */
 export function extractDshUiFences(text: string): ExtractedFence[] {
+  if (!/dsh-ui/i.test(text)) return []
   const fences: ExtractedFence[] = []
   const visit = (node: MarkdownCodeNode): void => {
     if (fences.length >= MAX_FENCES) return
@@ -642,14 +643,15 @@ export function installFenceFeedback(ctx: Context, enabled: Flag, renderUiToolEn
       return
     }
     if (event.type === 'assistant/message') {
-      const content = (event.data as { message?: { content?: unknown } }).message?.content
-      const text = textOfContent(content)
       const state = stateOf(sessionId)
       state.isSubagent = session.header.parentSession !== undefined
+      if (state.isSubagent) return
+      const content = (event.data as { message?: { content?: unknown } }).message?.content
+      const text = textOfContent(content)
       // Fences are read from the BODY only: a draft in the reasoning block is not
       // a delivery and must not become one.
       const fences = extractDshUiFences(text).length
-      if (live && !state.isSubagent && text.trim()) {
+      if (live && text.trim()) {
         count?.('assistant.message')
         if (fences) {
           count?.('assistant.with_fence')
@@ -718,8 +720,28 @@ export function installFenceFeedback(ctx: Context, enabled: Flag, renderUiToolEn
   }
 
   const restoreHistory = (session: Session): void => {
-    if (sessions.has(String(session.id))) return
-    for (const event of session.snapshotEvents()) observeEvent(session, event)
+    const sessionId = String(session.id)
+    if (sessions.has(sessionId)) return
+    const state = stateOf(sessionId)
+    state.isSubagent = session.header.parentSession !== undefined
+    if (state.isSubagent) return
+    const events = session.snapshotEvents()
+    let startIndex = 0
+    let lastUserPromptIndex = -1
+    for (let i = events.length - 1; i >= 0; i--) {
+      const event = events[i]!
+      if (event.type === 'turn/start') {
+        startIndex = i
+        lastUserPromptIndex = -1
+        break
+      }
+      if (lastUserPromptIndex < 0 && event.type === 'user/message') {
+        const source = (event.data as { source?: { kind?: unknown } }).source
+        if (source?.kind === 'user') lastUserPromptIndex = i
+      }
+    }
+    if (startIndex === 0 && lastUserPromptIndex >= 0) startIndex = lastUserPromptIndex
+    for (let i = startIndex; i < events.length; i++) observeEvent(session, events[i]!)
   }
   ctx.on('session/event', (session, event) => {
     // 服务注入是异步的；首条实时事件也先接管历史，避免丢失旧纠错次数。
