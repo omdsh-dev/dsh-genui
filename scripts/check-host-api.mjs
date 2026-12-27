@@ -43,13 +43,15 @@ if (needsNativeExecutor(toolExports, version, () =>
 const checkRoot = await mkdtemp(join(tmpdir(), 'dsh-genui-host-api-'))
 
 try {
-  for (const name of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'tsconfig.json', 'tsdown.config.ts', 'vitest.config.ts', 'SKILL.md', 'SKILL.compact.md']) {
+  for (const name of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'tsconfig.json', 'tsdown.config.ts', 'vitest.config.ts', 'SKILL.md', 'SKILL.compact.md', 'ICON-NAMES.md']) {
     await cp(join(repoRoot, name), join(checkRoot, name))
   }
   await cp(join(repoRoot, 'src'), join(checkRoot, 'src'), { recursive: true })
   await cp(join(repoRoot, 'tests'), join(checkRoot, 'tests'), { recursive: true })
   // e2e-auth 等测试按 cwd 相对路径读取 scripts/ 源码，隔离目录需要一并拷贝
   await cp(join(repoRoot, 'scripts'), join(checkRoot, 'scripts'), { recursive: true })
+  // skill-contract-gate 等测试校验 docs/ 下的分片与本地文档引用，隔离目录需要一并拷贝
+  await cp(join(repoRoot, 'docs'), join(checkRoot, 'docs'), { recursive: true })
   // Map 的 CI/发布契约测试读取真实工作流；只复制需要的工作流输入。
   await mkdir(join(checkRoot, '.github/workflows'), { recursive: true })
   await cp(join(repoRoot, '.github/workflows/ci.yml'), join(checkRoot, '.github/workflows/ci.yml'))
