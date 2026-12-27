@@ -264,4 +264,28 @@ describe('standalone HTML serialization', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('omits katex and katex-style bundles for non-math exports and embeds both when math is present', () => {
+    const plainArtifact = createGenuiArtifact({ items: [{ type: 'text', content: 'Price $5 and $10, escaped \\$x\\$' }] })
+    const plainHtml = createStandaloneHtmlDocument(plainArtifact, new Map([
+      ['standalone-runtime.js', new TextEncoder().encode('runtime')],
+    ]))
+    const plainDoc = parseHtml(plainHtml)
+    expect(bundleNames(plainDoc)).toEqual(['runtime'])
+
+    const mathArtifact = createGenuiArtifact({ items: [{ type: 'text', content: 'Formula $E = mc^2$' }] })
+    const mathHtml = createStandaloneHtmlDocument(mathArtifact, new Map([
+      ['standalone-runtime.js', new TextEncoder().encode('runtime')],
+      ['katex.js', new TextEncoder().encode('katex-engine')],
+      ['katex-style.js', new TextEncoder().encode('katex-style-woff2')],
+    ]))
+    const mathDoc = parseHtml(mathHtml)
+    expect(bundleNames(mathDoc)).toEqual(['katex', 'katex-style', 'runtime'])
+    expect(bundleText(mathDoc, 'katex')).toBe('katex-engine')
+    expect(bundleText(mathDoc, 'katex-style')).toBe('katex-style-woff2')
+    const csp = cspFromDocument(mathDoc)
+    expect(csp['default-src']).toEqual(["'none'"])
+    expect(csp['font-src']).toEqual(['data:'])
+    expect(csp['connect-src']).toEqual(["'none'"])
+  })
 })

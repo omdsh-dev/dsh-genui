@@ -7,7 +7,6 @@ import { fingerprint } from '../interaction-store.ts'
 import { parseGenuiArtifact } from '../artifact/parse.ts'
 import { setGenuiMediaOverrides } from '../media-overrides.ts'
 import { setLocale } from '../i18n/runtime.ts'
-import './katex-style.ts'
 import './bootstrap-types.ts'
 
 /**

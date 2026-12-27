@@ -21,7 +21,12 @@
 
 import { createMermaidRenderDocument, loadAssetScript, type MermaidRenderDocument } from './asset-script.ts'
 
-export type GenuiAssetName = 'mermaid' | 'three' | 'echarts-core' | 'echarts-full' | 'icons' | 'maplibre'
+export type GenuiAssetName = 'mermaid' | 'three' | 'echarts-core' | 'echarts-full' | 'icons' | 'maplibre' | 'katex'
+
+export interface LoadGenuiAssetOptions {
+  /** Explicit user-initiated retry: bypass the 3-second failure cooldown. */
+  bypassCooldown?: boolean
+}
 
 /** Short per-asset cooldown after failure to prevent request storms on missing routes. */
 export const ASSET_RETRY_COOLDOWN_MS = 3_000
@@ -79,7 +84,7 @@ export function isGenuiAssetActive(name: GenuiAssetName): boolean {
  * @param name - 'mermaid', 'three', 'echarts-core', 'echarts-full', 'icons', or 'maplibre'.
  * @returns the registered engine surface.
  */
-export function loadGenuiAsset<T>(name: GenuiAssetName): Promise<T> {
+export function loadGenuiAsset<T>(name: GenuiAssetName, options?: LoadGenuiAssetOptions): Promise<T> {
   const preloaded = preloadedAsset(name)
   if (preloaded !== undefined) return Promise.resolve(preloaded as T)
   const file = `${name}.js`
@@ -87,8 +92,13 @@ export function loadGenuiAsset<T>(name: GenuiAssetName): Promise<T> {
   if (existing !== undefined) return existing as Promise<T>
   const cooldown = failedCooldown.get(file)
   if (cooldown !== undefined) {
-    if (Date.now() < cooldown.until) return cooldown.promise as Promise<T>
-    failedCooldown.delete(file)
+    if (options?.bypassCooldown === true) {
+      failedCooldown.delete(file)
+    } else if (Date.now() < cooldown.until) {
+      return cooldown.promise as Promise<T>
+    } else {
+      failedCooldown.delete(file)
+    }
   }
   let failed = false
   let mermaidFrame: MermaidRenderDocument | undefined

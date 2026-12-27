@@ -216,7 +216,8 @@ function standaloneKatexCssPlugin(): NonNullable<UserConfig['plugins']>[number] 
   return {
     name: 'dsh-genui-standalone-katex',
     resolveId(source: string, importer: string | undefined) {
-      if (importer !== undefined && resolvePath(dirname(importer), source) === sourcePath) return virtualId
+      const resolved = importer !== undefined ? resolvePath(dirname(importer), source) : resolvePath(PROJECT_ROOT, source)
+      if (resolved === sourcePath) return virtualId
       return null
     },
     async load(id: string) {
@@ -248,7 +249,16 @@ function standaloneKatexCssPlugin(): NonNullable<UserConfig['plugins']>[number] 
         const font = await readFile(fontPath)
         css = css.replaceAll(dependency.placeholder, `data:font/woff2;base64,${font.toString('base64')}`)
       }
-      return `const style = document.createElement('style'); style.dataset.genuiStandaloneKatex = ''; style.textContent = ${JSON.stringify(css)}; document.head.appendChild(style);`
+      return [
+        `if (!document.querySelector('style[data-genui-standalone-katex]')) {`,
+        `  const style = document.createElement('style');`,
+        `  style.dataset.genuiStandaloneKatex = '';`,
+        `  style.textContent = ${JSON.stringify(css)};`,
+        `  document.head.appendChild(style);`,
+        `}`,
+        `const win = globalThis;`,
+        `(win.__GenuiAssets__ ?? (win.__GenuiAssets__ = {})).katexStyle = true;`,
+      ].join('\n')
     },
   }
 }
@@ -306,7 +316,7 @@ const standaloneConfig: UserConfig = {
     'import.meta.env.MODE': JSON.stringify(process.env.NODE_ENV ?? 'production'),
     'import.meta.env': JSON.stringify({ MODE: process.env.NODE_ENV ?? 'production' }),
   },
-  plugins: [standaloneAliasPlugin(), twitterTextPlugin(), cssModulesPlugin(), standaloneKatexCssPlugin()],
+  plugins: [standaloneAliasPlugin(), twitterTextPlugin(), cssModulesPlugin()],
   outputOptions: { entryFileNames: '[name].js', codeSplitting: false },
 }
 
@@ -319,7 +329,7 @@ const standaloneConfig: UserConfig = {
  * main client bundle never contains either engine, so the eager download
  * drops from ~9 MB to the small renderer core.
  */
-function assetConfig(name: 'mermaid' | 'three' | 'echarts' | 'echarts-core' | 'echarts-full' | 'icons' | 'maplibre', entry: string): UserConfig {
+function assetConfig(name: 'mermaid' | 'three' | 'echarts' | 'echarts-core' | 'echarts-full' | 'icons' | 'maplibre' | 'katex' | 'katex-style', entry: string): UserConfig {
   return {
     name: `${ID}/assets/${name}`,
     entry: { [`assets/${name}`]: entry },
@@ -341,7 +351,7 @@ function assetConfig(name: 'mermaid' | 'three' | 'echarts' | 'echarts-core' | 'e
       // The IIFE has no module URL. Every mount supplies our embedded worker Blob URL.
       ...(name === 'maplibre' ? { 'import.meta.url': 'undefined' } : {}),
     },
-    plugins: [purityGate(), maplibreResourcesPlugin()],
+    plugins: [purityGate(), maplibreResourcesPlugin(), ...(name === 'katex-style' ? [standaloneKatexCssPlugin()] : [])],
     outputOptions: {
       entryFileNames: '[name].js',
     },
@@ -394,4 +404,6 @@ export default [
   // Full 749-glyph icon catalogue (~1 MB of path data): fetched once, only
   // when a spec names a glyph outside the 64 inlined in icon-data.ts.
   assetConfig('icons', 'src/client/icons/asset-icons.ts'),
+  assetConfig('katex', 'src/client/asset-katex.ts'),
+  assetConfig('katex-style', 'src/client/standalone/katex-style.ts'),
 ]

@@ -16,6 +16,7 @@ import { exportSvgElementAsPng, exportSvgElementAsSvg } from './chart-export.ts'
 import { QuizSummaryContext } from '../quiz-summary-context.ts'
 import { GENUI_LIMITS } from '../genui-runtime/index.ts'
 import { renderMermaid } from '../mermaid-lazy.ts'
+import { ErrorNotice } from '../ErrorNotice.tsx'
 import { TabStrip } from '../TabStrip.tsx'
 import { PlotBlock } from '../PlotBlock.tsx'
 import { renderNode } from './render-node.tsx'
@@ -331,6 +332,12 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
     const opener = event.currentTarget.parentElement?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')
     if (opener !== null && opener !== undefined) openZoom(opener)
   }, [openZoom])
+  const [retryCount, setRetryCount] = useState(0)
+  const bypassCooldownRef = useRef(false)
+  const handleRetry = useCallback(() => {
+    bypassCooldownRef.current = true
+    setRetryCount(c => c + 1)
+  }, [])
   useEffect(() => restoreFocus, [restoreFocus])
   useEffect(() => {
     let alive = true
@@ -347,11 +354,17 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
     const start = (): void => {
       const target = ref.current
       if (target === null || !alive || !visible || finished || controller !== undefined) return
+      const bypassCooldown = bypassCooldownRef.current
+      bypassCooldownRef.current = false
       const current = new AbortController()
       controller = current
       void (async () => {
         try {
-          const svg = await renderMermaid(code, { signal: current.signal, target })
+          const svg = await renderMermaid(code, {
+            signal: current.signal,
+            target,
+            ...(bypassCooldown ? { bypassCooldown: true } : {}),
+          })
           if (alive && !current.signal.aborted) {
             finished = true
             track('mermaid.ready')
@@ -430,7 +443,7 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
       document.head.removeEventListener('load', onTheme, true)
       scheme?.removeEventListener('change', onTheme)
     }
-  }, [code])
+  }, [code, retryCount])
   return (
     <>
       <div
@@ -461,7 +474,7 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
             </button>
           </div>
           : state.status === 'error'
-            ? <><pre>{code}</pre><div className={css.mermaidErr}>{t('block.mermaidError')}</div></>
+            ? <><pre>{code}</pre><ErrorNotice message={t('block.mermaidError')} retry={handleRetry} /></>
             : <><pre>{code}</pre><div className={css.mermaidHint}>{t('block.mermaidLoading')}</div></>}
       </div>
       {state.status === 'ready' && (
@@ -481,6 +494,12 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
 export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScene3D }) {
   const t = useT()
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [retryCount, setRetryCount] = useState(0)
+  const bypassCooldownRef = useRef(false)
+  const handleRetry = useCallback(() => {
+    bypassCooldownRef.current = true
+    setRetryCount(c => c + 1)
+  }, [])
   const [viewAnnouncement, setViewAnnouncement] = useState('')
   const announcementSeq = useRef(0)
   const ref = useRef<HTMLDivElement | null>(null)
@@ -528,6 +547,8 @@ export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScen
     disabled: status !== 'ready',
   })
   useEffect(() => {
+    const bypassCooldown = bypassCooldownRef.current
+    bypassCooldownRef.current = false
     setStatus('loading')
     let alive = true
     let handle: Scene3DHandle | undefined
@@ -538,6 +559,7 @@ export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScen
           ariaLabel: sceneAriaLabel,
           onContextLost: () => { if (alive) setStatus('error') },
           onContextRestored: () => { if (alive) setStatus('ready') },
+          ...(bypassCooldown ? { bypassCooldown: true } : {}),
         })
         if (alive) {
           handleRef.current = handle
@@ -556,7 +578,7 @@ export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScen
       handleRef.current = null
       handle?.()
     }
-  }, [scene, sceneAriaLabel])
+  }, [scene, sceneAriaLabel, retryCount])
   return (
     <div className={css.scene3dWrap} data-genui-scene3d>
       <div className={css.scene3dHead}>
@@ -588,12 +610,7 @@ export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScen
         visuallyHidden={status !== 'loading'}
         className={status === 'loading' ? css.scene3dHint : undefined}
       />
-      <StatusAnnouncer
-        message={status === 'error' ? t('block.scene3dError') : ''}
-        politeness="assertive"
-        visuallyHidden={status !== 'error'}
-        className={status === 'error' ? css.scene3dHint : undefined}
-      />
+      {status === 'error' && <ErrorNotice message={t('block.scene3dError')} retry={handleRetry} />}
     </div>
   )
 }, (prev, next) => prev.node === next.node || JSON.stringify(prev.node) === JSON.stringify(next.node))

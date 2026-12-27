@@ -10,9 +10,10 @@
  */
 import { assetUrl, isGenuiAssetActive } from './asset-loader.ts'
 import { GENUI_LIMITS } from './genui-runtime/limits.ts'
+import { hasInlineMath } from './inline-math.ts'
 import type { GenuiSpec } from './spec.ts'
 
-export type PrefetchableEngine = 'mermaid' | 'three'
+export type PrefetchableEngine = 'mermaid' | 'three' | 'katex'
 
 const MERMAID_TYPE_RE = /"type"\s*:\s*"mermaid"/
 const SCENE3D_TYPE_RE = /"type"\s*:\s*"scene3d"/
@@ -71,12 +72,24 @@ export function prefetchEnginesForRaw(raw: string): void {
 
 function scanItemsForPrefetch(items: unknown[], found: Set<PrefetchableEngine>): void {
   for (const item of items) {
-    if (found.size === 2) return
+    if (found.size === 3) return
+    if (typeof item === 'string') {
+      if (!found.has('katex') && hasInlineMath(item)) found.add('katex')
+      continue
+    }
     if (typeof item !== 'object' || item === null || !('type' in item) || typeof item.type !== 'string') continue
     const node = item as Record<string, unknown>
     if (node.type === 'mermaid') found.add('mermaid')
     else if (node.type === 'scene3d') found.add('three')
-    if (found.size === 2) return
+    if (!found.has('katex') && node.type !== 'code' && node.type !== 'mermaid' && node.type !== 'diff' && node.type !== 'json' && node.type !== 'visual') {
+      for (const field of ['content', 'title', 'subtitle', 'label', 'description', 'question', 'explanation'] as const) {
+        if (typeof node[field] === 'string' && hasInlineMath(node[field])) {
+          found.add('katex')
+          break
+        }
+      }
+    }
+    if (found.size === 3) return
     if (Array.isArray(node.items) && node.type !== 'image-group') {
       if (node.type === 'carousel') {
         scanItemsForPrefetch(node.items.slice(0, GENUI_LIMITS.maxCarouselItems), found)
@@ -110,6 +123,7 @@ function scanItemsForPrefetch(items: unknown[], found: Set<PrefetchableEngine>):
 /** Recursively detect heavy engine prefetch needs in a parsed `GenuiSpec`. */
 export function detectPrefetchEnginesFromSpec(spec: GenuiSpec): PrefetchableEngine[] {
   const found = new Set<PrefetchableEngine>()
+  if (typeof spec.title === 'string' && hasInlineMath(spec.title)) found.add('katex')
   scanItemsForPrefetch(spec.items, found)
   return [...found]
 }

@@ -704,17 +704,32 @@ export const EChartNode = memo(function EChartNode({ node }: { node: GenuiEChart
     setZoomed(true)
   }, [capturePng])
 
+  const [retryCount, setRetryCount] = useState(0)
+  const bypassCooldownRef = useRef(false)
+  const handleRetry = useCallback(() => {
+    bypassCooldownRef.current = true
+    setStatus('loading')
+    setRetryCount(c => c + 1)
+  }, [])
+
   useEffect(() => {
     let alive = true
     const el = ref.current
     if (el === null) return
 
+    const bypassCooldown = bypassCooldownRef.current
+    bypassCooldownRef.current = false
     setStatus('loading')
     prevStructureRef.current = null
     const current = nodeRef.current
     const option = themeAwareOption(current, el)
 
-    void lazyCreateChart(el, option, { height: current.height ?? 300 }, engine).then((inst) => {
+    void lazyCreateChart(
+      el,
+      option,
+      { height: current.height ?? 300, ...(bypassCooldown ? { bypassCooldown: true } : {}) },
+      engine,
+    ).then((inst) => {
       if (!alive) {
         inst.dispose()
         return
@@ -732,7 +747,7 @@ export const EChartNode = memo(function EChartNode({ node }: { node: GenuiEChart
       instanceRef.current = null
       fontSizeCache.delete(el)
     }
-  }, [engine])
+  }, [engine, retryCount])
 
   // Resize observer: keep the chart responsive.
   useEffect(() => {
@@ -825,7 +840,7 @@ export const EChartNode = memo(function EChartNode({ node }: { node: GenuiEChart
         visuallyHidden={status !== 'loading'}
         className={status === 'loading' ? css.echartHint : undefined}
       />
-      {status === 'error' && <ErrorNotice message={t('echart.failed')} />}
+      {status === 'error' && <ErrorNotice message={t('echart.failed')} retry={handleRetry} />}
       {status === 'ready' && node.title === undefined && <ChartZoomButton onClick={openZoom} />}
       <MermaidZoomDialog
         title={node.title ?? t('block.chartZoomTitle')}

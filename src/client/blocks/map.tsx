@@ -1,9 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { GenuiMap } from '../spec.ts'
 import type { AnswersState } from './state.ts'
 import { repairMap, isMapProjectable } from '../map-data.ts'
 import { useGenuiMapConfig } from '../map-config.ts'
 import { loadMapEngine, type MapController } from '../map-lazy.ts'
+import { ErrorNotice } from '../ErrorNotice.tsx'
 import { useT } from '../i18n/index.ts'
 import css from './map.module.css'
 
@@ -24,6 +25,12 @@ export function MapNode({ node: raw, answers }: { node: GenuiMap; answers?: Answ
   const candidate = stored ?? localSelection
   const selected = node.locations.some(location => location.id === candidate) ? candidate : ''
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [retryCount, setRetryCount] = useState(0)
+  const bypassCooldownRef = useRef(false)
+  const handleRetry = useCallback(() => {
+    bypassCooldownRef.current = true
+    setRetryCount(c => c + 1)
+  }, [])
   const canvas = useRef<HTMLDivElement>(null)
   const controller = useRef<MapController>()
   const uid = useId()
@@ -58,8 +65,10 @@ export function MapNode({ node: raw, answers }: { node: GenuiMap; answers?: Answ
       if (controller.current === active) controller.current = undefined
       active?.destroy()
     }
+    const bypassCooldown = bypassCooldownRef.current
+    bypassCooldownRef.current = false
     setStatus('loading')
-    void loadMapEngine().then(engine => {
+    void (bypassCooldown ? loadMapEngine({ bypassCooldown: true }) : loadMapEngine()).then(engine => {
       if (cancelled || canvas.current === null) return
       const current = latest.current
       mounted = engine.mountMap(canvas.current, current.node, current.selected, {
@@ -79,7 +88,7 @@ export function MapNode({ node: raw, answers }: { node: GenuiMap; answers?: Answ
       }
     }).catch(() => { if (!cancelled) setStatus('failed') })
     return () => { cancelled = true; teardown() }
-  }, [config])
+  }, [config, retryCount])
   useEffect(() => { controller.current?.update(node, selected) }, [node, selected])
   const hasPolarCoordinates = node.locations.some(location => !isMapProjectable(location.coordinates))
     || node.routes?.some(route => route.coordinates.some(point => !isMapProjectable(point)))
@@ -88,9 +97,11 @@ export function MapNode({ node: raw, answers }: { node: GenuiMap; answers?: Answ
   return <section className={css.map} aria-label={label}>
     {node.title !== undefined && <strong>{node.title}</strong>}
     <div ref={canvas} className={css.canvas} style={{ height: node.height ?? 320 }} role="region" aria-label={t('map.canvas')} aria-describedby={`${uid}-status`} />
-    <div id={`${uid}-status`} className={css.status} role="status">
-      {status === 'failed' ? t('map.failed') : status === 'loading' ? t('map.loading') : config === undefined ? t('map.offline') : t('map.hostStyle')}
-    </div>
+    {status === 'failed'
+      ? <div id={`${uid}-status`}><ErrorNotice message={t('map.failed')} retry={handleRetry} /></div>
+      : <div id={`${uid}-status`} className={css.status} role="status">
+        {status === 'loading' ? t('map.loading') : config === undefined ? t('map.offline') : t('map.hostStyle')}
+      </div>}
     {hasPolarCoordinates && <p className={css.status}>{t('map.polar')}</p>}
     <div className={css.controls}>
       <button type="button" disabled={status !== 'ready'} onClick={() => controller.current?.zoom(1)}>{t('map.zoomIn')}</button>

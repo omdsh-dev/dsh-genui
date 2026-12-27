@@ -138,6 +138,50 @@ describe('loadGenuiAsset', () => {
     expect(document.querySelectorAll('iframe[data-genui-mermaid-measure]')).toHaveLength(0)
     createSpy.mockRestore()
   })
+
+  it('allows explicit bypassCooldown retry within 500ms while preserving automatic 3s cooldown and in-flight deduplication', async () => {
+    vi.useFakeTimers()
+    vi.resetModules()
+    const fresh = await import('../src/client/asset-loader.ts')
+
+    // 1. Initial load fails and arms 3s cooldown.
+    const first = fresh.loadGenuiAsset('echarts-core')
+    document.head.querySelector('script')!.dispatchEvent(new Event('error'))
+    await expect(first).rejects.toThrow(/failed to load/)
+    expect(document.head.querySelectorAll('script')).toHaveLength(0)
+
+    // 2. Automatic call at 500ms still hits cooldown without injecting a script.
+    vi.advanceTimersByTime(500)
+    const autoRetry = fresh.loadGenuiAsset('echarts-core')
+    expect(document.head.querySelectorAll('script')).toHaveLength(0)
+    await expect(autoRetry).rejects.toThrow(/failed to load/)
+
+    // 3. Explicit bypassCooldown at 500ms evicts cooldown and injects a new script;
+    //    a concurrent bypassCooldown call deduplicates against the in-flight promise.
+    const manual1 = fresh.loadGenuiAsset('echarts-core', { bypassCooldown: true })
+    const manual2 = fresh.loadGenuiAsset('echarts-core', { bypassCooldown: true })
+    expect(document.head.querySelectorAll('script')).toHaveLength(1)
+
+    // 4. If manual retry fails again, it cleans up and re-arms the 3s cooldown for auto loads.
+    document.head.querySelector('script')!.dispatchEvent(new Event('error'))
+    await expect(manual1).rejects.toThrow(/failed to load/)
+    await expect(manual2).rejects.toThrow(/failed to load/)
+    expect(document.head.querySelectorAll('script')).toHaveLength(0)
+
+    vi.advanceTimersByTime(500)
+    const autoAfterSecondFail = fresh.loadGenuiAsset('echarts-core')
+    expect(document.head.querySelectorAll('script')).toHaveLength(0)
+    await expect(autoAfterSecondFail).rejects.toThrow(/failed to load/)
+
+    // 5. Another explicit bypassCooldown retry succeeds immediately.
+    const api = { createChart: vi.fn() }
+    const manual3 = fresh.loadGenuiAsset<typeof api>('echarts-core', { bypassCooldown: true })
+    const script3 = document.head.querySelector('script')!
+    expect(script3).not.toBeNull()
+    ;(window as unknown as Record<string, unknown>).__GenuiAssets__ = { echartsCore: api }
+    script3.dispatchEvent(new Event('load'))
+    await expect(manual3).resolves.toBe(api)
+  })
 })
 
 describe('icon-lazy recovery', () => {

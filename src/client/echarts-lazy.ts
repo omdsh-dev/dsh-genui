@@ -34,9 +34,12 @@ interface EChartsAssetApi {
 export async function createChart(
   el: HTMLElement,
   option: unknown,
-  opts?: { height?: number },
+  opts?: { height?: number; bypassCooldown?: boolean },
   engine: 'core' | 'full' = 'core',
 ): Promise<EChartsInstance> {
-  const api = await loadGenuiAsset<EChartsAssetApi>(engine === 'full' ? 'echarts-full' : 'echarts-core')
-  return api.createChart(el, option, opts)
+  const api = await loadGenuiAsset<EChartsAssetApi>(
+    engine === 'full' ? 'echarts-full' : 'echarts-core',
+    opts?.bypassCooldown ? { bypassCooldown: true } : undefined,
+  )
+  return api.createChart(el, option, opts?.height !== undefined ? { height: opts.height } : undefined)
 }
