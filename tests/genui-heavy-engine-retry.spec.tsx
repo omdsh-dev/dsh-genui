@@ -101,8 +101,10 @@ describe('Heavy engine ErrorNotice retry with 500ms cooldown bypass', () => {
 
     const canvas = container.querySelector('[role="region"]')!
     const statusId = canvas.getAttribute('aria-describedby')!
-    expect(document.getElementById(statusId)).not.toBeNull()
-    expect(screen.getByRole('alert').textContent).toContain('地图不可用')
+    const statusEl = document.getElementById(statusId)
+    expect(statusEl).not.toBeNull()
+    expect(screen.getByRole('status')).toBe(statusEl)
+    expect(statusEl!.textContent).toContain('地图不可用')
 
     // 2. Retry within 500ms bypasses cooldown and succeeds.
     vi.advanceTimersByTime(500)
@@ -113,16 +115,16 @@ describe('Heavy engine ErrorNotice retry with 500ms cooldown bypass', () => {
       maplibre: { mountMap },
     }
     await act(async () => { script2.dispatchEvent(new Event('load')) })
-    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
     expect(mountMap).toHaveBeenCalledTimes(1)
 
     // 3. Simulate webglcontextlost -> onError -> ErrorNotice retry -> remounts cleanly.
     await act(async () => { latestOptions!.onError() })
     expect(destroy).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('alert').textContent).toContain('地图不可用')
+    expect(screen.getByRole('status').textContent).toContain('地图不可用')
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重试' })) })
-    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
     expect(mountMap).toHaveBeenCalledTimes(2)
   })
 

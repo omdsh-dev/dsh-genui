@@ -98,7 +98,7 @@ export function MapNode({ node: raw, answers }: { node: GenuiMap; answers?: Answ
     {node.title !== undefined && <strong>{node.title}</strong>}
     <div ref={canvas} className={css.canvas} style={{ height: node.height ?? 320 }} role="region" aria-label={t('map.canvas')} aria-describedby={`${uid}-status`} />
     {status === 'failed'
-      ? <div id={`${uid}-status`}><ErrorNotice message={t('map.failed')} retry={handleRetry} /></div>
+      ? <ErrorNotice id={`${uid}-status`} role="status" message={t('map.failed')} retry={handleRetry} />
       : <div id={`${uid}-status`} className={css.status} role="status">
         {status === 'loading' ? t('map.loading') : config === undefined ? t('map.offline') : t('map.hostStyle')}
       </div>}
