@@ -43,6 +43,10 @@ import {
 import { DEFAULT_QR_SCAN_TTL_MS } from '../shared/qr-config.ts'
 import { DEFAULT_SKILL_MODE, SKILL_MODES, type SkillMode } from '../shared/skill-mode.ts'
 
+export const NATIVE_FENCE_PROJECTION_MODES = ['auto', 'on', 'off'] as const
+export type NativeFenceProjectionMode = (typeof NATIVE_FENCE_PROJECTION_MODES)[number]
+export const DEFAULT_NATIVE_FENCE_PROJECTION: NativeFenceProjectionMode = 'auto'
+
 /**
  * Plugin config as passed by the host or written in `cordis.patch.yml`.
  * Unknown values are tolerated at runtime and fall back to safe defaults.
@@ -98,6 +102,12 @@ export interface GenuiPluginConfig {
 
   /** 扫码令牌有效期（毫秒），默认 10 分钟。 */
   qrScanTtlMs?: number
+
+  /**
+   * 是否在 validate_dsh_ui 中启用 dsh-go 原生双格式投影：
+   * auto（默认，仅在宿主注入 dshGo 服务时开启）、on（强制开启）或 off（关闭）。
+   */
+  nativeFenceProjection?: NativeFenceProjectionMode | boolean
 }
 
 /** Fully resolved configuration in effect for one read. */
@@ -115,6 +125,7 @@ export interface ResolvedGenuiConfig {
   readonly mermaidMaxWidth: number
   readonly publicOrigin: string
   readonly qrScanTtlMs: number
+  readonly nativeFenceProjection: NativeFenceProjectionMode
 }
 
 /** Schemastery schema for the plugin row, exported as `Config` for the host. */
@@ -133,6 +144,7 @@ export const Config = z.object({
   mermaidMaxWidth: z.number().min(MIN_MERMAID_MAX_WIDTH).max(MAX_MERMAID_MAX_WIDTH).default(DEFAULT_MERMAID_MAX_WIDTH).volatile(),
   publicOrigin: z.string().default('').volatile(),
   qrScanTtlMs: z.natural().min(1).default(DEFAULT_QR_SCAN_TTL_MS).volatile(),
+  nativeFenceProjection: z.union([z.const('auto'), z.const('on'), z.const('off')]).default(DEFAULT_NATIVE_FENCE_PROJECTION).volatile(),
 })
 
 interface VolatileRef<T> { get(): T }
@@ -185,6 +197,14 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
   const publicOrigin = typeof rawOrigin === 'string' ? rawOrigin.trim() : ''
   const rawTtl = readField(source.qrScanTtlMs, DEFAULT_QR_SCAN_TTL_MS)
   const qrScanTtlMs = typeof rawTtl === 'number' && Number.isFinite(rawTtl) && rawTtl > 0 ? rawTtl : DEFAULT_QR_SCAN_TTL_MS
+  const rawNativeProjection = readField(source.nativeFenceProjection, DEFAULT_NATIVE_FENCE_PROJECTION)
+  const nativeFenceProjection: NativeFenceProjectionMode = rawNativeProjection === true
+    ? 'on'
+    : rawNativeProjection === false
+      ? 'off'
+      : (NATIVE_FENCE_PROJECTION_MODES as readonly unknown[]).includes(rawNativeProjection)
+        ? rawNativeProjection as NativeFenceProjectionMode
+        : DEFAULT_NATIVE_FENCE_PROJECTION
   return {
     fenceSection,
     skillMode,
@@ -201,6 +221,7 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
     mermaidMaxWidth: mermaid.maxWidth,
     publicOrigin,
     qrScanTtlMs,
+    nativeFenceProjection,
   }
 }
 
@@ -219,4 +240,5 @@ export const DEFAULT_GENUI_CONFIG: ResolvedGenuiConfig = {
   mermaidMaxWidth: DEFAULT_MERMAID_MAX_WIDTH,
   publicOrigin: '',
   qrScanTtlMs: DEFAULT_QR_SCAN_TTL_MS,
+  nativeFenceProjection: DEFAULT_NATIVE_FENCE_PROJECTION,
 }

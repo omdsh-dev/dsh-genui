@@ -159,6 +159,10 @@ describe('native chart renderability contract', () => {
     expect(await renderTool.execute({ spec: input })).toContain('rendered=1')
     const unsupported = { items: [...input.items, { type: 'custom-widget', extension: { owner: 'plugin' } }] }
     expect(renderTool.output.presentationMeta!({ spec: unsupported })).toBeNull()
-    await expect(renderTool.execute({ spec: unsupported })).rejects.toThrow("unknown type 'custom-widget'")
+    const renderErr = String(await renderTool.execute({ spec: unsupported }))
+    expect(renderErr).toContain('[genui-render]')
+    expect(renderErr).toContain('status=invalid')
+    expect(renderErr).toContain("unknown type 'custom-widget'")
+    expect(renderErr).toContain('next=fix_and_retry')
   })
 })

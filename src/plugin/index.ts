@@ -569,8 +569,14 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
       // from the settings page adds or removes the model tool live.
       const sync = function* (): Generator<() => void, void, void> {
         const cfg = live()
+        const nativeProjection = (): boolean => {
+          const mode = live().nativeFenceProjection
+          if (mode === 'on') return true
+          if (mode === 'off') return false
+          return ctx.reflect.get('dshGo') !== undefined
+        }
         if (cfg.renderUiTool) yield toolsCtx.tools.register(createRenderUiTool(usage.count))
-        yield toolsCtx.tools.register(createValidateDshUiTool(cfg.fenceSection !== false, usage.count))
+        yield toolsCtx.tools.register(createValidateDshUiTool(cfg.fenceSection !== false, usage.count, { nativeProjection }))
       }
       let disposers: Array<() => void> = []
       const rebuild = (): void => {

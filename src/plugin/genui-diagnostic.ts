@@ -9,7 +9,7 @@ import { isComponentRoot, wrapSingleComponentRoot } from '../client/spec.ts'
 import { isComponentTail } from '../shared/fence-repair.ts'
 
 /** 常见 JSON 语法错因列表，供校验工具与同回合围栏自修共享。 */
-export const COMMON_CAUSES = 'likely_causes=unbalanced_delimiters,unescaped_quote,trailing_comma,unterminated_string,unescaped_backslash'
+export const COMMON_CAUSES = 'likely_causes=unbalanced_delimiters,unescaped_quote,trailing_comma,unterminated_string,unescaped_backslash,unescaped_newline,unescaped_control_char'
 
 /** 统计字符串字面量之外的结构括号数量。 */
 function bracketCounts(raw: string): { '{': number; '}': number; '[': number; ']': number } {

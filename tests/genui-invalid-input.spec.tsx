@@ -49,7 +49,10 @@ describe('invalid GenUI input (#390)', () => {
     const validation = String(await createValidateDshUiTool().execute({ spec }))
     expect(validation).toContain('status=invalid')
     expect(validation).not.toContain('next=emit_fence')
-    await expect(createRenderUiTool().execute({ spec })).rejects.toThrow()
+    const rendered = String(await createRenderUiTool().execute({ spec }))
+    expect(rendered).toContain('[genui-render]')
+    expect(rendered).toContain('status=invalid')
+    expect(rendered).toContain('next=fix_and_retry')
   })
 
   it.each(['Card', 'Tabs', 'custom-widget', 'constructor', '__proto__'])('rejects bare unsupported root %s even when it has valid children', async type => {
@@ -65,7 +68,10 @@ describe('invalid GenUI input (#390)', () => {
     expect(processGenuiSpec(missingItems).errors.join(' ')).toContain('items')
     expect(isRenderableProcess(processGenuiSpec(missingItems))).toBe(false)
     expect(String(await createValidateDshUiTool().execute({ spec: missingItems }))).toContain('status=invalid')
-    await expect(createRenderUiTool().execute({ spec: missingItems })).rejects.toThrow()
+    const renderedMissing = String(await createRenderUiTool().execute({ spec: missingItems }))
+    expect(renderedMissing).toContain('[genui-render]')
+    expect(renderedMissing).toContain('status=invalid')
+    expect(renderedMissing).toContain('next=fix_and_retry')
     expect(isRenderableProcess(processGenuiSpec({ items: [{ type: 'tabs', tabs: [{ label: 'A', items: [] }] }] }))).toBe(true)
     expect(processGenuiSpec({ items: [{ type: 'tabs', tabs: [{ label: 'A', content: { type: 'text', content: 'x' } }] }] }).errors).toEqual([])
   })

@@ -13,7 +13,7 @@ import { apply as applyGenui } from '../src/plugin/index.ts'
 import { SessionStore, mountSessionProjections } from './helpers/host-session.ts'
 
 /** 交付提醒的稳定特征串，出现在 missingBodyCorrectionText 里。 */
-const REMINDER_MARK = '本轮尚未产生正式回答'
+const REMINDER_MARK = 'status=nothing_delivered'
 
 const SPEC = JSON.stringify({ title: '集成测试', gap: 10, items: [{ type: 'callout', tone: 'info', title: '集成测试', content: '集成测试' }] })
 

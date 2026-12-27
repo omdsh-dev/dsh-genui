@@ -70,6 +70,6 @@ description: "Render UI inline through the dsh-ui fence. Use built-in components
 
 - 文本字段支持轻量行内标记：`` `code` ``、`**加粗**`、`==高亮==`、`[文字](https://...)`；换行用 JSON `"\n"`。不要把这些字段写成 Markdown 块；表格用 table、代码用 code、改动对比用 diff。`validate_dsh_ui` 报 `warning=block_markdown` 时按 replacement 改写结构节点并重验。
 - 节点树 ≤200 节点、≤8 层；table ≤50 行×12 列，list ≤50 项，tabs ≤12 项，accordion ≤24 项；visual/code/svg 等源码 ≤12,000 字符。超限会截断/拒绝。
-- 发出前，若 UI ≥3 个组件、含 `table` 或接近上述上限，且 `validate_dsh_ui` 工具可用，先以 `spec` 传围栏 JSON 校验：`next=emit_fence` 时逐字使用 `native_fence_json` 或 `validated_json`；`next=emit_repaired_fence` 逐字用 `repaired_json`，不要再手抄增删；`fix_and_revalidate` 则修正后重验。简单 UI（≤2 组件且远离上限）可直接发。字段拿不准时先校验，别用 `Card`/`Text` 大小写或发明字段。
+- 发出前，若 UI ≥3 个组件、含 `table` 或接近上述上限，且 `validate_dsh_ui` 工具可用，先以 `spec` 传围栏 JSON 字符串校验：`next=emit_fence` 时若为 `emit=original_spec` 直接发原 JSON，若返回 `native_fence_json` 或 `validated_json` 则逐字使用；`next=emit_repaired_fence` 逐字用 `repaired_json`，不要手抄增删；`warning=unknown_field` 非阻断（已剥离），`fix_and_revalidate` 则修正后重验。简单 UI（≤2 组件且远离上限）可直接发。字段拿不准时先校验，别用 `Card`/`Text` 大小写或发明字段。
 - 高频易错：`callout.content`、`table.columns+rows`、`keyvalue.pairs`、`diff.diffs`、`image.src`、`code/mermaid/svg.code`、`copy.text`。文字字段里不要再嵌套 ```` ``` ```` 围栏。
 - 多行 Python 给用户执行时，用 `python - <<'PY'` … `PY` 的单个 heredoc 代码块（整段一次粘贴可运行），不要用带反斜杠续行的 `python -c "…"`；单行表达式才用 `-c`。

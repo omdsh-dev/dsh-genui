@@ -13,6 +13,16 @@ export interface EfficiencyWarning {
 
 const COMPUTED_PLACEHOLDER_RE = /\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}/g
 
+/** 自带外框/边界的组件，不应用无语义底色的带标题单卡再包一层。 */
+const SELF_BOUNDED_CHILD_TYPES = new Set([
+  'table',
+  'echart',
+  'plot',
+  'gantt',
+  'schedule',
+  'choices',
+])
+
 /** 从任意值中收集对 computed 字段的引用（`{{id}}` 或 `{"$computed":"id"}`）。 */
 function collectComputedRefs(value: unknown, out: Set<string>): void {
   if (typeof value === 'string') {
@@ -61,14 +71,22 @@ export function collectEfficiencyWarnings(spec: GenuiSpec): EfficiencyWarning[] 
       displayPath = path
     }
 
-    if (node.type === 'card' && !node.title && !node.tone && node.items.length === 1) {
+    if (node.type === 'card' && !node.tone && node.items.length === 1) {
       const onlyChild = node.items[0]
-      if (onlyChild && !['grid', 'row', 'col'].includes(onlyChild.type)) {
-        warnings.push({
-          kind: 'single_child_card',
-          path,
-          detail: `card wraps a single ${onlyChild.type} child; consider placing it directly without an extra card wrapper`,
-        })
+      if (onlyChild) {
+        if (!node.title && !['grid', 'row', 'col'].includes(onlyChild.type)) {
+          warnings.push({
+            kind: 'single_child_card',
+            path,
+            detail: `card wraps a single ${onlyChild.type} child; consider placing it directly without an extra card wrapper`,
+          })
+        } else if (node.title && SELF_BOUNDED_CHILD_TYPES.has(onlyChild.type)) {
+          warnings.push({
+            kind: 'single_child_card',
+            path,
+            detail: `titled card wraps a single self-bounded ${onlyChild.type}; use an h3 heading and spacing instead of an extra card wrapper`,
+          })
+        }
       }
     }
 
