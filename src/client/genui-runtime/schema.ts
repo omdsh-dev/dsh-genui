@@ -269,7 +269,7 @@ const socialAuthorSchema = recordSchema(['name'], {
 }, {}, {}, { username: 'handle', image: 'avatar', title: 'headline' })
 const xQuoteSchema = recordSchema(['text'], { text: 'string', name: 'string', handle: 'string' }, {}, {}, { content: 'text' })
 const xPostItemSchema = recordSchema(['text'], {
-  text: 'string', images: 'array', quote: 'object',
+  text: 'string', fieldId: 'string', images: 'array', quote: 'object',
 }, { quote: xQuoteSchema }, {}, { content: 'text', body: 'text', media: 'images' })
 
 /** One side of a `compare` pair: the same media policy, plus a visible chip. */
@@ -389,7 +389,7 @@ const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
     ...nodeFields, author: 'object', posts: 'array', timestamp: 'string', limit: 'number',
   }, { tweets: 'posts', thread: 'posts', user: 'author' }, { nested: { author: socialAuthorSchema, posts: xPostItemSchema } }),
   'linkedin-post': schema(['author', 'text'], {
-    ...nodeFields, author: 'object', text: 'string', images: 'array', device: 'string', timestamp: 'string',
+    ...nodeFields, author: 'object', text: 'string', fieldId: 'string', images: 'array', device: 'string', timestamp: 'string',
   }, { content: 'text', body: 'text', media: 'images', user: 'author' }, { nested: { author: socialAuthorSchema }, enums: { device: LINKEDIN_DEVICES } }),
   popover: schema(['label', 'content'], {
     ...nodeFields, label: 'string', content: 'string', trigger: 'string', placement: 'string',
@@ -484,7 +484,7 @@ const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
   map: schema(['locations'], { ...nodeFields, id: 'string', title: 'string', locations: 'array', routes: 'array', selected: 'string', center: 'array', zoom: 'number', height: 'number' }, {}, { nested: { locations: recordSchema(['id', 'label', 'coordinates'], { id: 'string', label: 'string', coordinates: 'array', description: 'string' }), routes: recordSchema(['id', 'label', 'coordinates'], { id: 'string', label: 'string', coordinates: 'array' }) } }),
   mermaid: schema(['code'], { ...nodeFields, code: 'string' }, { content: 'code', text: 'code' }),
   svg: schema(['code'], { ...nodeFields, code: 'string', title: 'string', height: 'number' }, { content: 'code', text: 'code' }),
-  visual: schema(['html'], { ...nodeFields, html: 'string', title: 'string', id: 'string', actions: 'array' }, { allowedActions: 'actions' }),
+  visual: schema([], { ...nodeFields, html: 'string', src: 'string', title: 'string', id: 'string', actions: 'array' }, { allowedActions: 'actions' }),
   plot: schema(['series'], { ...nodeFields, series: 'array', xMin: 'number', xMax: 'number', yMin: 'number', yMax: 'number', title: 'string' }, {}, { nested: { series: plotSeriesSchema } }),
   progress: schema(['value'], { ...nodeFields, value: 'unknown', label: 'string', valueLabel: 'string', variant: 'string', target: 'number' }, {}, { enums: { variant: PROGRESS_VARIANTS } }),
   // `items` joins the §175 aliases: it is the field name models reach for when

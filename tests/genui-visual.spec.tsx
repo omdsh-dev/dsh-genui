@@ -32,16 +32,24 @@ const spec = (source: string, title = 'Ticket'): GenuiSpec => ({ items: [{ type:
 const frameIn = (container: HTMLElement) => container.querySelector<HTMLIFrameElement>('[data-genui-visual] > iframe')!
 
 describe('freeform visual', () => {
-  it('never accepts an unsupported src in place of a renderable inline fragment', () => {
-    const src = '/example.html'
+  it('accepts same-origin relative src while rejecting external URLs and oversize inline html', () => {
     const sibling = { type: 'text', content: 'Before' }
-    for (const fields of [{ src }, { src, html: 'x'.repeat(GENUI_LIMITS.maxCode + 1) }]) {
-      const result = processGenuiSpec({ items: [sibling, { type: 'visual', ...fields }] })
-      expect(result.errors.some(message => message.includes('items[1].html'))).toBe(true)
+    // Cross-origin / protocol-relative / javascript URLs are still rejected.
+    for (const badSrc of ['https://evil.example/app.html', '//evil.example/app.html', 'javascript:alert(1)']) {
+      const result = processGenuiSpec({ items: [sibling, { type: 'visual', src: badSrc }] })
+      expect(result.errors.some(message => message.includes('items[1].src') || message.includes('items[1].html'))).toBe(true)
       expect(result.spec?.items).toEqual([sibling])
     }
-    const repaired = processGenuiSpec({ items: [{ type: 'visual', src, html }] })
-    expect(repaired.spec?.items).toEqual([{ type: 'visual', html }])
+    // Same-origin relative src (including long /api/file paths > 60 chars) is accepted without truncation.
+    const longSrc = '/api/file?path=reports/2026/quarter-three/deeply-nested/interactive-dashboard-v2.html'
+    expect(longSrc.length).toBeGreaterThan(60)
+    const okFile = processGenuiSpec({ items: [{ type: 'visual', src: longSrc }] })
+    expect(okFile.errors).toEqual([])
+    expect(okFile.spec?.items).toEqual([{ type: 'visual', src: longSrc }])
+    // Oversize inline html without valid src is rejected.
+    const oversize = processGenuiSpec({ items: [sibling, { type: 'visual', html: 'x'.repeat(GENUI_LIMITS.maxCode + 1) }] })
+    expect(oversize.errors.some(message => message.includes('items[1].html'))).toBe(true)
+    expect(oversize.spec?.items).toEqual([sibling])
   })
 
   it('keeps complete source verbatim, and diagnoses an invalid fragment without truncating executable text', () => {
@@ -171,13 +179,12 @@ describe('freeform visual', () => {
       }))
     }
 
-    // Valid saveState persists under id@fingerprint
+    // Valid saveState persists under id@fingerprint and flows into public state snapshots
+    // (when-hidden visuals remain excluded, and sensitive keys are scrubbed in state-summary).
     send('saveState', { zoom: 1.5, selected: ['a', 'b'] })
     const slot = visualStateSlot('board', html)
-    // Export, refine and continue use public snapshots. Only the local store
-    // should receive the visual's private data, even when it is visible.
     expect(snapshots.length).toBeGreaterThan(0)
-    expect(snapshots.every(snapshot => snapshot === undefined)).toBe(true)
+    expect(snapshots.at(-1)?.[slot]).toBe(JSON.stringify({ zoom: 1.5, selected: ['a', 'b'] }))
 
     // Over-deep state (> 4) is rejected
     send('saveState', { a: { b: { c: { d: { e: 1 } } } } })
@@ -356,15 +363,28 @@ describe('freeform visual', () => {
     expect(view.queryByRole('alert')).toBeNull()
   })
 
-  it('never copies local visual JSON into drafts, JSON, imported tools or standalone artifacts', () => {
-    const card: GenuiSpec = { items: [{ type: 'visual', id: 'one', html }] }
+  it('passes validated visualStates through drafts, JSON, and parsed artifacts while scrubbing sensitive keys and unmatched slots', () => {
+    const card: GenuiSpec = { items: [{ type: 'visual', id: 'one', title: 'Calc', html }] }
     const slot = visualStateSlot('one', html)
-    const state = { visualStates: { [slot]: '{"private":"mine"}' } }
-    expect(extractSanitizedStateSummary(card, state).count).toBe(0)
+    const state = { visualStates: { [slot]: '{"step":2,"apiKey":"secret-token","note":"ready"}' } }
+    const summary = extractSanitizedStateSummary(card, state)
+    expect(summary.count).toBeGreaterThan(0)
+    expect(summary.text).toContain('step')
+    expect(summary.text).toContain('ready')
+    expect(summary.text).not.toContain('secret-token')
+    expect(summary.text).not.toContain('apiKey')
+    // Unmatched visual spec without id does not expose unrelated visualStates in summary.
     expect(extractSanitizedStateSummary(spec('other'), state).count).toBe(0)
-    const artifact = createGenuiArtifact(card, state)
-    expect(artifact.state?.visualStates).toBeUndefined()
-    expect(parseGenuiArtifact({ ...artifact, state })?.state?.visualStates).toBeUndefined()
+    // Validated visualStates survive artifact creation and parsing; malformed/oversize entries are dropped.
+    const artifact = createGenuiArtifact(card, {
+      visualStates: {
+        [slot]: '{"step":2}',
+        'bad@slot': 'not-json',
+        'deep@slot': '{"a":{"b":{"c":{"d":{"e":1}}}}}',
+      },
+    })
+    expect(artifact.state?.visualStates).toEqual({ [slot]: '{"step":2}' })
+    expect(parseGenuiArtifact(artifact)?.state?.visualStates).toEqual({ [slot]: '{"step":2}' })
   })
 
   it.each(['not JSON', JSON.stringify({ note: '字'.repeat(6200) }), '{"a":{"b":{"c":{"d":{"e":1}}}}}'])(

@@ -23,6 +23,8 @@ export interface GenuiPortabilityReport {
   hasModelActions: boolean
   /** The exported document needs to embed a local srcdoc. */
   hasVisual?: true
+  /** File-backed visual URLs (`visual.src`) referenced by the spec. */
+  externalVisuals?: string[]
 }
 
 export type GenuiExportErrorCode =

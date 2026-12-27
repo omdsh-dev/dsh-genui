@@ -304,3 +304,114 @@ export async function inlineStandaloneMedia(
   }
   return media
 }
+
+export const DEFAULT_MAX_VISUAL_BYTES = 512 * 1024
+export const DEFAULT_MAX_TOTAL_VISUAL_BYTES = 2 * 1024 * 1024
+export const DEFAULT_MAX_INLINED_VISUALS = 8
+
+export interface InlineStandaloneVisualOptions {
+  /** Decide whether a same-origin URL path is eligible for inlining. Defaults to `/api/file`. */
+  isAllowedPath?: (url: URL) => boolean
+  /** Maximum bytes allowed for a single inlined visual HTML file. Defaults to 512 KiB. */
+  maxFileBytes?: number
+  /** Maximum total bytes across all inlined visual HTML files. Defaults to 2 MiB. */
+  maxTotalBytes?: number
+  /** Maximum number of file-backed visuals to inline. Defaults to 8. */
+  maxFiles?: number
+  /** Per-request timeout in milliseconds. Defaults to 10s. */
+  timeoutMs?: number
+}
+
+/** Collect all file-backed visual sources (`visual.src` without inline `html`). */
+export function collectGenuiVisualSrcs(spec: GenuiSpec): string[] {
+  const srcs: string[] = []
+  const seen = new Set<string>()
+  walkGenuiNodes(spec, node => {
+    if (node.type !== 'visual') return
+    if (typeof node.html === 'string' && node.html.trim() !== '') return
+    if (typeof node.src !== 'string' || node.src.trim() === '') return
+    const src = node.src.trim()
+    if (!seen.has(src)) {
+      seen.add(src)
+      srcs.push(src)
+    }
+  })
+  return srcs
+}
+
+/**
+ * Read same-origin `/api/file` HTML documents referenced by file-backed `visual`
+ * nodes so standalone HTML exports can render offline without HTTP 503.
+ * Enforces `text/html` MIME, per-file/total byte budgets, and per-request timeout.
+ */
+export async function inlineStandaloneVisuals(
+  spec: GenuiSpec,
+  baseURI: string,
+  fetchImpl: typeof fetch = fetch,
+  options: InlineStandaloneVisualOptions = {},
+): Promise<Map<string, string>> {
+  const base = new URL(baseURI)
+  const isAllowedPath = options.isAllowedPath ?? isDefaultAllowedMediaPath
+  const maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_VISUAL_BYTES
+  const maxTotalBytes = options.maxTotalBytes ?? DEFAULT_MAX_TOTAL_VISUAL_BYTES
+  const maxFiles = options.maxFiles ?? DEFAULT_MAX_INLINED_VISUALS
+  const timeoutMs = options.timeoutMs ?? DEFAULT_MEDIA_TIMEOUT_MS
+
+  const visuals = new Map<string, string>()
+  if (maxFileBytes <= 0 || maxTotalBytes <= 0 || maxFiles <= 0) return visuals
+
+  const sources = collectGenuiVisualSrcs(spec)
+  const candidates: Array<{ src: string; url: URL }> = []
+  for (const src of sources) {
+    try {
+      const url = new URL(src, base)
+      if (url.protocol !== base.protocol || url.host !== base.host) continue
+      if (!isAllowedPath(url)) continue
+      candidates.push({ src, url })
+    } catch {
+      // Ignore malformed URLs; standalone runtime will show offline ErrorNotice.
+    }
+  }
+  if (candidates.length === 0) return visuals
+
+  let totalBytes = 0
+  let inlinedCount = 0
+  const decoder = new TextDecoder()
+
+  for (const { src, url } of candidates) {
+    if (inlinedCount >= maxFiles || totalBytes >= maxTotalBytes) break
+    try {
+      const response = await fetchWithTimeout(fetchImpl, url.href, {
+        credentials: 'same-origin',
+        redirect: 'error',
+      }, timeoutMs)
+      if (!response.ok || response.redirected) {
+        await response.body?.cancel().catch(() => {})
+        continue
+      }
+      if (response.url !== '') {
+        const finalUrl = new URL(response.url, base)
+        if (finalUrl.protocol !== base.protocol || finalUrl.host !== base.host || !isAllowedPath(finalUrl)) {
+          await response.body?.cancel().catch(() => {})
+          continue
+        }
+      }
+      const mime = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+      if (mime !== 'text/html') {
+        await response.body?.cancel().catch(() => {})
+        continue
+      }
+      const bytes = await readResponseWithinLimit(response, maxFileBytes, () => maxTotalBytes - totalBytes)
+      if (bytes === null || bytes.byteLength === 0) continue
+      if (inlinedCount >= maxFiles || totalBytes + bytes.byteLength > maxTotalBytes) continue
+      const html = decoder.decode(bytes)
+      if (html.trim() === '') continue
+      totalBytes += bytes.byteLength
+      inlinedCount += 1
+      visuals.set(src, html)
+    } catch {
+      // Unreadable or timed-out files gracefully degrade to ErrorNotice offline.
+    }
+  }
+  return visuals
+}

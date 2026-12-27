@@ -212,6 +212,7 @@ export function GenuiSettingsPanel({ form }: GenuiSettingsPanelProps) {
     void form.mutate(ops, snapshot.revision).then((ok) => {
       track(ok ? 'settings.saved' : 'settings.failed')
       if (ok) {
+        track(value.skillMode === 'compact' ? 'settings.skill_compact' : 'settings.skill_full')
         setDraft(undefined)
         setState({ phase: 'saved' })
       } else {

@@ -33,9 +33,10 @@ import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { useMenuKeyboard } from './a11y/index.ts'
 import { TemplateDrawer } from './TemplateDrawer.tsx'
 import { clearBlockState, fingerprint, savedToolStateKey, type BlockInteractionState } from './interaction-store.ts'
+import { restoreSavedTool, type SavedGenuiTool } from './tool-store.ts'
 import {
   clearSessionPanel,
-  getPanelExpandToken,
+  getPanelExpandRequest,
   getPanelSpec, getPanelNotice, setPanelNotice, subscribePanelNotice,
   getPanelStateKey,
   getPanelToolId,
@@ -107,7 +108,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   const spec = useSyncExternalStore(subscribePanel, () => getPanelSpec(sessionId))
   const activeToolId = useSyncExternalStore(subscribePanel, () => getPanelToolId(sessionId))
   const stateKey = useSyncExternalStore(subscribePanel, () => getPanelStateKey(sessionId))
-  const expandToken = useSyncExternalStore(subscribePanelExpand, () => getPanelExpandToken(sessionId))
+  const expandRequest = useSyncExternalStore(subscribePanelExpand, () => getPanelExpandRequest(sessionId))
   const notice = useSyncExternalStore(subscribePanelNotice, () => getPanelNotice(sessionId))
   const [retryingNotice, setRetryingNotice] = useState(false)
   const [collapsed, setCollapsed] = useState(true)
@@ -123,6 +124,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   // Template center (0.9.4) + my tools + achievements (0.9.5): the drawer host —
   // null = closed, 'templates' | 'tools' | 'achievements' = open on that tab.
   const [drawer, setDrawer] = useState<null | 'templates' | 'tools' | 'achievements'>(null)
+  const [initialToolQuery, setInitialToolQuery] = useState<{ query: string; token: number } | undefined>(undefined)
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const menuList = useRef<HTMLDivElement>(null)
@@ -130,7 +132,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   const { onMenuKeyDown, onTriggerKeyDown, closeAndRestoreFocus } = useMenuKeyboard({
     open: menuOpen, menuRef: menuList, triggerRef: menuTrigger, onClose: () => setMenuOpen(false),
   })
-  const [flash, setFlash] = useState<string | null>(null)
+  const [flash, setFlash] = useState<{ text: string; actionLabel?: string; onAction?: () => void } | null>(null)
   const flashTimer = useRef(0)
   const [panelState, setPanelState] = useState<BlockInteractionState | undefined>(undefined)
   const [toolResetGen, setToolResetGen] = useState(0)
@@ -190,8 +192,17 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   // user collapsed it manually: the monotone token guarantees a fresh request
   // is never mistaken for the previous one.
   useEffect(() => {
-    if (expandToken > 0) setCollapsed(false)
-  }, [expandToken])
+    if (expandRequest.token <= 0) return
+    setCollapsed(false)
+    if (expandRequest.drawer !== undefined) {
+      setDrawer(expandRequest.drawer)
+      if (expandRequest.drawer === 'tools' && expandRequest.query !== undefined) {
+        setInitialToolQuery({ query: expandRequest.query, token: expandRequest.token })
+      }
+    } else {
+      setDrawer(null)
+    }
+  }, [expandRequest])
 
   // Session teardown: the dock is session-scoped, so unmount means the host
   // pruned or destroyed the session's scope. Release the session's panel
@@ -331,16 +342,24 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   if (!hasSpec) return null
 
   const heightPercent = Math.round(((currentHeight - PANEL_HEIGHT_MIN) / (PANEL_HEIGHT_MAX - PANEL_HEIGHT_MIN)) * 100)
-  const showFlash = (text: string): void => {
-    setFlash(text)
+  const showFlash = (
+    text: string,
+    options?: { durationMs?: number; actionLabel?: string; onAction?: () => void },
+  ): void => {
+    setFlash({
+      text,
+      ...(options?.actionLabel !== undefined ? { actionLabel: options.actionLabel } : {}),
+      ...(options?.onAction !== undefined ? { onAction: options.onAction } : {}),
+    })
     window.clearTimeout(flashTimer.current)
-    flashTimer.current = window.setTimeout(() => setFlash(null), 2500)
+    flashTimer.current = window.setTimeout(() => setFlash(null), options?.durationMs ?? 2500)
   }
 
   const handleContinueWithState = async (): Promise<void> => {
     if (spec === null) return
     const draft = buildContinueWithStateDraft(spec, panelState)
     if (draft === '') return
+    track('panel.continue_with_state')
     const accepted = insertTemplate?.(draft) ?? (insertTemplate === undefined ? false : true)
     if (accepted !== false) {
       showFlash(t('panel.flash.stateInserted'))
@@ -352,10 +371,29 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
 
   const handleResetToolState = (): void => {
     if (activeToolId === null) return
+    track('tool.reset')
     clearBlockState(savedToolStateKey(activeToolId))
     setPanelState(undefined)
     setToolResetGen(g => g + 1)
     showFlash(t('panel.flash.toolReset'))
+  }
+
+  const handleDeleteTool = (
+    tool: SavedGenuiTool,
+    state: BlockInteractionState | undefined,
+    index: number,
+  ): void => {
+    showFlash(t('tools.deletedFlash', { name: tool.name }), {
+      durationMs: 5000,
+      actionLabel: t('tools.undo'),
+      onAction: () => {
+        const outcome = restoreSavedTool(tool, state, index)
+        if (outcome.ok) {
+          track('tool.undo')
+          showFlash(t('tools.restoredFlash', { name: tool.name }))
+        }
+      },
+    })
   }
 
   return (
@@ -427,7 +465,9 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
                   tabIndex={-1}
                   className={`${css.panelMenuItem}${drawer === tab ? ` ${css.panelMenuItemActive}` : ''}`}
                   onClick={() => {
-                    if (drawer !== tab && tab !== 'tools') track(tab === 'templates' ? 'template.open' : 'achievements.open')
+                    if (drawer !== tab) {
+                      track(tab === 'templates' ? 'template.open' : tab === 'tools' ? 'panel.tools_open' : 'achievements.open')
+                    }
                     setCollapsed(false)
                     setDrawer(current => current === tab ? null : tab)
                     closeAndRestoreFocus()
@@ -481,6 +521,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
           {drawer !== null && (
             <TemplateDrawer
               tab={drawer}
+              {...(initialToolQuery !== undefined ? { initialToolQuery } : {})}
               onUse={(text) => {
                 recordTemplateUse()
                 track('template.insert')
@@ -488,11 +529,13 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
                 showFlash(t('panel.flash.inserted'))
               }}
               onOpenTool={(tool) => {
+                track('tool.open')
                 setLocalPanel(sessionId, tool.artifact.spec, { toolId: tool.id })
                 requestPanelExpand(sessionId)
                 setDrawer(null)
                 showFlash(t('panel.flash.toolOpened', { name: tool.name }))
               }}
+              onDeleteTool={handleDeleteTool}
             />
           )}
           {spec !== null && (
@@ -512,6 +555,8 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
                       spec={spec}
                       sessionId={sessionId}
                       stateKey={stateKey}
+                      usageSurface="tool"
+                      activeToolId={activeToolId}
                       onStateSnapshot={setPanelState}
                     />
                   </ErrorBoundary>
@@ -527,6 +572,8 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
                         spec={spec}
                         sessionId={sessionId}
                         stateKey={stateKey}
+                        usageSurface="tool"
+                        activeToolId={activeToolId}
                         onStateSnapshot={setPanelState}
                       />
                     </ErrorBoundary>,
@@ -568,7 +615,18 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
         </div>
       )}
       {flash !== null && (
-        <div className={css.panelFlash} role="status">{flash}</div>
+        <div className={css.panelFlash} role="status">
+          <span>{flash.text}</span>
+          {flash.actionLabel !== undefined && flash.onAction !== undefined && (
+            <button
+              type="button"
+              className={css.actionRetryBtn}
+              onClick={flash.onAction}
+            >
+              {flash.actionLabel}
+            </button>
+          )}
+        </div>
       )}
     </div>
   )

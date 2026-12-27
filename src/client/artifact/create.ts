@@ -1,18 +1,27 @@
 import { currentLocale } from '../i18n/index.ts'
 import { processGenuiSpec } from '../guard.ts'
 import type { BlockInteractionState } from '../interaction-store.ts'
+import { restoreVisualStates } from '../blocks/visual-state.ts'
 import type { GenuiNode, GenuiSpec } from '../spec.ts'
 import { GenuiExportError, GENUI_ARTIFACT_FORMAT, GENUI_ARTIFACT_VERSION, type CreateGenuiArtifactOptions, type GenuiArtifactTheme, type GenuiArtifactV1 } from './types.ts'
 
-/** 复制 durable 状态并移除密码字段。 */
+/** 复制 durable 状态并移除密码字段，同时过滤超限或畸形的 visualStates 与 quizAnswers。 */
 function safeState(state: BlockInteractionState | undefined, secretIds: Set<string>): BlockInteractionState | undefined {
   if (state === undefined) return undefined
   const fields = Object.fromEntries(Object.entries(state.fields ?? {}).filter(([id]) => !secretIds.has(id)))
+  const visualStates = restoreVisualStates(state.visualStates)
+  const quizAnswers = state.quizAnswers === undefined
+    ? {}
+    : Object.fromEntries(
+      Object.entries(state.quizAnswers).filter(([, idx]) => typeof idx === 'number' && Number.isSafeInteger(idx) && idx >= 0),
+    )
   return {
     ...(state.answers === undefined ? {} : { answers: { ...state.answers } }),
     ...(state.multiAnswers === undefined ? {} : { multiAnswers: Object.fromEntries(Object.entries(state.multiAnswers).map(([id, values]) => [id, [...values]])) }),
     ...(state.locked === undefined ? {} : { locked: state.locked }),
     ...(Object.keys(fields).length === 0 ? {} : { fields }),
+    ...(Object.keys(visualStates).length === 0 ? {} : { visualStates }),
+    ...(Object.keys(quizAnswers).length === 0 ? {} : { quizAnswers }),
   }
 }
 

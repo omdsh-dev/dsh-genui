@@ -21,7 +21,9 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { extractActionError, isPromiseLike, normalizeActionResult, type GenuiActionResult } from './action-context.ts'
 import { GENUI_NATIVE_TYPES } from './genui-runtime/schema.ts'
 import type { GenuiSpec } from './spec.ts'
-import { requestPanelExpand, setLocalPanel, setPanelNotice } from './panel-store.ts'
+import { getPanelSpec, requestPanelDrawer, requestPanelExpand, setLocalPanel, setPanelNotice } from './panel-store.ts'
+import { listSavedTools, type SavedGenuiTool } from './tool-store.ts'
+import { summarizeSpecComponents } from './state-summary.ts'
 import { t } from './i18n/index.ts'
 
 type PanelInputTriggerSource = InputTriggerSource & {
@@ -60,10 +62,30 @@ export function defaultPanelSpec(): GenuiSpec {
   }
 }
 
+function findSavedToolMatches(keyword: string): readonly SavedGenuiTool[] {
+  const q = keyword.trim().toLowerCase()
+  const all = listSavedTools()
+  if (q === '') return all
+  const exact = all.filter(tool => tool.name.trim().toLowerCase() === q)
+  if (exact.length === 1) return exact
+  return all.filter(tool => {
+    const components = summarizeSpecComponents(tool.artifact.spec).join(' ').toLowerCase()
+    return tool.name.toLowerCase().includes(q)
+      || (tool.artifact.spec.title ?? '').toLowerCase().includes(q)
+      || components.includes(q)
+  })
+}
+
+function ensurePanelHasSpec(sessionId: string): void {
+  if (getPanelSpec(sessionId) === null) {
+    setLocalPanel(sessionId, defaultPanelSpec())
+  }
+}
+
 /** Shared command application: apply the local override (default panel +
- * expand, or clear). The override is the fold base and shields against every
- * replay at/below the highest message seq seen so far; the next later real
- * tool/fence operation replaces or merges into it as usual. */
+ * expand, clear, or direct drawer/tool routing). The override is the fold base
+ * and shields against every replay at/below the highest message seq seen so
+ * far; the next later real tool/fence operation replaces or merges into it. */
 function applyPanelCommand(sessionId: string, args: string): void {
   setPanelNotice(sessionId, null)
   const cmd = args.trim().toLowerCase()
@@ -145,12 +167,38 @@ function panelClaim(sessionId: SessionId, sendInstruction: SendPanelInstruction)
     hint: t('panel.cmd.hint'),
     submit: async (args: string, _actx: ClientContext) => {
       const instruction = args.trim()
-      track(instruction === '' ? 'panel.command' : /^(clear|off|close)$/i.test(instruction) ? 'panel.clear' : 'panel.instruction')
-      if (instruction === '' ) {
+      if (instruction === '') {
+        track('panel.command')
         applyPanelCommand(sessionId, '')
       } else if (/^(clear|off|close)$/i.test(instruction)) {
+        track('panel.clear')
         applyPanelCommand(sessionId, instruction)
+      } else if (/^templates$/i.test(instruction)) {
+        setPanelNotice(sessionId, null)
+        ensurePanelHasSpec(sessionId)
+        requestPanelDrawer(sessionId, 'templates')
+        track('template.open')
+      } else if (/^tools?$/i.test(instruction)) {
+        setPanelNotice(sessionId, null)
+        ensurePanelHasSpec(sessionId)
+        requestPanelDrawer(sessionId, 'tools', '')
+        track('panel.tools_open')
+      } else if (/^tools?\s+(.+)$/i.test(instruction)) {
+        const keyword = instruction.replace(/^tools?\s+/i, '').trim()
+        setPanelNotice(sessionId, null)
+        const matches = findSavedToolMatches(keyword)
+        if (matches.length === 1) {
+          const tool = matches[0]!
+          setLocalPanel(sessionId, tool.artifact.spec, { toolId: tool.id })
+          requestPanelExpand(sessionId)
+          track('tool.open')
+        } else {
+          ensurePanelHasSpec(sessionId)
+          requestPanelDrawer(sessionId, 'tools', keyword)
+          track('panel.tools_open')
+        }
       } else {
+        track('panel.instruction')
         // Instructed panel: show the default spec instantly for feedback,
         // then let the model replace it with the requested content.
         applyPanelCommand(sessionId, '')

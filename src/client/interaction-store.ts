@@ -25,8 +25,10 @@ export interface BlockInteractionState {
   locked?: boolean
   /** field id → current value (input/textarea with an `id`). */
   fields?: Record<string, string>
-  /** visual id@fingerprint → serialized bounded JSON state (≤ 16 KiB). */
+  /** visual id@fingerprint or id@stable → serialized bounded JSON state (≤ 16 KiB). */
   visualStates?: Record<string, string>
+  /** quiz key → chosen option index. */
+  quizAnswers?: Record<string, number>
 }
 
 const STORE_KEY = 'dsh.genui.interaction'
@@ -59,6 +61,7 @@ export function isEmptyBlockState(state: BlockInteractionState | null | undefine
   if (state.multiAnswers !== undefined && Object.keys(state.multiAnswers).length > 0) return false
   if (state.fields !== undefined && Object.keys(state.fields).length > 0) return false
   if (state.visualStates !== undefined && Object.keys(state.visualStates).length > 0) return false
+  if (state.quizAnswers !== undefined && Object.keys(state.quizAnswers).length > 0) return false
   return true
 }
 

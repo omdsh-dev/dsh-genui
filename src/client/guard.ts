@@ -587,7 +587,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
           ...opt('name', str(quoteRecord.name, 120)),
           ...opt('handle', str(quoteRecord.handle, 60)),
         }
-        return [{ text, ...opt('images', images), ...opt('quote', quote) }]
+        return [{ text, ...opt('fieldId', str(record.fieldId, 64)), ...opt('images', images), ...opt('quote', quote) }]
       })
       if (posts.length === 0) return null
       return {
@@ -602,6 +602,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
       if (author === undefined || text === undefined) return null
       return {
         type: 'linkedin-post', author, text,
+        ...opt('fieldId', str(v.fieldId, 64)),
         ...opt('images', repairSocialImages(v.images ?? v.media)),
         ...opt('device', enu(v.device, LINKEDIN_DEVICES)),
         ...opt('timestamp', str(v.timestamp, 80)),
@@ -1072,15 +1073,21 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
       return { type: 'svg', code, ...opt('title', str(v.title, GENUI_LIMITS.maxString)), ...opt('height', int(v.height, 100, 800)) }
     }
     case 'visual': {
-      const html = v.html
-      if (typeof html !== 'string' || html.length > GENUI_LIMITS.maxCode || !html.trim()) return null
+      const rawHtml = typeof v.html === 'string' && v.html.length <= GENUI_LIMITS.maxCode && v.html.trim() ? v.html : undefined
+      // Preserve full legal paths (do not truncate at 60 chars) so long workspace paths stay intact.
+      const rawSrc = typeof v.src === 'string' && v.src.trim() !== '' && v.src.trim().length <= GENUI_LIMITS.maxString
+        ? safeMediaSrc(v.src.trim())
+        : undefined
+      const safeSrc = rawSrc !== undefined && !/^https?:\/\//i.test(rawSrc) ? rawSrc : undefined
+      if (rawHtml === undefined && safeSrc === undefined) return null
       const id = isVisualName(v.id) ? v.id : undefined
       const actions = Array.isArray(v.actions)
         ? [...new Set(v.actions.slice(0, 16).filter(isVisualName))]
         : undefined
       return {
         type: 'visual',
-        html,
+        ...(rawHtml !== undefined ? { html: rawHtml } : {}),
+        ...(safeSrc !== undefined ? { src: safeSrc } : {}),
         ...opt('title', str(v.title, GENUI_LIMITS.maxString)),
         ...opt('id', id),
         ...(actions !== undefined && actions.length > 0 ? { actions } : {}),
@@ -3040,14 +3047,23 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
       }
       isNum('height')
       break
-    case 'visual':
-      if (typeof v.html !== 'string' || !v.html.trim()) errors.push(`${at}.html must be a non-empty HTML fragment`)
-      else if (v.html.length > GENUI_LIMITS.maxCode) errors.push(`${at}.html length ${v.html.length} exceeds code limit ${GENUI_LIMITS.maxCode}; simplify the visual`)
+    case 'visual': {
+      const hasHtml = typeof v.html === 'string' && v.html.trim().length > 0
+      const hasSrc = typeof v.src === 'string' && v.src.trim().length > 0
+      if (!hasHtml && !hasSrc) errors.push(`${at}.html must be a non-empty HTML fragment or provide a same-origin src`)
+      if (typeof v.html === 'string' && v.html.length > GENUI_LIMITS.maxCode) errors.push(`${at}.html length ${v.html.length} exceeds code limit ${GENUI_LIMITS.maxCode}; simplify the visual`)
+      if (hasSrc) {
+        const src = safeMediaSrc((v.src as string).trim())
+        if (src === undefined || /^https?:\/\//i.test(src) || (v.src as string).trim().length > GENUI_LIMITS.maxString) {
+          errors.push(`${at}.src must be a same-origin relative file URL`)
+        }
+      }
       if (v.id !== undefined && !isVisualName(v.id)) errors.push(`${at}.id must be a trimmed string of 1–64 characters`)
       if (v.actions !== undefined && (!Array.isArray(v.actions) || v.actions.length > 16 || !v.actions.every(isVisualName))) {
         errors.push(`${at}.actions must contain at most 16 trimmed action names of 1–64 characters each`)
       }
       break
+    }
     case 'mermaid':
       if (typeof v.code !== 'string') errors.push(`${at}: type 'mermaid' requires code (string)`)
       break

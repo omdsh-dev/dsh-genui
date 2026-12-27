@@ -136,11 +136,20 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   const [storedAnswers, setAnswers] = useState<Record<string, string>>(persisted?.answers ?? {})
   const [storedMultiAnswers, setMultiAnswers] = useState<Record<string, string[]>>(persisted?.multiAnswers ?? {})
   const [storedVisualStates, setStoredVisualStates] = useState(() => restoreVisualStates(persisted?.visualStates))
+  const [storedQuizAnswers, setStoredQuizAnswers] = useState<Record<string, number>>(() => {
+    const raw = persisted?.quizAnswers
+    if (!raw || typeof raw !== 'object') return {}
+    return Object.fromEntries(
+      Object.entries(raw).filter(([, idx]) => typeof idx === 'number' && Number.isSafeInteger(idx) && idx >= 0),
+    )
+  })
+  const stableVisualSlot = typeof spec.stateId === 'string' && spec.stateId.trim() !== ''
   const fieldKinds = useMemo(() => {
     const numeric = new Set<string>()
     const secret = new Set<string>()
     const declared = new Set<string>()
     const visualSlots = new Set<string>()
+    const visualIdsBySlot = new Map<string, string>()
     const fieldOptions = new Map<string, Set<string>>()
     const sliders = new Map<string, GenuiSlider>()
     const unavailable = new Map<string, Set<string>>()
@@ -149,7 +158,15 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     walkGenuiNodes(spec, node => {
       if ((node.type === 'input' || node.type === 'textarea' || node.type === 'editor' || node.type === 'select' || node.type === 'slider' || node.type === 'switch' || node.type === 'map' || node.type === 'date-picker' || node.type === 'segmented-control' || node.type === 'diagram') && node.id !== undefined) declared.add(node.id)
       if (node.type === 'visual' && typeof node.id === 'string' && node.id.trim() !== '') {
-        visualSlots.add(visualStateSlot(node.id, node.html))
+        const source = node.html ?? node.src ?? ''
+        const fpSlot = visualStateSlot(node.id, source, false)
+        visualSlots.add(fpSlot)
+        visualIdsBySlot.set(fpSlot, node.id)
+        if (stableVisualSlot) {
+          const sSlot = visualStateSlot(node.id, source, true)
+          visualSlots.add(sSlot)
+          visualIdsBySlot.set(sSlot, node.id)
+        }
       }
       if (node.type === 'date-picker' && node.id !== undefined) {
         datePickers.set(node.id, { mode: node.mode ?? 'single', ...(node.min === undefined ? {} : { min: node.min }), ...(node.max === undefined ? {} : { max: node.max }) })
@@ -178,8 +195,8 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       if (node.inputType === 'number') numeric.add(node.id)
       if (node.inputType === 'password') secret.add(node.id)
     })
-    return { numeric, secret, declared, visualSlots, fieldOptions, datePickers, optionDefaults, sliders, unavailable }
-  }, [spec])
+    return { numeric, secret, declared, visualSlots, visualIdsBySlot, fieldOptions, datePickers, optionDefaults, sliders, unavailable }
+  }, [spec, stableVisualSlot])
   const secretFields = fieldKinds.secret
   // 计算使用最近的有效数字。可编辑草稿保留原文，提交与续聊只接受有效值。
   const [fieldState, setFieldState] = useState(() => {
@@ -334,6 +351,34 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     dirtyRef.current = true
     setStoredVisualStates(prev => (prev[slot] === serialized ? prev : { ...prev, [slot]: serialized }))
   }, [fieldKinds])
+  const setQuizAnswer = useCallback((key: string, index: number | null) => {
+    dirtyRef.current = true
+    setStoredQuizAnswers(prev => {
+      if (index === null) {
+        if (!Object.hasOwn(prev, key)) return prev
+        const next = { ...prev }
+        delete next[key]
+        return next
+      }
+      if (prev[key] === index) return prev
+      return { ...prev, [key]: index }
+    })
+  }, [])
+  const clearQuizAnswers = useCallback((keys?: readonly string[]) => {
+    dirtyRef.current = true
+    setStoredQuizAnswers(prev => {
+      if (keys === undefined) return Object.keys(prev).length === 0 ? prev : {}
+      let changed = false
+      const next = { ...prev }
+      for (const k of keys) {
+        if (Object.hasOwn(next, k)) {
+          delete next[k]
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [])
   const clear = useCallback(() => {
     dirtyRef.current = true
     setAnswers({})
@@ -344,12 +389,12 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   const answersState = useMemo<AnswersState>(
     () => ({
       answers, multiAnswers, fields, computed: computedResult.values, secretFields, invalidNumericFields, hidden: hiddenKeys, conditionHidden: hiddenKeys, registry: submissionRegistry, locked, round,
-      setAnswer, setMultiAnswer, setField, visualStates, setVisualState, clear, setLocked,
+      setAnswer, setMultiAnswer, setField, visualStates, stableVisualSlot, setVisualState, quizAnswers: storedQuizAnswers, setQuizAnswer, clearQuizAnswers, clear, setLocked,
     }),
-    [answers, multiAnswers, fields, computedResult.values, secretFields, invalidNumericFields, hiddenKeys, submissionRegistry, locked, round, setAnswer, setMultiAnswer, setField, visualStates, setVisualState, clear],
+    [answers, multiAnswers, fields, computedResult.values, secretFields, invalidNumericFields, hiddenKeys, submissionRegistry, locked, round, setAnswer, setMultiAnswer, setField, visualStates, stableVisualSlot, setVisualState, storedQuizAnswers, setQuizAnswer, clearQuizAnswers, clear],
   )
-  // Visual snapshots are private to the card. Do not feed them into exports,
-  // panel summaries, saved tools, or the conversation composer.
+  // Pass validated visualStates and quizAnswers into snapshots so exports, saved
+  // tools, and refine drafts preserve user work while hiding `when`-hidden nodes.
   const shareableState = useMemo(() => {
     const safeFields = Object.fromEntries(Object.entries(fields).filter(([id]) => !secretFields.has(id)))
     return {
@@ -357,8 +402,10 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       ...(Object.keys(multiAnswers).length > 0 ? { multiAnswers } : {}),
       locked,
       ...(Object.keys(safeFields).length > 0 ? { fields: safeFields } : {}),
+      ...(Object.keys(visualStates).length > 0 ? { visualStates } : {}),
+      ...(Object.keys(storedQuizAnswers).length > 0 ? { quizAnswers: storedQuizAnswers } : {}),
     }
-  }, [answers, multiAnswers, locked, fields, secretFields])
+  }, [answers, multiAnswers, locked, fields, secretFields, visualStates, storedQuizAnswers])
   useEffect(() => {
     if (!onStateSnapshot) return
     // Exported JSON/HTML must reopen with the exact visible edit in progress.
@@ -370,16 +417,23 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     const visible = <T,>(values: Record<string, T>) => Object.fromEntries(
       Object.entries(values).filter(([id]) => !hiddenKeys.has(id)),
     )
+    const visibleVisuals = shareableState.visualStates === undefined
+      ? undefined
+      : Object.fromEntries(
+        Object.entries(shareableState.visualStates).filter(([slot]) => {
+          const visId = fieldKinds.visualIdsBySlot.get(slot)
+          return visId === undefined || !hiddenKeys.has(visId)
+        }),
+      )
+    const { visualStates: _droppedVisuals, ...restState } = shareableState
     onStateSnapshot({
-      ...shareableState, answers: visible(shareableState.answers),
+      ...restState, answers: visible(shareableState.answers),
       ...(shareableState.multiAnswers && { multiAnswers: visible(shareableState.multiAnswers) }),
       ...(shareableState.fields && { fields: visible(shareableState.fields) }),
+      ...(visibleVisuals && Object.keys(visibleVisuals).length > 0 ? { visualStates: visibleVisuals } : {}),
     })
-  }, [shareableState, hiddenKeys, onStateSnapshot])
-  const durableState = useMemo(() => ({
-    ...shareableState,
-    ...(Object.keys(visualStates).length > 0 ? { visualStates } : {}),
-  }), [shareableState, visualStates])
+  }, [shareableState, hiddenKeys, fieldKinds, onStateSnapshot])
+  const durableState = shareableState
   const durableRef = useRef(durableState)
   durableRef.current = durableState
   // 流式围栏进入稳定态（stateKey 从 undefined 升级为稳定键）时，若流式期存在用户交互，
@@ -491,9 +545,11 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       })
     },
   }), [])
-  const answeredQuizzes = Object.values(quizEntries)
+  const answeredQuizPairs = Object.entries(quizEntries)
+  const answeredQuizzes = answeredQuizPairs.map(([, entry]) => entry)
   const correctQuizzes = answeredQuizzes.filter(entry => entry.correct).length
-  const wrongQuizzes = answeredQuizzes.filter(entry => !entry.correct)
+  const wrongQuizPairs = answeredQuizPairs.filter(([, entry]) => !entry.correct)
+  const wrongQuizzes = wrongQuizPairs.map(([, entry]) => entry)
 
   return (
     <GenuiSessionContext.Provider value={sessionId}>
@@ -550,6 +606,35 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
                   wrong: wrongQuizzes.length,
                 })}
               </span>
+              {wrongQuizzes.length > 0 && (
+                <button
+                  type="button"
+                  className={css.quizExplain}
+                  data-genui-quiz-retry-wrong
+                  onClick={() => {
+                    const keys = wrongQuizPairs.map(([k]) => k)
+                    clearQuizAnswers(keys)
+                    setQuizEntries(prev => {
+                      const next = { ...prev }
+                      for (const k of keys) delete next[k]
+                      return next
+                    })
+                  }}
+                >
+                  {t('block.quizRetryWrong')}
+                </button>
+              )}
+              <button
+                type="button"
+                className={css.quizExplain}
+                data-genui-quiz-reset-all
+                onClick={() => {
+                  clearQuizAnswers()
+                  setQuizEntries({})
+                }}
+              >
+                {t('block.quizResetAll')}
+              </button>
               {wrongQuizzes.length > 1 && trackedAction !== undefined && (
                 <button
                   type="button"

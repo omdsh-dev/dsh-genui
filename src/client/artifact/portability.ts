@@ -17,7 +17,16 @@ function scan(items: unknown[], report: GenuiPortabilityReport, assets: Set<Genu
     const node = item as GenuiNode & Record<string, unknown>
     if (!GENUI_NATIVE_TYPES.has(node.type)) report.customTypes.push(node.type)
     if (node.type === 'mermaid') assets.add('mermaid')
-    if (node.type === 'visual') report.hasVisual = true
+    if (node.type === 'visual') {
+      report.hasVisual = true
+      if (typeof node.src === 'string' && node.src.trim() !== '') {
+        const src = safeMediaSrc(node.src.trim())
+        if (src !== undefined) {
+          report.externalVisuals ??= []
+          if (!report.externalVisuals.includes(src)) report.externalVisuals.push(src)
+        }
+      }
+    }
     if (node.type === 'scene3d') assets.add('three')
     if (node.type === 'map') assets.add('maplibre')
     if (node.type === 'echart') assets.add(echartEngineFor(node as Extract<GenuiNode, { type: 'echart' }>))

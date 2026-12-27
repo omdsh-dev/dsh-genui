@@ -465,9 +465,13 @@ export function fitsNativeView(view: NativeView,surface: NativeSurface): boolean
 }
 
 /** Fixed stack root is deliberately unknown to the web component vocabulary. */
-export function dualNativeFence(spec: GenuiSpec): Record<string,unknown> | null {
+export function dualNativeFence(
+  spec: GenuiSpec,
+  onDegradations?: (degradations: readonly NativeDegradation[]) => void,
+): Record<string,unknown> | null {
   if (spec.panel || spec.append) return null
   const r = compileDshGo(spec,'fence')
+  onDegradations?.(r.degradations)
   if (r.issues.length) return null
   if (!fitsNativeView(r.view,'fence')) {
     return null
