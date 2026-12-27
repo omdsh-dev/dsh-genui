@@ -420,6 +420,7 @@
     overlay.appendChild(srcBar);
 
     var pre = document.createElement('pre');
+    pre.tabIndex = 0;
     var code = document.createElement('code');
     code.className = 'mono';
     code.dataset.sourceCode = '';
