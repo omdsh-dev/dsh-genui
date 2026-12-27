@@ -2077,8 +2077,12 @@ export function countRenderedNativeGenuiNodes(value: unknown, cap = Number.POSIT
  * @returns chart semantic errors in tree order.
  */
 export function validateGenuiChartSemantics(value: unknown): string[] {
+  const raw = obj(value)
+  const normalized = raw !== undefined && typeof raw.type === 'string' && !Array.isArray(raw.items)
+    ? (normalizeGenuiSpec({ items: [raw] }).value as { items?: unknown[] })?.items?.[0] ?? value
+    : normalizeGenuiSpec(value).value
   const errors: string[] = []
-  visitDeclaredGenuiNodes(value, GENUI_LIMITS.maxNodes + 1, (node, at) => {
+  visitDeclaredGenuiNodes(normalized, GENUI_LIMITS.maxNodes + 1, (node, at) => {
     if (node.type !== 'chart') return
     validateChartNode(node, at, errors)
   })
@@ -2586,12 +2590,55 @@ function validateComputedReferences(title: unknown, items: unknown, computedIds:
   visit(items, 'spec.items', false, 0, false, true)
 }
 
-function validateChartData(value: unknown, at: string, errors: string[]): void {
+function isChartNumericOrComputed(value: unknown): boolean {
+  return (typeof value === 'number' && Number.isFinite(value)) || repairComputedRef(value) !== undefined
+}
+
+function validateChartLabels(v: Record<string, unknown>, at: string, errors: string[]): void {
+  if (v.labels === undefined) return
+  if (!Array.isArray(v.labels) || v.labels.some(label => typeof label !== 'string')) {
+    errors.push(`${at}.labels must be an array of strings`)
+    return
+  }
+  const expectedLen = v.labels.length
+  if (Array.isArray(v.data) && v.data.length > 0 && v.data.every(isChartNumericOrComputed) && v.data.length !== expectedLen) {
+    errors.push(`${at}.data length (${v.data.length}) must match labels length (${expectedLen})`)
+  }
+  if (Array.isArray(v.series)) {
+    for (let index = 0; index < v.series.length; index++) {
+      const series = obj(v.series[index])
+      if (series === undefined || !Array.isArray(series.data)) continue
+      if (series.data.length > 0 && series.data.every(isChartNumericOrComputed) && series.data.length !== expectedLen) {
+        errors.push(`${at}.series[${index}].data length (${series.data.length}) must match labels length (${expectedLen})`)
+      }
+    }
+  }
+}
+
+function validateChartData(value: unknown, at: string, errors: string[], hasLabels = false): void {
   if (!Array.isArray(value)) return
+  let hasBareNumeric = false
   for (let index = 0; index < value.length; index++) {
-    const datum = obj(value[index])
+    const entry = value[index]
     const path = `${at}[${index}]`
+    if (Array.isArray(entry)) {
+      if (entry.length < 2 || entry.length > 3) {
+        errors.push(`${path} tuple must have 2 or 3 elements [label, value, color?]`)
+      } else {
+        if (typeof entry[0] !== 'string') errors.push(`${path}[0] label must be a string`)
+        if (!isChartNumericOrComputed(entry[1])) errors.push(`${path}[1] value must be a finite number`)
+        if (entry.length === 3 && typeof entry[2] !== 'string') errors.push(`${path}[2] color must be a string`)
+      }
+      continue
+    }
+    const datum = obj(entry)
     if (datum === undefined) {
+      if (typeof entry === 'number' && Number.isFinite(entry)) hasBareNumeric = true
+      errors.push(`${path} must be an object`)
+      continue
+    }
+    if (repairComputedRef(entry) !== undefined) {
+      hasBareNumeric = true
       errors.push(`${path} must be an object`)
       continue
     }
@@ -2604,9 +2651,12 @@ function validateChartData(value: unknown, at: string, errors: string[]): void {
       errors.push(`${path}.color must be a string`)
     }
   }
+  if (hasBareNumeric && !hasLabels) {
+    errors.push(`${at}: numeric data points require matching top-level 'labels' or {label, value} objects`)
+  }
 }
 
-function validateChartSeries(value: unknown, at: string, errors: string[]): void {
+function validateChartSeries(value: unknown, at: string, errors: string[], hasLabels = false): void {
   if (!Array.isArray(value)) return
   for (let index = 0; index < value.length; index++) {
     const series = obj(value[index])
@@ -2620,11 +2670,12 @@ function validateChartSeries(value: unknown, at: string, errors: string[]): void
       errors.push(`${path}.color must be a string`)
     }
     if (!Array.isArray(series.data)) errors.push(`${path}.data must be an array`)
-    validateChartData(series.data, `${path}.data`, errors)
+    validateChartData(series.data, `${path}.data`, errors, hasLabels)
   }
 }
 
 function validateChartNode(v: Record<string, unknown>, at: string, errors: string[]): void {
+  validateChartLabels(v, at, errors)
   if (!Array.isArray(v.data) && !Array.isArray(v.series)) {
     errors.push(`${at}: type 'chart' requires data or series (array)`)
   }
@@ -2661,8 +2712,9 @@ function validateChartNode(v: Record<string, unknown>, at: string, errors: strin
   if (kind === 'line' && v.data === undefined && (series === undefined || series.length === 0)) {
     errors.push(`${at}.data is required for line (or provide series)`)
   }
-  validateChartData(v.data, `${at}.data`, errors)
-  validateChartSeries(v.series, `${at}.series`, errors)
+  const hasLabels = v.labels !== undefined
+  validateChartData(v.data, `${at}.data`, errors, hasLabels)
+  validateChartSeries(v.series, `${at}.series`, errors, hasLabels)
 }
 
 /** Validate table rows before repair can silently remove malformed cells. */
@@ -3118,6 +3170,12 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
       if (v.option === undefined && v.data === undefined && v.series === undefined
         && (!Array.isArray(v.links) || v.links.length === 0)) {
         errors.push(`${at}: type 'echart' requires option, data, series, or links`)
+      }
+      if (v.labels !== undefined || v.data !== undefined || v.series !== undefined) {
+        validateChartLabels(v, at, errors)
+        const hasLabels = v.labels !== undefined
+        if (Array.isArray(v.data)) validateChartData(v.data, `${at}.data`, errors, hasLabels)
+        if (Array.isArray(v.series)) validateChartSeries(v.series, `${at}.series`, errors, hasLabels)
       }
       isNum('height')
       break

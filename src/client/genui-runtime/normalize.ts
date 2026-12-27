@@ -1,6 +1,6 @@
 /** Deterministic GenUI alias and structural normalization. */
 import { getComponentSchema } from './schema.ts'
-import type { ComponentRecordSchema } from './schema.ts'
+import type { ComponentRecordSchema, ScalarCoercionKind } from './schema.ts'
 import { isComponentRoot } from '../spec.ts'
 import type { GenuiDiagnostic } from './diagnostics.ts'
 import { isTableRowDetailReachable, tableRowsForDetails } from '../table-details.ts'
@@ -68,14 +68,134 @@ function statMetricsOf(
       metrics.push(normalizeChild(entry, `${path}.items[${index}]`))
       continue
     }
-    if (typeof metric.label !== 'string' && typeof metric.value !== 'string') return null
+    if (typeof metric.label !== 'string' && typeof metric.value !== 'string' && !(typeof metric.value === 'number' && Number.isFinite(metric.value))) return null
     const stat: Record<string, unknown> = { type: 'stat' }
     for (const field of STAT_METRIC_FIELDS) {
       if (metric[field] !== undefined) stat[field] = metric[field]
     }
-    metrics.push(stat)
+    metrics.push(normalizeChild(stat, `${path}.items[${index}]`))
   }
   return metrics
+}
+
+const STRICT_NUMERIC_STRING_RE = /^-?\d+(?:\.\d+)?$/
+
+function isComputedRef(value: unknown): boolean {
+  const holder = record(value)
+  return holder !== undefined && Object.keys(holder).length === 1 && typeof holder.$computed === 'string'
+}
+
+function isChartNumericItem(value: unknown): boolean {
+  return (typeof value === 'number' && Number.isFinite(value)) || isComputedRef(value)
+}
+
+function expandChartTuple(entry: unknown): unknown {
+  if (!Array.isArray(entry) || (entry.length !== 2 && entry.length !== 3)) return entry
+  const [label, value, color] = entry
+  if (typeof label !== 'string' || !isChartNumericItem(value)) return entry
+  if (entry.length === 3 && typeof color !== 'string') return entry
+  return entry.length === 3 ? { label, value, color } : { label, value }
+}
+
+/** Expand chart/echart shared `labels` + numeric arrays and `[label, value, color?]` tuples without warnings. */
+function expandChartShorthand(out: Record<string, unknown>): void {
+  const hasLabels = out.labels !== undefined
+  const validLabels = Array.isArray(out.labels) && out.labels.every(label => typeof label === 'string')
+    ? out.labels as string[]
+    : undefined
+  let labelsMismatch = false
+
+  const expandPointArray = (points: unknown): unknown => {
+    if (!Array.isArray(points)) return points
+    if (points.length > 0 && points.every(isChartNumericItem)) {
+      if (validLabels !== undefined) {
+        if (points.length === validLabels.length) {
+          return points.map((value, index) => ({ label: validLabels[index]!, value }))
+        }
+        labelsMismatch = true
+      }
+      return points
+    }
+    return points.map(expandChartTuple)
+  }
+
+  if (Array.isArray(out.data)) {
+    out.data = expandPointArray(out.data)
+  }
+  if (Array.isArray(out.series)) {
+    out.series = out.series.map(entry => {
+      const holder = record(entry)
+      if (holder === undefined || !Array.isArray(holder.data)) return entry
+      return { ...holder, data: expandPointArray(holder.data) }
+    })
+  }
+  if (hasLabels && validLabels !== undefined && !labelsMismatch) {
+    delete out.labels
+  }
+}
+
+function applyValueAliases(
+  out: Record<string, unknown>,
+  valueAliases: Readonly<Record<string, Readonly<Record<string, string>>>>,
+  at: string,
+  type: string,
+  warnings: GenuiDiagnostic[],
+): void {
+  for (const [field, values] of Object.entries(valueAliases)) {
+    const written = out[field]
+    if (typeof written !== 'string') continue
+    const canonical = Object.hasOwn(values, written) ? values[written] : undefined
+    if (canonical === undefined || canonical === written) continue
+    out[field] = canonical
+    warnings.push({
+      kind: 'alias',
+      path: `${at}.${field}`,
+      message: `${at}.${field} '${written}' normalized to '${canonical}'`,
+      type,
+      field,
+      canonical,
+    })
+  }
+}
+
+function applyScalarCoercions(
+  out: Record<string, unknown>,
+  scalarCoercions: Readonly<Record<string, ScalarCoercionKind>>,
+  at: string,
+  type: string,
+  warnings: GenuiDiagnostic[],
+): void {
+  for (const [field, kind] of Object.entries(scalarCoercions)) {
+    if (!(field in out)) continue
+    const raw = out[field]
+    if (kind === 'number-to-string') {
+      if (typeof raw !== 'number' || !Number.isFinite(raw)) continue
+      out[field] = String(raw)
+      warnings.push({
+        kind: 'alias',
+        path: `${at}.${field}`,
+        message: `${at}.${field} finite number ${raw} normalized to string`,
+        type,
+        field,
+        canonical: field,
+      })
+    } else if (kind === 'numeric-string-to-number') {
+      if (typeof raw !== 'string') continue
+      const trimmed = raw.trim()
+      if (!STRICT_NUMERIC_STRING_RE.test(trimmed)) continue
+      const parsed = Number(trimmed)
+      if (!Number.isFinite(parsed)) continue
+      out[field] = parsed
+      warnings.push({
+        kind: 'alias',
+        path: `${at}.${field}`,
+        message: `${at}.${field} numeric string '${raw}' normalized to number`,
+        type,
+        field,
+        canonical: field,
+      })
+    }
+  }
 }
 
 function normalizeAliasFields(value: Record<string, unknown>, path: string, type: string, warnings: GenuiDiagnostic[]): Record<string, unknown> {
@@ -99,30 +219,16 @@ function normalizeAliasFields(value: Record<string, unknown>, path: string, type
       canonical,
     })
   }
-  for (const [field, values] of Object.entries(definition.valueAliases)) {
-    const written = out[field]
-    if (typeof written !== 'string') continue
-    const canonical = Object.hasOwn(values, written) ? values[written] : undefined
-    if (canonical === undefined || canonical === written) continue
-    out[field] = canonical
-    warnings.push({
-      kind: 'alias',
-      path: `${path}.${field}`,
-      message: `${path}.${field} '${written}' normalized to '${canonical}'`,
-      type,
-      field,
-      canonical,
-    })
-  }
+  applyValueAliases(out, definition.valueAliases, path, type, warnings)
+  applyScalarCoercions(out, definition.scalarCoercions, path, type, warnings)
   return out
 }
 
 /**
- * Apply a nested record schema's field aliases to a record tree: every entry
- * of an array (and every nested record collection below it) is rewritten in
- * place-equivalent copies, so validation, repair, and diagnostics all see the
- * canonical record fields (`keyvalue.pairs[].label → key`,
- * `file-tree.items[].label → name`, issue #186).
+ * Apply a nested record schema's field aliases, value aliases, and controlled
+ * scalar coercions to a record tree: every entry of an array (and every nested
+ * record collection below it) is rewritten in place-equivalent copies, so
+ * validation, repair, and diagnostics all see the canonical record fields.
  */
 function normalizeRecordTree(
   value: unknown,
@@ -156,6 +262,8 @@ function normalizeRecordTree(
       canonical,
     })
   }
+  applyValueAliases(out, definition.valueAliases, at, type, warnings)
+  applyScalarCoercions(out, definition.scalarCoercions, at, type, warnings)
   for (const [field, nested] of Object.entries(definition.nested)) {
     if (out[field] !== undefined) out[field] = normalizeRecordTree(out[field], nested, `${at}.${field}`, type, warnings)
   }
@@ -202,6 +310,52 @@ function normalizeNode(value: unknown, path: string, warnings: GenuiDiagnostic[]
   // Keep unsupported input intact for the validator's type/path diagnostic.
   if (definition === undefined) return node
   const out = normalizeAliasFields(node, path, type, warnings)
+  if (type === 'keyvalue' && Array.isArray(out.pairs)) {
+    // Pair-as-array (`[[key, value], …]` or `[[key], …]`) is canonicalized
+    // before nested record normalization so finite numeric values in tuples
+    // also pass through keyValueRecordSchema's scalar coercion.
+    if (out.pairs.length > 0 && out.pairs.some(pair => Array.isArray(pair))) {
+      out.pairs = out.pairs.map(pair => {
+        if (!Array.isArray(pair)) return pair
+        return { key: pair[0], value: pair.length > 1 ? pair[1] : '' }
+      })
+    }
+  } else if (type === 'choices' && Array.isArray(out.items)) {
+    out.items = out.items.map((item, index) => {
+      if (typeof item !== 'string') return item
+      warnings.push({
+        kind: 'alias',
+        path: `${path}.items[${index}]`,
+        message: `${path}.items[${index}] string option normalized to { label }`,
+        type,
+        field: 'items',
+        canonical: 'label',
+      })
+      return { label: item }
+    })
+  } else if (type === 'quiz' && Array.isArray(out.options)) {
+    out.options = out.options.map((option, index) => {
+      const holder = record(option)
+      if (holder === undefined || !('text' in holder)) return option
+      const normalizedOption = { ...holder }
+      const keptCanonical = 'label' in normalizedOption
+      if (!keptCanonical) normalizedOption.label = normalizedOption.text
+      delete normalizedOption.text
+      warnings.push({
+        kind: 'alias',
+        path: `${path}.options[${index}].text`,
+        message: keptCanonical
+          ? `${path}.options[${index}].text is ignored because canonical field 'label' is present`
+          : `${path}.options[${index}].text normalized/adopted as 'label'`,
+        type,
+        field: 'text',
+        canonical: 'label',
+      })
+      return normalizedOption
+    })
+  } else if (type === 'chart' || (type === 'echart' && (out.option === undefined || out.data !== undefined || out.series !== undefined))) {
+    expandChartShorthand(out)
+  }
   // Nested data records (keyvalue pairs, file-tree items, …) carry their own
   // field aliases — apply them before validation/repair see the records.
   for (const [field, nested] of Object.entries(definition.nested)) {
@@ -291,18 +445,6 @@ function normalizeNode(value: unknown, path: string, warnings: GenuiDiagnostic[]
       }
       return normalizedHolder
     })
-  } else if (type === 'keyvalue' && Array.isArray(out.pairs)) {
-    // Pair-as-array (`[[key, value], …]` or `[[key], …]`) is what a model
-    // writes when it treats keyvalue as a 2-column list. Canonicalize before
-    // validation: the record validator rejects every array entry ("must be an
-    // object"), and those errors take the whole fence down even though repair
-    // could read the data.
-    if (out.pairs.length > 0 && out.pairs.every(pair => Array.isArray(pair))) {
-      out.pairs = out.pairs.map(pair => {
-        const cells = pair as unknown[]
-        return { key: cells[0], value: cells.length > 1 ? cells[1] : '' }
-      })
-    }
   } else if (type === 'tabs' && Array.isArray(out.tabs)) {
     out.tabs = out.tabs.map((tab, index) => {
       const holder = record(tab)
