@@ -24,6 +24,16 @@
   border: 1px solid var(--dsl-g-border-surface);
   border-radius: var(--dsl-g-radius-surface);
   background: var(--dsl-g-surface);
+  box-shadow: var(--dsl-g-shadow-card);
+}
+
+:global([data-genui-card]) .shell {
+  border: 0;
+  border-top: 1px solid var(--dsl-g-border);
+  border-bottom: 1px solid var(--dsl-g-border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .viewport {

@@ -187,17 +187,20 @@ describe('surface elevation contract', () => {
     expect(css).toMatch(/--dsl-g-surface: var\(--dsh-genui-surface, color-mix\(in srgb, var\(--dsw-alias-label-primary\) 4%,/)
   })
 
-  it('keeps the table and flat fills opt-in (issue #398)', () => {
-    // Both components are surface-less by design: a table is a bare data grid,
-    // a flat card is a printed block. On a canvas that is not opaque a skin can
-    // raise them, but the DEFAULT must stay exactly what it is today — a
-    // variable whose fallback resolved to the host layer would silently turn
-    // every table into a panel.
+  it('unifies top-level table surface and de-boxes tables inside cards while keeping flat fills opt-in', () => {
+    // 同级表面统一与卡内去框新规则：顶层 .tableWrap 与 card/stat/callout/quiz 等同级容器
+    // 统一采用 var(--dsl-g-surface) + 轻阴影（仍保留 --dsh-genui-surface-table 供宿主单独覆写），
+    // 嵌套进 .card 内时通过 .card .tableWrap 去框并回退 background: transparent；
+    // .card.cardFlat 仍保持打印态轻量底色并支持 --dsh-genui-surface-flat 覆写。
     const css = readFileSync(join(process.cwd(), 'src/client/GenuiBlock.module.css'), 'utf8')
     const table = /\.tableWrap\s*\{([^}]*)\}/.exec(css)
     expect(table, '.tableWrap rule must exist').not.toBeNull()
-    expect(table![1]).toMatch(/background: var\(--dsh-genui-surface-table, transparent\)/)
-    expect(table![1], 'the fallback must not be the resolved surface').not.toMatch(/--dsh-genui-surface-table, var\(/)
+    expect(table![1]).toMatch(/background: var\(--dsh-genui-surface-table, var\(--dsl-g-surface\)\)/)
+    expect(table![1]).toMatch(/box-shadow: var\(--dsl-g-shadow-card\)/)
+    const cardTable = /\.card \.tableWrap\s*\{([^}]*)\}/.exec(css)
+    expect(cardTable, '.card .tableWrap de-boxing rule must exist').not.toBeNull()
+    expect(cardTable![1]).toMatch(/background: transparent/)
+    expect(cardTable![1]).toMatch(/box-shadow: none/)
     const flat = /\.card\.cardFlat\s*\{([^}]*)\}/.exec(css)
     expect(flat, '.card.cardFlat rule must exist').not.toBeNull()
     expect(flat![1]).toMatch(/background: var\(--dsh-genui-surface-flat, color-mix\(in srgb, var\(--dsw-alias-label-primary\) 2\.5%, transparent\)\)/)

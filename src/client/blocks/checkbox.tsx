@@ -41,12 +41,16 @@ export function CheckboxNode({ node, onAction, answers }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [group, node.checked, value, hasRecordedGroup])
 
+  const locked = Boolean(answers?.locked)
+
   return (
     <label className={css.checkbox}>
       <input
         type="checkbox"
         checked={grouped ? groupChecked : checked}
+        disabled={locked}
         onChange={e => {
+          if (locked) return
           const next = e.currentTarget.checked
           setChecked(next)
           if (grouped) {

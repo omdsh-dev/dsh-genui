@@ -45,10 +45,19 @@
 .slider {
   position: relative;
   min-width: 0;
-  border: 1px solid var(--dsl-g-border);
+  border: 1px solid var(--dsl-g-border-surface);
   border-radius: var(--dsl-g-radius-surface);
   background: var(--dsl-g-surface);
+  box-shadow: var(--dsl-g-shadow-card);
   overflow: hidden;
+}
+
+:global([data-genui-card]) .frame,
+:global([data-genui-card]) .slider {
+  border: 1px solid var(--dsl-g-border);
+  border-radius: var(--dsl-g-radius-control);
+  background: transparent;
+  box-shadow: none;
 }
 
 /* The whole frame is the click target: a small "expand" affordance on a big

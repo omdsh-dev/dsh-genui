@@ -20,7 +20,7 @@ export const STANDALONE_THEME_CSS: string = `
   --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-00);
   --dsw-alias-border-l1: rgba(0, 0, 0, 0.04);
   --dsw-alias-border-l2: rgba(0, 0, 0, 0.1);
-  --dsw-alias-border-control: rgba(15, 17, 21, 0.46);
+  --dsw-alias-border-control: rgba(15, 17, 21, 0.45);
   --dsw-alias-fill-hover: #eef2f7;
   --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-1000);
   --dsw-alias-label-secondary: var(--dsw-static-neutral-bluish-700);
@@ -69,7 +69,7 @@ body[data-ds-dark-theme] {
   --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-800);
   --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
   --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
-  --dsw-alias-border-control: rgba(249, 250, 251, 0.42);
+  --dsw-alias-border-control: rgba(249, 250, 251, 0.38);
   --dsw-alias-fill-hover: #2b3542;
   --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-50);
   --dsw-alias-label-secondary: var(--dsw-static-neutral-bluish-300);
@@ -121,7 +121,7 @@ body[data-ds-dark-theme] {
   --dsl-g-border: var(--dsw-alias-border-l1, var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.12)));
   --dsl-g-border-strong: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.12));
   --dsl-g-border-surface: color-mix(in srgb, var(--dsw-alias-label-primary, #0f1115) 12%, transparent);
-  --dsl-g-border-control: var(--dsw-alias-border-control, color-mix(in srgb, var(--dsw-alias-label-primary, #0f1115) 46%, transparent));
+  --dsl-g-border-control: var(--dsw-alias-border-control, color-mix(in srgb, var(--dsw-alias-label-primary, #0f1115) 45%, transparent));
   --dsl-g-tint: 12%;
   --dsl-g-tint-quiet: 8%;
   --dsl-g-tint-strong: 14%;
@@ -148,7 +148,7 @@ body[data-ds-dark-theme] {
   --dsl-g-surface: var(--dsh-genui-surface, color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, var(--dsw-alias-markdown-code-block, transparent)))));
   --dsl-g-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24);
   --dsl-g-shadow-overlay: var(--dsl-g-shadow-card), 0 8px 24px rgba(0, 0, 0, 0.18);
-  --dsl-g-border-control: var(--dsw-alias-border-control, color-mix(in srgb, var(--dsw-alias-label-primary, #f9fafb) 42%, transparent));
+  --dsl-g-border-control: var(--dsw-alias-border-control, color-mix(in srgb, var(--dsw-alias-label-primary, #f9fafb) 38%, transparent));
   --dsl-g-tint: 18%;
   --dsl-g-tint-quiet: 12%;
   --dsl-g-blocks-tint: 28%;

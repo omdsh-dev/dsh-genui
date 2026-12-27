@@ -537,6 +537,11 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
           </div>
         ) : truncated ? (
           <div className={css.truncatedFooter} data-genui-truncated-notice="" role="status">
+            <svg className={css.truncatedIcon} width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M8 4.75V8.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              <circle cx="8" cy="11.25" r="0.85" fill="currentColor" />
+            </svg>
             <span>{t('streaming.truncated')}</span>
           </div>
         ) : null}

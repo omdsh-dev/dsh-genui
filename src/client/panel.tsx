@@ -386,7 +386,12 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
           onClick={() => { track(collapsed ? 'panel.expand' : 'panel.collapse'); setCollapsed(c => !c) }}
         >
           <span className={css.panelBadge}>{t('panel.badge')}</span>
-          <span className={css.panelTitle}>{spec?.title ?? t(drawer !== null ? 'panel.title.explore' : 'panel.title.default')}</span>
+          <span
+            className={css.panelTitle}
+            title={spec?.title ?? t(drawer !== null ? 'panel.title.explore' : 'panel.title.default')}
+          >
+            {spec?.title ?? t(drawer !== null ? 'panel.title.explore' : 'panel.title.default')}
+          </span>
           <span className={css.panelChevron} aria-hidden>
             {/* 折叠状态对应的箭头。 */}
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -539,6 +544,11 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
       )}
       {notice !== null && (
         <div className={css.panelError} role="alert">
+          <svg className={css.panelErrorIcon} width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.5" />
+            <path d="M8 4.75V8.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            <circle cx="8" cy="11.25" r="0.85" fill="currentColor" />
+          </svg>
           <span className={css.panelErrorText}>{notice.message}</span>
           <span className={css.panelErrorActions}>
             {notice.retry !== undefined && (
