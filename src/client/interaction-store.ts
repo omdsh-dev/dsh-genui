@@ -15,6 +15,14 @@
  * @module @changfenhuang/dsh-genui/client/interaction-store
  */
 
+/** Bounded, non-form focus context silently recorded when clicking a chart/table/diagram item. */
+export interface ViewFocusContext {
+  nodeId?: string
+  nodeType: 'chart' | 'echart' | 'table' | 'diagram'
+  label: string
+  value?: string
+}
+
 /** Durable state of one UI block. */
 export interface BlockInteractionState {
   /** group → chosen option label (radio aggregation answers). */
@@ -27,6 +35,8 @@ export interface BlockInteractionState {
   fields?: Record<string, string>
   /** visual id@fingerprint → serialized bounded JSON state (≤ 16 KiB). */
   visualStates?: Record<string, string>
+  /** Latest sanitized data-point or table-row selection for refine / continue drafts (never part of form submit). */
+  viewFocus?: ViewFocusContext
 }
 
 const STORE_KEY = 'dsh.genui.interaction'
@@ -59,6 +69,7 @@ export function isEmptyBlockState(state: BlockInteractionState | null | undefine
   if (state.multiAnswers !== undefined && Object.keys(state.multiAnswers).length > 0) return false
   if (state.fields !== undefined && Object.keys(state.fields).length > 0) return false
   if (state.visualStates !== undefined && Object.keys(state.visualStates).length > 0) return false
+  if (state.viewFocus !== undefined && state.viewFocus.label.trim() !== '') return false
   return true
 }
 

@@ -11,8 +11,9 @@
  * @module @changfenhuang/dsh-genui/client/blocks/charts
  */
 import { Fragment, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { MouseEvent as ReactMouseEvent, ReactNode, RefObject } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode, RefObject } from 'react'
 import { useCardResult } from '../card-result.ts'
+import type { AnswersState } from './state.ts'
 import { ChartZoomButton, MermaidZoomDialog } from './mermaid-zoom.tsx'
 import zoomCss from './mermaid-zoom.module.css'
 import { exportSvgElementAsPng, exportSvgElementAsSvg } from './chart-export.ts'
@@ -247,12 +248,14 @@ function CellBar({ cell }: { cell: TableCell }) {
   )
 }
 
-export const TableNode = memo(function TableNode({ node, renderDetail, filterValue, sortValue }: {
+export const TableNode = memo(function TableNode({ node, renderDetail, filterValue, sortValue, answers }: {
   node: GenuiTable
   /** Live value of `node.filter`: substring-match rows locally. */
   filterValue?: string | undefined
   /** Live value of `node.sortField`: a column header to sort by. */
   sortValue?: string | undefined
+  /** Optional block answers for row selection cross-linking and silent viewFocus. */
+  answers?: AnswersState | undefined
   /** Renders a row's detail nodes. Supplied by render-node so the table never
    *  has to import the renderer back (import cycle). The details lookup index
    *  identifies the occurrence even when rows are sorted or arrays are reused. */
@@ -265,9 +268,29 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
   const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null)
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(() => new Set())
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set())
+  const [localSelectedRow, setLocalSelectedRow] = useState('')
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const [overflow, setOverflow] = useState<{ left: boolean; right: boolean }>({ left: false, right: false })
   const shouldWrap = node.wrap !== false
+  const selectCol = node.selectColumn ?? 0
+  const selectedRowValue = node.id !== undefined ? (answers?.fields[node.id] ?? '') : localSelectedRow
+  const canSelectRow = node.id !== undefined || answers?.setViewFocus !== undefined
+  const toggleRowSelection = useCallback((row: GenuiTable['rows'][number]) => {
+    if (!canSelectRow) return
+    const cellValue = tableCellText(row[selectCol] ?? row[0]).trim()
+    if (cellValue === '') return
+    const next = selectedRowValue === cellValue ? '' : cellValue
+    if (node.id !== undefined) {
+      answers?.setField(node.id, next)
+    } else {
+      setLocalSelectedRow(next)
+    }
+    answers?.setViewFocus?.(next === '' ? null : {
+      ...(node.id !== undefined ? { nodeId: node.id } : {}),
+      nodeType: 'table',
+      label: cellValue,
+    })
+  }, [answers, canSelectRow, node.id, selectCol, selectedRowValue])
 
   const syncOverflow = useCallback(() => {
     const el = wrapRef.current
@@ -504,9 +527,37 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
                 {!isCollapsed && section.children.map(child => {
                   const detail = node.details?.[child.index] ?? null
                   const open = expanded.has(child.index)
+                  const rowKeyValue = tableCellText(child.row[selectCol] ?? child.row[0]).trim()
+                  const isRowSelected = canSelectRow && rowKeyValue !== '' && selectedRowValue === rowKeyValue
+                  const rowClassName = [
+                    section.header === null ? undefined : css.groupChild,
+                    node.id !== undefined ? css.tableRowSelectable : undefined,
+                    isRowSelected ? css.tableRowSelected : undefined,
+                  ].filter(Boolean).join(' ') || undefined
+                  const onRowClick = canSelectRow
+                    ? (event: ReactMouseEvent<HTMLTableRowElement>) => {
+                      if (event.target instanceof Element && event.target.closest('a, button, input, select, textarea')) return
+                      toggleRowSelection(child.row)
+                    }
+                    : undefined
+                  const onRowKeyDown = node.id !== undefined
+                    ? (event: ReactKeyboardEvent<HTMLTableRowElement>) => {
+                      if (event.target !== event.currentTarget) return
+                      if (event.key !== 'Enter' && event.key !== ' ') return
+                      event.preventDefault()
+                      toggleRowSelection(child.row)
+                    }
+                    : undefined
                   return (
                     <Fragment key={child.index}>
-                      <tr className={section.header === null ? undefined : css.groupChild}>
+                      <tr
+                        className={rowClassName}
+                        tabIndex={node.id !== undefined ? 0 : undefined}
+                        aria-selected={node.id !== undefined ? isRowSelected : (isRowSelected ? true : undefined)}
+                        data-genui-row-selected={isRowSelected ? 'true' : undefined}
+                        onClick={onRowClick}
+                        onKeyDown={onRowKeyDown}
+                      >
                         {child.row.slice(0, columns.length).map((cell, j) => (
                           j === 0 && detail !== null
                             ? (
@@ -518,12 +569,13 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
                                     label: tableCellText(cell).replace(/\[([^\]]+)\]\([^)]+\)/g, '$1'),
                                   })}
                                   aria-expanded={open}
-                                  onClick={() => toggleDetail(child.index)}
+                                  onClick={event => { event.stopPropagation(); toggleDetail(child.index) }}
                                 >
                                   <span className={css.detailChevron} data-open={open} aria-hidden>▸</span>
                                 </button>
                                 <span className={css.detailContent} onClick={event => {
                                   if (event.target instanceof Element && event.target.closest('a, button')) return
+                                  event.stopPropagation()
                                   toggleDetail(child.index)
                                 }}>
                                   {renderInline(tableCellText(cell), true)}
@@ -717,19 +769,41 @@ function YAxis({ ticks, lo, span }: { ticks: number[]; lo: number; span: number 
 }
 
 /** Chart: bars (default), line (trend), or donut (share); multi-series bars via `series`. */
-export const ChartNode = memo(function ChartNode({ chart, filterValue }: {
+export const ChartNode = memo(function ChartNode({ chart, filterValue, answers }: {
   chart: GenuiChart
   /** Live value of the control bound via `chart.filter`; keeps matching
    *  categories only (label substring), so a chart is explorable locally. */
   filterValue?: string | undefined
+  /** Optional block answers for category click cross-linking and silent viewFocus. */
+  answers?: AnswersState | undefined
 }) {
   const t = useT()
   const outcome = useCardResult()
   const boxRef = useRef<HTMLDivElement | null>(null)
   const [zoomed, setZoomed] = useState(false)
+  const [localSelected, setLocalSelected] = useState('')
   const filtered = useMemo(() => applyChartFilter(chart, filterValue), [chart, filterValue])
   const kind = filtered.kind ?? 'bars'
   const isSvgKind = kind === 'line' || kind === 'donut'
+  const selected = chart.id !== undefined ? (answers?.fields[chart.id] ?? '') : localSelected
+  const selectable = chart.id !== undefined || answers?.setViewFocus !== undefined
+  const onToggleItem = useCallback((label: string, value?: string) => {
+    if (!selectable) return
+    const trimmed = label.trim()
+    if (trimmed === '') return
+    const next = selected === trimmed ? '' : trimmed
+    if (chart.id !== undefined) {
+      answers?.setField(chart.id, next)
+    } else {
+      setLocalSelected(next)
+    }
+    answers?.setViewFocus?.(next === '' ? null : {
+      ...(chart.id !== undefined ? { nodeId: chart.id } : {}),
+      nodeType: 'chart',
+      label: trimmed,
+      ...(value !== undefined && value !== '' ? { value } : {}),
+    })
+  }, [answers, chart.id, selectable, selected])
 
   const openZoom = (): void => setZoomed(true)
 
@@ -746,10 +820,10 @@ export const ChartNode = memo(function ChartNode({ chart, filterValue }: {
   }, [kind, outcome])
 
   const content = kind === 'donut'
-    ? <DonutNode chart={filtered} />
+    ? <DonutNode chart={filtered} selected={selected} selectable={selectable} onToggleItem={onToggleItem} />
     : kind === 'line'
-      ? <LineChartNode chart={filtered} />
-      : <BarsNode chart={filtered} />
+      ? <LineChartNode chart={filtered} selected={selected} selectable={selectable} onToggleItem={onToggleItem} />
+      : <BarsNode chart={filtered} selected={selected} selectable={selectable} onToggleItem={onToggleItem} />
 
   return (
     <div ref={boxRef} className={zoomCss.chartBox}>
@@ -826,7 +900,24 @@ function alignChartSeries(series: Array<{ data: GenuiChart['data'] }>): { labels
 /** Bars: one column per datum (grouped bars when `series` is present).
  *  Single-series bars render against a true zero line, so negative values
  *  draw downward instead of clamping to zero height. */
-export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart }) {
+export const BarsNode = memo(function BarsNode({ chart, selected = '', selectable = false, onToggleItem }: {
+  chart: GenuiChart
+  selected?: string | undefined
+  selectable?: boolean | undefined
+  onToggleItem?: ((label: string, value?: string) => void) | undefined
+}) {
+  const itemSelectionClass = (base: string | undefined, label: string): string => {
+    const isSel = selected !== '' && selected === label
+    const isDim = selected !== '' && selected !== label
+    return [base, selectable ? css.chartItemSelectable : undefined, isSel ? css.chartItemSelected : undefined, isDim ? css.chartItemDimmed : undefined].filter(Boolean).join(' ')
+  }
+  const handleSelectKey = (event: ReactKeyboardEvent<Element>, label: string, valueStr?: string): boolean => {
+    if (!selectable || onToggleItem === undefined) return false
+    if (event.key !== 'Enter' && event.key !== ' ') return false
+    event.preventDefault()
+    onToggleItem(label, valueStr)
+    return true
+  }
   useT()
   const { tip, show, showForElement, hide } = useChartTip()
   const grouped = chart.series !== undefined ? chart.series.slice(0, GENUI_LIMITS.maxPlotSeries) : undefined
@@ -907,15 +998,18 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
                             key={si}
                             id={itemId(idx)}
                             tabIndex={roving.getTabIndex(idx)}
-                            className={css.hbarSeg}
+                            className={itemSelectionClass(css.hbarSeg, label)}
                             data-genui-chart-item=""
+                            data-selected={selected === label ? 'true' : undefined}
+                            aria-pressed={selectable ? selected === label : undefined}
                             aria-label={`${label}, ${grouped[si]!.label}: ${v}`}
                             style={{ width: `${width}%`, background: colors[si] }}
+                            onClick={selectable ? () => onToggleItem?.(label, String(v)) : undefined}
                             onMouseEnter={event => show(event, rows)}
                             onMouseMove={event => show(event, rows)}
                             onFocus={event => { setActiveIdx(idx); showForElement(event.currentTarget, rows) }}
                             onBlur={hide}
-                            onKeyDown={event => { if (event.key === 'Escape') { hide(); return } roving.onKeyDown(event) }}
+                            onKeyDown={event => { if (event.key === 'Escape') { hide(); return } if (handleSelectKey(event, label, String(v))) return; roving.onKeyDown(event) }}
                           />
                         )
                       })}
@@ -932,15 +1026,18 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
                         <div
                           id={itemId(idx)}
                           tabIndex={roving.getTabIndex(idx)}
-                          className={css.hbarFill}
+                          className={itemSelectionClass(css.hbarFill, label)}
                           data-genui-chart-item=""
+                          data-selected={selected === label ? 'true' : undefined}
+                          aria-pressed={selectable ? selected === label : undefined}
                           aria-label={isGrouped ? `${label}, ${grouped[si]!.label}: ${v}` : `${label}: ${v}`}
                           style={{ width: `${width}%`, background: colors[si] }}
+                          onClick={selectable ? () => onToggleItem?.(label, String(v)) : undefined}
                           onMouseEnter={event => show(event, rows)}
                           onMouseMove={event => show(event, rows)}
                           onFocus={event => { setActiveIdx(idx); showForElement(event.currentTarget, rows) }}
                           onBlur={hide}
-                          onKeyDown={event => { if (event.key === 'Escape') { hide(); return } roving.onKeyDown(event) }}
+                          onKeyDown={event => { if (event.key === 'Escape') { hide(); return } if (handleSelectKey(event, label, String(v))) return; roving.onKeyDown(event) }}
                         />
                       </div>
                     )
@@ -1004,15 +1101,18 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
                             key={si}
                             id={itemId(idx)}
                             tabIndex={roving.getTabIndex(idx)}
-                            className={css.stackSeg}
+                            className={itemSelectionClass(css.stackSeg, label)}
                             data-genui-chart-item=""
+                            data-selected={selected === label ? 'true' : undefined}
+                            aria-pressed={selectable ? selected === label : undefined}
                             aria-label={`${label}, ${entry.label}: ${raw}`}
                             style={{ height: total === 0 ? '0%' : `${(v / total) * 100}%`, background: colors[si] }}
+                            onClick={selectable ? () => onToggleItem?.(label, String(raw)) : undefined}
                             onMouseEnter={event => show(event, rows)}
                             onMouseMove={event => show(event, rows)}
                             onFocus={event => { setActiveIdx(idx); showForElement(event.currentTarget, rows) }}
                             onBlur={hide}
-                            onKeyDown={event => { if (event.key === 'Escape') { hide(); return } roving.onKeyDown(event) }}
+                            onKeyDown={event => { if (event.key === 'Escape') { hide(); return } if (handleSelectKey(event, label, String(raw))) return; roving.onKeyDown(event) }}
                           >
                             {segHeight >= 11 && <span className={css.stackValue}>{raw}</span>}
                           </div>
@@ -1036,18 +1136,21 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
                           <div
                             id={itemId(idx)}
                             tabIndex={roving.getTabIndex(idx)}
-                            className={css.groupedFill}
+                            className={itemSelectionClass(css.groupedFill, label)}
                             data-genui-chart-item=""
+                            data-selected={selected === label ? 'true' : undefined}
+                            aria-pressed={selectable ? selected === label : undefined}
                             aria-label={`${label}, ${entry.label}: ${value}`}
                             style={{
                               height: `${Math.max(0, pct(Math.max(0, v)))}%`,
                               background: colors[si],
                             }}
+                            onClick={selectable ? () => onToggleItem?.(label, String(value)) : undefined}
                             onMouseEnter={event => show(event, rows)}
                             onMouseMove={event => show(event, rows)}
                             onFocus={event => { setActiveIdx(idx); showForElement(event.currentTarget, rows) }}
                             onBlur={hide}
-                            onKeyDown={event => { if (event.key === 'Escape') { hide(); return } roving.onKeyDown(event) }}
+                            onKeyDown={event => { if (event.key === 'Escape') { hide(); return } if (handleSelectKey(event, label, String(value))) return; roving.onKeyDown(event) }}
                           />
                         </div>
                       )
@@ -1059,29 +1162,33 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
                   const v = seriesValues[0]![i] ?? 0
                   const top = Math.max(pct(v), zero)
                   const bottom = Math.min(pct(v), zero)
-                  const rows: TipRow[] = [[label, String(data[i]?.value ?? '')]]
+                  const valStr = String(data[i]?.value ?? '')
+                  const rows: TipRow[] = [[label, valStr]]
                   return (
                     <>
                       {showValues && (
-                        <span className={css.barValue} style={{ bottom: `calc(${top}% + 4px)` }}>{String(data[i]?.value ?? '')}</span>
+                        <span className={css.barValue} style={{ bottom: `calc(${top}% + 4px)` }}>{valStr}</span>
                       )}
                       <div
                         id={itemId(idx)}
                         tabIndex={roving.getTabIndex(idx)}
-                        className={css.barFill}
+                        className={itemSelectionClass(css.barFill, label)}
                         data-genui-chart-item=""
-                        aria-label={`${label}: ${String(data[i]?.value ?? '')}`}
+                        data-selected={selected === label ? 'true' : undefined}
+                        aria-pressed={selectable ? selected === label : undefined}
+                        aria-label={`${label}: ${valStr}`}
                         style={{
                           bottom: `${bottom}%`,
                           height: `${Math.max(top - bottom, 0.6)}%`,
                           ...(v < 0 ? { borderRadius: '0 0 5px 5px' } : {}),
                           ...(data[i]?.color !== undefined ? { background: data[i]!.color } : {}),
                         }}
+                        onClick={selectable ? () => onToggleItem?.(label, valStr) : undefined}
                         onMouseEnter={event => show(event, rows)}
                         onMouseMove={event => show(event, rows)}
                         onFocus={event => { setActiveIdx(idx); showForElement(event.currentTarget, rows) }}
                         onBlur={hide}
-                        onKeyDown={event => { if (event.key === 'Escape') { hide(); return } roving.onKeyDown(event) }}
+                        onKeyDown={event => { if (event.key === 'Escape') { hide(); return } if (handleSelectKey(event, label, valStr)) return; roving.onKeyDown(event) }}
                       />
                     </>
                   )
@@ -1110,7 +1217,12 @@ export const BarsNode = memo(function BarsNode({ chart }: { chart: GenuiChart })
 
 /** Line: responsive polyline with an area wash, nice y ticks and sampled x
  *  labels drawn in SVG at their real size. */
-export const LineChartNode = memo(function LineChartNode({ chart }: { chart: GenuiChart }) {
+export const LineChartNode = memo(function LineChartNode({ chart, selected = '', selectable = false, onToggleItem }: {
+  chart: GenuiChart
+  selected?: string | undefined
+  selectable?: boolean | undefined
+  onToggleItem?: ((label: string, value?: string) => void) | undefined
+}) {
   useT()
   const [ref, measured] = useMeasuredWidth()
   const { tip, show, showForElement, hide } = useChartTip()
@@ -1249,7 +1361,10 @@ export const LineChartNode = memo(function LineChartNode({ chart }: { chart: Gen
           if (v === null) return null
           const idx = dotIdx++
           const rows = columnRows(i)
-          const isActive = activeCol === i
+          const label = labels[i] ?? ''
+          const isSel = selected !== '' && selected === label
+          const isDim = selected !== '' && selected !== label
+          const isActive = activeCol === i || isSel
           return (
             <circle
               key={`${si}-${i}`}
@@ -1258,15 +1373,26 @@ export const LineChartNode = memo(function LineChartNode({ chart }: { chart: Gen
               cx={x(i)}
               cy={y(v)}
               r={isActive ? (multi ? 4.5 : 5) : (multi ? 3 : 3.5)}
-              className={css.lineDot}
+              className={[css.lineDot, selectable ? css.chartItemSelectable : undefined, isSel ? css.chartItemSelected : undefined, isDim ? css.chartItemDimmed : undefined].filter(Boolean).join(' ')}
               data-genui-chart-item=""
-              aria-label={multi ? `${grouped![si]!.label}, ${labels[i] ?? ''}: ${v}` : `${labels[i] ?? ''}: ${v}`}
+              data-selected={isSel ? 'true' : undefined}
+              aria-pressed={selectable ? isSel : undefined}
+              aria-label={multi ? `${grouped![si]!.label}, ${label}: ${v}` : `${label}: ${v}`}
               style={{ fill: colors[si] }}
+              onClick={selectable ? () => onToggleItem?.(label, String(v)) : undefined}
               onMouseEnter={event => { setActiveCol(i); show(event, rows) }}
               onMouseMove={event => { setActiveCol(i); show(event, rows) }}
               onFocus={event => { setActiveDot(idx); setActiveCol(i); showForElement(event.currentTarget, rows) }}
               onBlur={handleLeave}
-              onKeyDown={event => { if (event.key === 'Escape') { hide(); return } roving.onKeyDown(event) }}
+              onKeyDown={event => {
+                if (event.key === 'Escape') { hide(); return }
+                if (selectable && (event.key === 'Enter' || event.key === ' ')) {
+                  event.preventDefault()
+                  onToggleItem?.(label, String(v))
+                  return
+                }
+                roving.onKeyDown(event)
+              }}
             />
           )
         }))}
@@ -1293,7 +1419,12 @@ export const LineChartNode = memo(function LineChartNode({ chart }: { chart: Gen
 
 /** Donut: share of total with a center total and a legend that shows each
  *  slice's value AND percentage (the old legend was unstyled text). */
-export const DonutNode = memo(function DonutNode({ chart }: { chart: GenuiChart }) {
+export const DonutNode = memo(function DonutNode({ chart, selected = '', selectable = false, onToggleItem }: {
+  chart: GenuiChart
+  selected?: string | undefined
+  selectable?: boolean | undefined
+  onToggleItem?: ((label: string, value?: string) => void) | undefined
+}) {
   useT()
   const { tip, show, showForElement, hide } = useChartTip()
   const data = chart.data.slice(0, GENUI_LIMITS.maxChartPoints)
@@ -1333,6 +1464,8 @@ export const DonutNode = memo(function DonutNode({ chart }: { chart: GenuiChart 
         {clamped.map((d, i) => {
           const frac = d.v / total
           const len = frac * C
+          const isSel = selected !== '' && selected === d.label
+          const isDim = selected !== '' && selected !== d.label
           const rows: TipRow[] = [[d.label, `${String(d.value)} · ${(frac * 100).toFixed(1)}%`]]
           const el = (
             <circle
@@ -1343,19 +1476,30 @@ export const DonutNode = memo(function DonutNode({ chart }: { chart: GenuiChart 
               cy={SIZE / 2}
               r={R}
               fill="none"
-              strokeWidth={STROKE}
-              className={css.donutSeg}
+              strokeWidth={isSel ? STROKE + 2 : STROKE}
+              className={[css.donutSeg, selectable ? css.chartItemSelectable : undefined, isDim ? css.chartItemDimmed : undefined].filter(Boolean).join(' ')}
               data-genui-chart-item=""
+              data-selected={isSel ? 'true' : undefined}
+              aria-pressed={selectable ? isSel : undefined}
               aria-label={`${d.label}: ${String(d.value)} (${(frac * 100).toFixed(1)}%)`}
               style={{ stroke: seriesColor(i, data.length, d.color, chart.palette) ?? 'var(--dsw-alias-state-business-primary, #4f8ef7)' }}
               strokeDasharray={`${len} ${C - len}`}
               strokeDashoffset={-offset}
               transform={`rotate(-90 ${SIZE / 2} ${SIZE / 2})`}
+              onClick={selectable ? () => onToggleItem?.(d.label, String(d.value)) : undefined}
               onMouseEnter={event => show(event, rows)}
               onMouseMove={event => show(event, rows)}
               onFocus={event => { setActiveSlice(i); showForElement(event.currentTarget, rows) }}
               onBlur={hide}
-              onKeyDown={event => { if (event.key === 'Escape') { hide(); return } roving.onKeyDown(event) }}
+              onKeyDown={event => {
+                if (event.key === 'Escape') { hide(); return }
+                if (selectable && (event.key === 'Enter' || event.key === ' ')) {
+                  event.preventDefault()
+                  onToggleItem?.(d.label, String(d.value))
+                  return
+                }
+                roving.onKeyDown(event)
+              }}
             />
           )
           offset += len

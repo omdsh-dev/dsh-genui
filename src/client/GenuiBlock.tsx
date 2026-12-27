@@ -13,7 +13,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GenuiSessionContext, useGenuiAction } from './action-context.ts'
 import './tokens.module.css'
 import css from './GenuiBlock.module.css'
-import { clearBlockState, fingerprint, isEmptyBlockState, loadBlockState, saveBlockState } from './interaction-store.ts'
+import { clearBlockState, fingerprint, isEmptyBlockState, loadBlockState, saveBlockState, type ViewFocusContext } from './interaction-store.ts'
 import { restoreVisualStates, visualStateSlot } from './blocks/visual-state.ts'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
@@ -22,6 +22,8 @@ import { recordFence, recordInteraction } from './achievement-store.ts'
 import { renderNode } from './blocks/render-node.tsx'
 import type { AnswersState, GenuiBlockProps } from './blocks/state.ts'
 import { collectNodeKeys } from './conditions.ts'
+import { collectPlotParams, normalizePlotParamValue, type PlotParamDescriptor } from './plot-params.ts'
+import { isTableGroupHeaderRow, tableRowsForDetails } from './table-details.ts'
 import { normalizeSlider } from './slider.ts'
 import type { GenuiNode, GenuiSpec, GenuiSlider } from './spec.ts'
 import { compileSubmissionRegistry } from './submission-registry.ts'
@@ -136,18 +138,28 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   const [storedAnswers, setAnswers] = useState<Record<string, string>>(persisted?.answers ?? {})
   const [storedMultiAnswers, setMultiAnswers] = useState<Record<string, string[]>>(persisted?.multiAnswers ?? {})
   const [storedVisualStates, setStoredVisualStates] = useState(() => restoreVisualStates(persisted?.visualStates))
+  const [storedViewFocus, setStoredViewFocus] = useState<ViewFocusContext | null>(() => persisted?.viewFocus ?? null)
   const fieldKinds = useMemo(() => {
     const numeric = new Set<string>()
     const secret = new Set<string>()
     const declared = new Set<string>()
+    const allNodeIds = new Set<string>()
     const visualSlots = new Set<string>()
     const fieldOptions = new Map<string, Set<string>>()
     const sliders = new Map<string, GenuiSlider>()
+    const plotParams = new Map<string, PlotParamDescriptor>()
     const unavailable = new Map<string, Set<string>>()
     const optionDefaults = new Map<string, string>()
     const datePickers = new Map<string, { mode: 'single' | 'range'; min?: string; max?: string }>()
-    walkGenuiNodes(spec, node => {
-      if ((node.type === 'input' || node.type === 'textarea' || node.type === 'editor' || node.type === 'select' || node.type === 'slider' || node.type === 'switch' || node.type === 'map' || node.type === 'date-picker' || node.type === 'segmented-control' || node.type === 'diagram') && node.id !== undefined) declared.add(node.id)
+    walkGenuiNodes(spec, (node, path) => {
+      if ('id' in node && typeof node.id === 'string' && node.id.trim() !== '') allNodeIds.add(node.id)
+      if ((node.type === 'input' || node.type === 'textarea' || node.type === 'editor' || node.type === 'select' || node.type === 'slider' || node.type === 'switch' || node.type === 'map' || node.type === 'date-picker' || node.type === 'segmented-control' || node.type === 'diagram' || node.type === 'echart' || node.type === 'chart' || node.type === 'table') && node.id !== undefined) declared.add(node.id)
+      if (node.type === 'plot') {
+        for (const param of collectPlotParams(node, path)) {
+          declared.add(param.key)
+          plotParams.set(param.key, param)
+        }
+      }
       if (node.type === 'visual' && typeof node.id === 'string' && node.id.trim() !== '') {
         visualSlots.add(visualStateSlot(node.id, node.html))
       }
@@ -174,11 +186,43 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       if (node.type === 'diagram' && node.id !== undefined) {
         fieldOptions.set(node.id, new Set(node.nodes.slice(0, GENUI_LIMITS.maxDiagramNodes).map(item => item.id)))
       }
+      if (node.type === 'chart' && node.id !== undefined) {
+        const labels = new Set<string>()
+        for (const d of node.data.slice(0, GENUI_LIMITS.maxChartPoints)) labels.add(d.label)
+        for (const s of (node.series ?? []).slice(0, GENUI_LIMITS.maxPlotSeries)) {
+          for (const d of s.data.slice(0, GENUI_LIMITS.maxChartPoints)) labels.add(d.label)
+        }
+        fieldOptions.set(node.id, labels)
+      }
+      if (node.type === 'echart' && node.id !== undefined && node.option === undefined) {
+        const labels = new Set<string>()
+        for (const d of (node.data ?? []).slice(0, GENUI_LIMITS.maxChartPoints)) labels.add(d.label)
+        for (const s of (node.series ?? []).slice(0, GENUI_LIMITS.maxPlotSeries)) {
+          for (const d of s.data.slice(0, GENUI_LIMITS.maxChartPoints)) labels.add(d.label)
+        }
+        for (const l of (node.links ?? []).slice(0, GENUI_LIMITS.maxChartPoints)) {
+          labels.add(l.from)
+          labels.add(l.to)
+        }
+        if (labels.size > 0) fieldOptions.set(node.id, labels)
+      }
+      if (node.type === 'table' && node.id !== undefined) {
+        const selectCol = node.selectColumn ?? 0
+        const types = node.types ?? []
+        const values = new Set<string>()
+        for (const row of tableRowsForDetails(node)) {
+          if (!Array.isArray(row) || isTableGroupHeaderRow(row, types)) continue
+          const cell: unknown = row[selectCol] ?? row[0]
+          const val = (cell === null || cell === undefined ? '' : String(cell)).trim()
+          if (val !== '') values.add(val)
+        }
+        fieldOptions.set(node.id, values)
+      }
       if (node.type !== 'input' || node.id === undefined) return
       if (node.inputType === 'number') numeric.add(node.id)
       if (node.inputType === 'password') secret.add(node.id)
     })
-    return { numeric, secret, declared, visualSlots, fieldOptions, datePickers, optionDefaults, sliders, unavailable }
+    return { numeric, secret, declared, allNodeIds, visualSlots, fieldOptions, datePickers, optionDefaults, sliders, plotParams, unavailable }
   }, [spec])
   const secretFields = fieldKinds.secret
   // 计算使用最近的有效数字。可编辑草稿保留原文，提交与续聊只接受有效值。
@@ -195,6 +239,11 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     .map(([id, value]): [string, string] => {
       const slider = fieldKinds.sliders.get(id)
       if (slider) return [id, String(normalizeSlider(slider, value.trim() ? Number(value) : NaN))]
+      const plotParam = fieldKinds.plotParams.get(id)
+      if (plotParam) {
+        if (value.trim() === '') return [id, '']
+        return [id, String(normalizePlotParamValue(plotParam, Number(value)))]
+      }
       const date = fieldKinds.datePickers.get(id)
       if (date && value !== '' && !isDatePickerValueValid(value, date.mode, date.min, date.max)) return [id, '']
       return [id, fieldKinds.fieldOptions.get(id)?.has(value) === false ? (fieldKinds.optionDefaults.get(id) ?? '') : value]
@@ -248,7 +297,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     for (const [index, resetKey] of failedItems) {
       const item = spec.items[index]
       if (item !== undefined && itemResetKeys[index] === resetKey) {
-        collectNodeKeys(item, keys)
+        collectNodeKeys(item, keys, `items[${index}]`)
       }
     }
     return keys
@@ -334,6 +383,28 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     dirtyRef.current = true
     setStoredVisualStates(prev => (prev[slot] === serialized ? prev : { ...prev, [slot]: serialized }))
   }, [fieldKinds])
+  const viewFocus = useMemo<ViewFocusContext | null>(() => {
+    if (storedViewFocus === null) return null
+    if (storedViewFocus.label.trim() === '') return null
+    if (storedViewFocus.nodeId !== undefined) {
+      if (!fieldKinds.allNodeIds.has(storedViewFocus.nodeId)) return null
+      if (hiddenKeys.has(storedViewFocus.nodeId) || secretFields.has(storedViewFocus.nodeId)) return null
+    }
+    return storedViewFocus
+  }, [storedViewFocus, fieldKinds.allNodeIds, hiddenKeys, secretFields])
+  const setViewFocus = useCallback((focus: ViewFocusContext | null) => {
+    if (focus !== null && focus.nodeId !== undefined && secretFields.has(focus.nodeId)) return
+    dirtyRef.current = true
+    setStoredViewFocus(prev => {
+      if (focus === null) return prev === null ? prev : null
+      if (prev !== null
+        && prev.nodeId === focus.nodeId
+        && prev.nodeType === focus.nodeType
+        && prev.label === focus.label
+        && prev.value === focus.value) return prev
+      return focus
+    })
+  }, [secretFields])
   const clear = useCallback(() => {
     dirtyRef.current = true
     setAnswers({})
@@ -344,9 +415,9 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   const answersState = useMemo<AnswersState>(
     () => ({
       answers, multiAnswers, fields, computed: computedResult.values, secretFields, invalidNumericFields, hidden: hiddenKeys, conditionHidden: hiddenKeys, registry: submissionRegistry, locked, round,
-      setAnswer, setMultiAnswer, setField, visualStates, setVisualState, clear, setLocked,
+      setAnswer, setMultiAnswer, setField, visualStates, setVisualState, viewFocus, setViewFocus, clear, setLocked,
     }),
-    [answers, multiAnswers, fields, computedResult.values, secretFields, invalidNumericFields, hiddenKeys, submissionRegistry, locked, round, setAnswer, setMultiAnswer, setField, visualStates, setVisualState, clear],
+    [answers, multiAnswers, fields, computedResult.values, secretFields, invalidNumericFields, hiddenKeys, submissionRegistry, locked, round, setAnswer, setMultiAnswer, setField, visualStates, setVisualState, viewFocus, setViewFocus, clear],
   )
   // Visual snapshots are private to the card. Do not feed them into exports,
   // panel summaries, saved tools, or the conversation composer.
@@ -357,8 +428,9 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       ...(Object.keys(multiAnswers).length > 0 ? { multiAnswers } : {}),
       locked,
       ...(Object.keys(safeFields).length > 0 ? { fields: safeFields } : {}),
+      ...(viewFocus !== null ? { viewFocus } : {}),
     }
-  }, [answers, multiAnswers, locked, fields, secretFields])
+  }, [answers, multiAnswers, locked, fields, secretFields, viewFocus])
   useEffect(() => {
     if (!onStateSnapshot) return
     // Exported JSON/HTML must reopen with the exact visible edit in progress.

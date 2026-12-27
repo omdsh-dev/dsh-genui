@@ -6,7 +6,14 @@ import type { BlockInteractionState } from '../interaction-store.ts'
 import { useT } from '../i18n/index.ts'
 import { GenuiBlock } from '../GenuiBlock.tsx'
 import type { GenuiBlockProps } from '../blocks/state.ts'
-import { buildCardRefineDraft } from '../state-summary.ts'
+import {
+  buildCardRefineDraft,
+  buildContinueWithStateDraft,
+  collectRefinableNodes,
+  extractSanitizedStateSummary,
+  resolveValidViewFocus,
+  type RefinableNodeInfo,
+} from '../state-summary.ts'
 import { MAX_SAVED_TOOLS, saveToolFromArtifact } from '../tool-store.ts'
 import { useMenuKeyboard } from '../a11y/index.ts'
 import { analyzeGenuiPortability } from './portability.ts'
@@ -18,7 +25,10 @@ import css from './ArtifactExport.module.css'
 
 interface ArtifactExportMenuProps {
   getArtifact: () => ReturnType<typeof createGenuiArtifact>
-  getRefineDraft: () => string
+  getRefineDraft: (targetNodeId?: string) => string
+  getContinueDraft: () => string
+  refinableNodes: readonly RefinableNodeInfo[]
+  hasContinueContext: boolean
 }
 
 /** 导出入口的图标字形：托盘 + 下箭头（“导出为文件”），14px 描边、随文字取色。 */
@@ -61,20 +71,30 @@ async function copyFallback(text: string): Promise<boolean> {
   }
 }
 
-/** 提供卡片微调入口、收藏为工具，以及 JSON 和 HTML 的本地化导出菜单。 */
-const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRefineDraft }: ArtifactExportMenuProps) {
+/** 提供卡片/节点微调入口、带状态继续、收藏为工具，以及 JSON 和 HTML 的本地化导出菜单。 */
+const ArtifactExportMenu = memo(function ArtifactExportMenu({
+  getArtifact,
+  getRefineDraft,
+  getContinueDraft,
+  refinableNodes,
+  hasContinueContext,
+}: ArtifactExportMenuProps) {
   const t = useT()
   const insertDraft = useGenuiDraft()
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const refineTriggerRef = useRef<HTMLButtonElement>(null)
+  const refineMenuRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
+  const [refineOpen, setRefineOpen] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
   const statusTimerRef = useRef<number>(0)
   const result = useCardResult()
   const spec = useMemo(() => getArtifact().spec, [getArtifact])
   const report = useMemo(() => analyzeGenuiPortability(spec), [spec])
+  const hasRefineMenu = refinableNodes.length >= 2
   const mediaNotice = useMemo(() => {
     if (!open) return null
     const sources = new Set(report.externalMedia)
@@ -100,20 +120,36 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRe
     statusTimerRef.current = window.setTimeout(() => setStatusMessage(''), 2500)
   }, [])
   const closeMenu = useCallback(() => setOpen(false), [])
+  const closeRefineMenu = useCallback(() => setRefineOpen(false), [])
   const { onMenuKeyDown, onTriggerKeyDown, closeAndRestoreFocus } = useMenuKeyboard({
     open,
     onClose: closeMenu,
     menuRef,
     triggerRef,
   })
+  const {
+    onMenuKeyDown: onRefineMenuKeyDown,
+    onTriggerKeyDown: onRefineTriggerKeyDown,
+    closeAndRestoreFocus: closeRefineAndRestoreFocus,
+  } = useMenuKeyboard({
+    open: refineOpen,
+    onClose: closeRefineMenu,
+    menuRef: refineMenuRef,
+    triggerRef: refineTriggerRef,
+  })
 
   useEffect(() => {
-    if (!open) return
+    if (!open && !refineOpen) return
     const closeOutside = (event: PointerEvent): void => {
-      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setOpen(false)
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) {
+        setOpen(false)
+        setRefineOpen(false)
+      }
     }
     const closeEscape = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') closeAndRestoreFocus()
+      if (event.key !== 'Escape') return
+      if (refineOpen) closeRefineAndRestoreFocus()
+      if (open) closeAndRestoreFocus()
     }
     document.addEventListener('pointerdown', closeOutside)
     document.addEventListener('keydown', closeEscape)
@@ -121,12 +157,13 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRe
       document.removeEventListener('pointerdown', closeOutside)
       document.removeEventListener('keydown', closeEscape)
     }
-  }, [closeAndRestoreFocus, open])
+  }, [closeAndRestoreFocus, closeRefineAndRestoreFocus, open, refineOpen])
 
-  const refineCard = async (): Promise<void> => {
+  const refineCard = async (targetNodeId?: string): Promise<void> => {
     setOpen(false)
+    setRefineOpen(false)
     setErrorMessage('')
-    const draft = getRefineDraft()
+    const draft = getRefineDraft(targetNodeId)
     if (insertDraft !== undefined) {
       const accepted = insertDraft(draft)
       if (accepted !== false) return
@@ -134,6 +171,23 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRe
     const copied = await copyFallback(draft)
     if (copied) showStatus(t('artifact.refineCopied'))
     else setErrorMessage(t('artifact.refineCopyFailed'))
+  }
+
+  const continueWithState = async (): Promise<void> => {
+    closeAndRestoreFocus()
+    setErrorMessage('')
+    const draft = getContinueDraft()
+    if (draft === '') return
+    if (insertDraft !== undefined) {
+      const accepted = insertDraft(draft)
+      if (accepted !== false) {
+        showStatus(t('artifact.continueInserted'))
+        return
+      }
+    }
+    const copied = await copyFallback(draft)
+    if (copied) showStatus(t('artifact.continueCopied'))
+    else setErrorMessage(t('artifact.continueCopyFailed'))
   }
 
   const saveAsTool = (): void => {
@@ -188,14 +242,52 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRe
       {statusMessage !== '' && <span className={css.statusOk} role="status" aria-live="polite">{statusMessage}</span>}
       {errorMessage !== '' && <span className={css.statusError} aria-live="polite">{errorMessage}</span>}
       <button
+        ref={refineTriggerRef}
         type="button"
         className={css.trigger}
         aria-label={t('artifact.refine')}
         title={t('artifact.refine')}
-        onClick={() => void refineCard()}
+        aria-haspopup={hasRefineMenu ? 'menu' : undefined}
+        aria-expanded={hasRefineMenu ? refineOpen : undefined}
+        onClick={() => {
+          if (hasRefineMenu) {
+            setOpen(false)
+            setRefineOpen(value => !value)
+          } else {
+            void refineCard()
+          }
+        }}
+        onKeyDown={hasRefineMenu
+          ? event => onRefineTriggerKeyDown(event, () => { setOpen(false); setRefineOpen(true) })
+          : undefined}
       >
         <RefineGlyph />
       </button>
+      {hasRefineMenu && refineOpen && (
+        <div
+          ref={refineMenuRef}
+          className={css.menu}
+          role="menu"
+          aria-label={t('artifact.refineMenuAria')}
+          onKeyDown={onRefineMenuKeyDown}
+        >
+          <button type="button" role="menuitem" tabIndex={-1} className={css.item} onClick={() => void refineCard()}>
+            {t('artifact.refineWholeCard')}
+          </button>
+          {refinableNodes.map(node => (
+            <button
+              key={node.id}
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              className={css.item}
+              onClick={() => void refineCard(node.id)}
+            >
+              {node.label}
+            </button>
+          ))}
+        </div>
+      )}
       {/* 无边框图标入口：完成态内容不再多出一个描边按钮。图标按钮的 aria-label
           + title 组合与项目里的 panelTpl / panelToggle 一致。 */}
       <button
@@ -206,13 +298,18 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRe
         title={t('artifact.export')}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen(value => !value)}
-        onKeyDown={event => onTriggerKeyDown(event, () => setOpen(true))}
+        onClick={() => { setRefineOpen(false); setOpen(value => !value) }}
+        onKeyDown={event => onTriggerKeyDown(event, () => { setRefineOpen(false); setOpen(true) })}
       >
         <ExportGlyph />
       </button>
       {open && (
         <div ref={menuRef} className={css.menu} role="menu" onKeyDown={onMenuKeyDown}>
+          {hasContinueContext && (
+            <button type="button" role="menuitem" tabIndex={-1} className={css.item} onClick={() => void continueWithState()}>
+              {t('artifact.continueWithState')}
+            </button>
+          )}
           <button type="button" role="menuitem" tabIndex={-1} className={css.item} onClick={saveAsTool}>{t('artifact.saveTool')}</button>
           <button type="button" role="menuitem" tabIndex={-1} className={css.item} disabled={report.customTypes.length > 0} onClick={() => void exportAs('html')}>{t('artifact.exportHtml')}</button>
           {mediaNotice?.inline && <span className={css.menuNotice}>{t('artifact.inlineMediaNotice')}</span>}
@@ -227,22 +324,45 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRe
 
 export interface ExportableGenuiBlockProps extends GenuiBlockProps {
   usageSurface?: 'inline' | 'tool' | 'sidechat'
+  surface?: 'panel' | 'inline'
   streamed?: boolean
   exportEnabled?: boolean
 }
 
-/** 在完成态 GenUI 外层显示卡片微调与 artifact 导出菜单。 */
+/** 在完成态 GenUI 外层显示卡片/节点微调与 artifact 导出菜单。 */
 export function ExportableGenuiBlock(props: ExportableGenuiBlockProps) {
   const stateRef = useRef<BlockInteractionState | undefined>(undefined)
-  const { exportEnabled = true, usageSurface, streamed = false, onStateSnapshot, ...blockProps } = props
+  const [liveState, setLiveState] = useState<BlockInteractionState | undefined>(undefined)
+  const { exportEnabled = true, usageSurface, surface = 'inline', streamed = false, onStateSnapshot, ...blockProps } = props
   const onStateSnapshotRef = useRef(onStateSnapshot)
   onStateSnapshotRef.current = onStateSnapshot
   const captureState = useCallback((state: BlockInteractionState) => {
     stateRef.current = state
+    setLiveState(state)
     onStateSnapshotRef.current?.(state)
   }, [])
   const getArtifact = useCallback(() => createGenuiArtifact(props.spec, stateRef.current), [props.spec])
-  const getRefineDraft = useCallback(() => buildCardRefineDraft(props.spec, stateRef.current), [props.spec])
+  const getRefineDraft = useCallback(
+    (targetNodeId?: string) => buildCardRefineDraft(props.spec, stateRef.current, {
+      ...(targetNodeId !== undefined ? { targetNodeId } : {}),
+      surface,
+    }),
+    [props.spec, surface],
+  )
+  const getContinueDraft = useCallback(
+    () => buildContinueWithStateDraft(props.spec, stateRef.current, { surface }),
+    [props.spec, surface],
+  )
+  const refinableNodes = useMemo(
+    () => collectRefinableNodes(props.spec, liveState),
+    [props.spec, liveState],
+  )
+  const hasContinueContext = useMemo(() => {
+    if (liveState === undefined) return false
+    const summary = extractSanitizedStateSummary(props.spec, liveState)
+    if (summary.count > 0) return true
+    return resolveValidViewFocus(props.spec, liveState) !== undefined
+  }, [props.spec, liveState])
   const { stateKey, spec } = props
   const card = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -262,7 +382,15 @@ export function ExportableGenuiBlock(props: ExportableGenuiBlockProps) {
     <div ref={card} data-genui-artifact onClickCapture={interact} onChangeCapture={interact}>
       <CardResult.Provider value={result}>
         <GenuiBlock {...blockProps} onStateSnapshot={captureState} />
-        {exportEnabled && <ArtifactExportMenu getArtifact={getArtifact} getRefineDraft={getRefineDraft} />}
+        {exportEnabled && (
+          <ArtifactExportMenu
+            getArtifact={getArtifact}
+            getRefineDraft={getRefineDraft}
+            getContinueDraft={getContinueDraft}
+            refinableNodes={refinableNodes}
+            hasContinueContext={hasContinueContext}
+          />
+        )}
       </CardResult.Provider>
     </div>
   )

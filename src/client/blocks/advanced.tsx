@@ -18,6 +18,7 @@ import { GENUI_LIMITS } from '../genui-runtime/index.ts'
 import { renderMermaid } from '../mermaid-lazy.ts'
 import { TabStrip } from '../TabStrip.tsx'
 import { PlotBlock } from '../PlotBlock.tsx'
+import { collectPlotParams, plotParamFieldKey } from '../plot-params.ts'
 import { renderNode } from './render-node.tsx'
 import { codeBlockLabels, diffBlockLabels, jsonTreeLabels } from '../primitive-labels.ts'
 import { useT } from '../i18n/index.ts'
@@ -87,9 +88,13 @@ export const KeyValueNode = memo(function KeyValueNode({ node }: { node: GenuiKe
 })
 
 /** Plot: SVG function plot over the SafeMath evaluator. The series mapping
- * is memoized on the stable spec node so the memo boundary actually skips
- * sibling-state re-renders (a fresh mapped array would defeat it). */
-export const PlotNode = memo(function PlotNode({ plot }: { plot: GenuiPlot }) {
+ * is memoized on the stable spec node and only this plot's persisted parameter
+ * values are forwarded, so unrelated sibling-state changes still skip re-renders. */
+export const PlotNode = memo(function PlotNode({ plot, answers, path = 'items[0]' }: {
+  plot: GenuiPlot
+  answers?: AnswersState | undefined
+  path?: string | undefined
+}) {
   const series = useMemo(
     () => plot.series.slice(0, GENUI_LIMITS.maxPlotSeries)
       .map(s => ({
@@ -104,10 +109,48 @@ export const PlotNode = memo(function PlotNode({ plot }: { plot: GenuiPlot }) {
       })),
     [plot],
   )
+  const descriptors = useMemo(() => collectPlotParams(plot, path), [plot, path])
+  const fields = answers?.fields
+  const persistedSignature = descriptors.map(d => {
+    const raw = fields !== undefined && Object.hasOwn(fields, d.key) ? fields[d.key] : undefined
+    return `${d.seriesIndex}:${d.paramName}=${raw ?? ''}`
+  }).join('|')
+  const persistedParams = useMemo(() => {
+    if (fields === undefined) return undefined
+    const map: Record<string, number> = {}
+    for (const d of descriptors) {
+      if (!Object.hasOwn(fields, d.key)) continue
+      const raw = fields[d.key]
+      if (raw === undefined || raw.trim() === '') continue
+      const parsed = Number(raw)
+      if (Number.isFinite(parsed)) map[`${d.seriesIndex}:${d.paramName}`] = parsed
+    }
+    return map
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [persistedSignature, descriptors, fields !== undefined])
+
+  const setField = answers?.setField
+  const onParamChange = useCallback((seriesIndex: number, paramName: string, value: number) => {
+    setField?.(plotParamFieldKey(path, seriesIndex, paramName), String(value))
+  }, [path, setField])
+  const onParamClear = useCallback((seriesIndex: number, paramName: string) => {
+    setField?.(plotParamFieldKey(path, seriesIndex, paramName), '')
+  }, [path, setField])
+  const onParamsReset = useCallback(() => {
+    if (setField === undefined) return
+    for (const d of descriptors) {
+      setField(d.key, '')
+    }
+  }, [descriptors, setField])
+
   return (
     <PlotBlock
       series={series}
       xMin={plot.xMin} xMax={plot.xMax} yMin={plot.yMin} yMax={plot.yMax} title={plot.title}
+      persistedParams={persistedParams}
+      onParamChange={setField !== undefined ? onParamChange : undefined}
+      onParamClear={setField !== undefined ? onParamClear : undefined}
+      onParamsReset={setField !== undefined ? onParamsReset : undefined}
     />
   )
 })

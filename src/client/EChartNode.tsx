@@ -22,6 +22,7 @@ import { createChart as lazyCreateChart, type EChartsInstance } from './echarts-
 import { echartEngineFor } from './echarts-engine.ts'
 import { obj } from './genui-runtime/value-utils.ts'
 import { CHART_COLORS } from './blocks/charts.tsx'
+import type { AnswersState } from './blocks/state.ts'
 import type { GenuiEChart } from './spec.ts'
 import { useT } from './i18n/index.ts'
 import { StatusAnnouncer } from './a11y/index.ts'
@@ -138,8 +139,40 @@ function themeColors(el?: HTMLElement | null): {
   }
 }
 
+/** Keep preset categories matching `filterValue` (case-insensitive substring). */
+function applyEChartFilter(node: GenuiEChart, filterValue: string | undefined): GenuiEChart {
+  if (node.option !== undefined) return node
+  const needle = filterValue?.trim().toLowerCase()
+  if (needle === undefined || needle === '') return node
+  const keep = (datum: { label: string }): boolean => datum.label.toLowerCase().includes(needle)
+  const data = node.data?.filter(keep)
+  const series = node.series?.map(entry => ({ ...entry, data: entry.data.filter(keep) }))
+  return {
+    ...node,
+    ...(data !== undefined ? { data } : {}),
+    ...(series !== undefined ? { series } : {}),
+  }
+}
+
+function selectedDatum(
+  d: { label: string; value: unknown },
+  selected: string | undefined,
+  borderColor: string,
+  extra?: Record<string, unknown>,
+): unknown {
+  if (selected === undefined || selected === '') return d.value
+  const isSelected = d.label === selected
+  return {
+    value: d.value,
+    itemStyle: isSelected
+      ? { opacity: 1, borderColor, borderWidth: 1.5 }
+      : { opacity: 0.35 },
+    ...(isSelected && extra !== undefined ? extra : {}),
+  }
+}
+
 /** 根据预设和数据生成完整的 ECharts option，并从图表容器读取宿主主题颜色。 */
-export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record<string, unknown> {
+export function presetOption(node: GenuiEChart, el?: HTMLElement | null, selected?: string): Record<string, unknown> {
   const t = themeColors(el)
   // Each palette slot carries its own fallback hue: if the host lacks the
   // static tokens, series must still be distinguishable (the old code fell
@@ -199,7 +232,17 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
           avoidLabelOverlap: true,
           itemStyle: { borderRadius: 6, borderColor: t.bgLayer1, borderWidth: 2 },
           label: { color: t.labelSecondary, fontSize: t.fontData },
-          data: data.map(d => ({ name: d.label, value: d.value })),
+          data: data.map(d => {
+            if (selected === undefined || selected === '') return { name: d.label, value: d.value }
+            const isSelected = d.label === selected
+            return {
+              name: d.label,
+              value: d.value,
+              itemStyle: isSelected
+                ? { opacity: 1, borderColor: t.labelPrimary, borderWidth: 2 }
+                : { opacity: 0.35 },
+            }
+          }),
         }],
       }
     }
@@ -450,7 +493,7 @@ export function presetOption(node: GenuiEChart, el?: HTMLElement | null): Record
           type: 'bar',
           barMaxWidth: 40,
           itemStyle: { borderRadius: [4, 4, 2, 2], ...(s.color !== undefined ? { color: s.color } : {}) },
-          data: s.data.map(d => d.value),
+          data: s.data.map(d => selectedDatum(d, selected, t.labelPrimary)),
         })),
         legend: series !== undefined ? { bottom: 0, textStyle: { color: t.labelTertiary, fontSize: t.fontData } } : undefined,
       }
@@ -511,7 +554,7 @@ function withThemeDefaults(option: Record<string, unknown>, defaults: Record<str
   return result
 }
 
-function themeAwareOption(node: GenuiEChart, el: HTMLElement | null, change?: 'font' | 'theme' | 'motion'): Record<string, unknown> {
+function themeAwareOption(node: GenuiEChart, el: HTMLElement | null, change?: 'font' | 'theme' | 'motion', selected?: string): Record<string, unknown> {
   const reducedMotion = prefersReducedMotion()
   if (change === 'motion') {
     if (node.option !== undefined) {
@@ -527,7 +570,7 @@ function themeAwareOption(node: GenuiEChart, el: HTMLElement | null, change?: 'f
     return { animation: !reducedMotion }
   }
   if (node.option === undefined) {
-    const preset = presetOption(node, el)
+    const preset = presetOption(node, el, selected)
     return change ? presetAppearance(preset, change === 'theme') : preset
   }
   const t = themeColors(el)
@@ -656,17 +699,28 @@ function echartNodeEquivalent(a: GenuiEChart, b: GenuiEChart): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
-export const EChartNode = memo(function EChartNode({ node }: { node: GenuiEChart }) {
+export const EChartNode = memo(function EChartNode({ node, answers, filterValue }: {
+  node: GenuiEChart
+  answers?: AnswersState | undefined
+  filterValue?: string | undefined
+}) {
   const t = useT()
   const outcome = useCardResult()
   const ref = useRef<HTMLDivElement | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [zoomed, setZoomed] = useState(false)
   const [zoomImage, setZoomImage] = useState<string | null>(null)
+  const [localSelected, setLocalSelected] = useState('')
   const instanceRef = useRef<EChartsInstance | null>(null)
   const prevStructureRef = useRef<ChartStructure | null>(null)
-  const nodeRef = useRef(node)
-  nodeRef.current = node
+  const filteredNode = applyEChartFilter(node, filterValue)
+  const selected = node.id !== undefined ? (answers?.fields[node.id] ?? '') : localSelected
+  const nodeRef = useRef(filteredNode)
+  nodeRef.current = filteredNode
+  const selectedRef = useRef(selected)
+  selectedRef.current = selected
+  const answersRef = useRef(answers)
+  answersRef.current = answers
 
   // One-way engine upgrade: core -> full only. Once upgraded to full, never
   // downgrade back to core so streaming chunks never tear down a full chart.
@@ -712,7 +766,7 @@ export const EChartNode = memo(function EChartNode({ node }: { node: GenuiEChart
     setStatus('loading')
     prevStructureRef.current = null
     const current = nodeRef.current
-    const option = themeAwareOption(current, el)
+    const option = themeAwareOption(current, el, undefined, selectedRef.current)
 
     void lazyCreateChart(el, option, { height: current.height ?? 300 }, engine).then((inst) => {
       if (!alive) {
@@ -785,14 +839,48 @@ export const EChartNode = memo(function EChartNode({ node }: { node: GenuiEChart
 
   }, [status])
 
-  // Update option when the node changes (model re-render). `status` is in
+  // Click-to-select cross-linking & silent viewFocus sync.
+  useEffect(() => {
+    if (status !== 'ready') return
+    const inst = instanceRef.current
+    if (inst === null || typeof inst.on !== 'function') return
+    const handleClick = (params: Record<string, unknown>): void => {
+      const name = typeof params.name === 'string' ? params.name.trim() : ''
+      if (name === '') return
+      const next = selectedRef.current === name ? '' : name
+      const rawValue = params.value
+      const valueStr = typeof rawValue === 'number' && Number.isFinite(rawValue)
+        ? String(rawValue)
+        : typeof rawValue === 'string' && rawValue.trim() !== ''
+          ? rawValue.trim()
+          : undefined
+      const currentNode = nodeRef.current
+      if (currentNode.id !== undefined) {
+        answersRef.current?.setField(currentNode.id, next)
+      } else {
+        setLocalSelected(next)
+      }
+      answersRef.current?.setViewFocus?.(next === '' ? null : {
+        ...(currentNode.id !== undefined ? { nodeId: currentNode.id } : {}),
+        nodeType: 'echart',
+        label: name,
+        ...(valueStr !== undefined ? { value: valueStr } : {}),
+      })
+    }
+    inst.on('click', handleClick)
+    return () => {
+      inst.off?.('click', handleClick)
+    }
+  }, [status])
+
+  // Update option when the node, filterValue, or selection changes. `status` is in
   // deps so that when the engine finishes loading (status: 'loading' →
   // 'ready'), this effect re-runs and applies the LATEST option — without
   // it, a spec update that arrived during engine load would be lost forever.
   useEffect(() => {
     if (status !== 'ready' || instanceRef.current === null) return
-    const nextOption = themeAwareOption(node, ref.current)
-    const nextStructure = extractStructure(node, nextOption)
+    const nextOption = themeAwareOption(filteredNode, ref.current, undefined, selected)
+    const nextStructure = extractStructure(filteredNode, nextOption)
     const prevStructure = prevStructureRef.current
     if (prevStructure !== null && canIncrementalMerge(prevStructure, nextStructure)) {
       instanceRef.current.setOption(stripPreservedInteractiveState(nextOption, prevStructure, nextStructure), false)
@@ -800,10 +888,10 @@ export const EChartNode = memo(function EChartNode({ node }: { node: GenuiEChart
       instanceRef.current.setOption(nextOption, true)
     }
     prevStructureRef.current = nextStructure
-  }, [node, status])
+  }, [filteredNode, selected, status])
 
   return (
-    <div className={status === 'error' ? css.echartFallback : css.echartWrap} data-genui-echart>
+    <div className={status === 'error' ? css.echartFallback : css.echartWrap} data-genui-echart data-selected={selected || undefined}>
       {node.title !== undefined && (
         <div className={css.echartTitle}>
           <span>{renderInline(node.title)}</span>
@@ -837,4 +925,8 @@ export const EChartNode = memo(function EChartNode({ node }: { node: GenuiEChart
       </MermaidZoomDialog>
     </div>
   )
-}, (prev, next) => echartNodeEquivalent(prev.node, next.node))
+}, (prev, next) => echartNodeEquivalent(prev.node, next.node)
+  && prev.filterValue === next.filterValue
+  && (prev.node.id === undefined || next.node.id === undefined
+    ? prev.node.id === next.node.id
+    : prev.answers?.fields[prev.node.id] === next.answers?.fields[next.node.id]))

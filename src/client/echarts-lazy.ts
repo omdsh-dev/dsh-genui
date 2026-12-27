@@ -16,6 +16,8 @@ export interface EChartsInstance {
   resize: () => void
   dispose: () => void
   getDataURL?: (opts?: { type?: 'png' | 'svg'; pixelRatio?: number; backgroundColor?: string }) => string
+  on?: (eventName: string, handler: (params: Record<string, unknown>) => void) => void
+  off?: (eventName: string, handler?: (params: Record<string, unknown>) => void) => void
 }
 
 /** The engine surface registered by the echarts asset bundle. */

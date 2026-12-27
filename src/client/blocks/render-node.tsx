@@ -191,10 +191,11 @@ function listItemText(item: GenuiList['items'][number]): string {
   return `${item.title} ${item.desc ?? ''}`
 }
 
-function boundField(answers: AnswersState | undefined, id: string | undefined): string | undefined {
-  if (id === undefined) return undefined
-  if (answers?.fields === undefined || !Object.hasOwn(answers.fields, id)) return undefined
-  const value = answers?.fields[id]
+export function boundField(answers: AnswersState | undefined, id: string | undefined): string | undefined {
+  if (id === undefined || answers === undefined) return undefined
+  if (answers.hidden.has(id) || answers.secretFields.has(id)) return undefined
+  if (!Object.hasOwn(answers.fields, id)) return undefined
+  const value = answers.fields[id]
   return value === undefined || value === '' ? undefined : value
 }
 
@@ -590,10 +591,11 @@ function renderNodeBody(
           // filtering never needs a model round trip.
           filterValue={boundField(answers, node.filter)}
           sortValue={boundField(answers, node.sortField)}
+          answers={answers}
           renderDetail={(items, detailIndex) => items.map((child, i) => renderNode(child, i, onAction, depth + 1, answers, `${path}.details[${detailIndex}][${i}]`))}
         />
       )
-    case 'chart': return <ChartNode key={key} chart={node} filterValue={boundField(answers, node.filter)} />
+    case 'chart': return <ChartNode key={key} chart={node} filterValue={boundField(answers, node.filter)} answers={answers} />
     case 'tabs': return <TabsNode key={key} tabs={node} onAction={onAction} depth={depth + 1} answers={answers} path={path} />
     case 'avatar': {
       return (
@@ -637,7 +639,7 @@ function renderNodeBody(
         </div>
       )
     }
-    case 'plot': return <PlotNode key={key} plot={node} />
+    case 'plot': return <PlotNode key={key} plot={node} answers={answers} path={path} />
     case 'callout': return <CalloutNode key={key} node={node} />
     case 'steps': return <StepsNode key={key} steps={node} />
     case 'keyvalue': return <KeyValueNode key={key} node={node} />
@@ -663,7 +665,7 @@ function renderNodeBody(
     case 'quiz': return <QuizNode key={key} node={node} onAction={onAction} />
     case 'diagram': return <DiagramNode key={key} node={node} answers={answers} />
 
-    case 'echart': return <EChartNode key={key} node={node} />
+    case 'echart': return <EChartNode key={key} node={node} answers={answers} filterValue={boundField(answers, node.filter)} />
     default: return <div key={key} role="alert" data-genui-error>{t('err.unknownType', { type: String((node as { type: string }).type) })}</div>
   }
 }

@@ -277,6 +277,19 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
   function selectNode(id: string): void {
     setLocalSelection({ scope: node.id, id })
     if (node.id !== undefined) answers?.setField(node.id, id)
+    if (answers?.setViewFocus !== undefined) {
+      if (id === '') {
+        answers.setViewFocus(null)
+      } else {
+        const picked = selectableNodes.find(item => item.id === id)
+        answers.setViewFocus({
+          ...(node.id !== undefined ? { nodeId: node.id } : {}),
+          nodeType: 'diagram',
+          label: picked?.label ?? id,
+          ...(picked?.label && picked.label !== id ? { value: id } : {}),
+        })
+      }
+    }
   }
 
   /** 使用原生按钮的键盘操作激活节点。 */
