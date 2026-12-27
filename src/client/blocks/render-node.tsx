@@ -4,7 +4,7 @@
  * the sibling block modules. Depth-guarded against pathological specs.
  * @module @changfenhuang/dsh-genui/client/blocks/render-node
  */
-import { type ReactNode, useEffect, useState, type CSSProperties } from 'react'
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState, type CSSProperties } from 'react'
 import css from '../GenuiBlock.module.css'
 import { GENUI_LIMITS } from '../genui-runtime/index.ts'
 import { renderInline } from '../inline.ts'
@@ -12,7 +12,7 @@ import { evaluateWhen } from '../conditions.ts'
 import { classifyLinkTarget } from '../file-link.ts'
 import { FileLink } from '../file-link-context.tsx'
 import { t } from '../i18n/index.ts'
-import type { GenuiList, GenuiNode } from '../spec.ts'
+import type { GenuiList, GenuiNode, GenuiTable } from '../spec.ts'
 import type { AnswersState, GenuiBlockProps } from './state.ts'
 import { AudioNode, avatarColor, ClickFeedbackButton, VideoNode } from './basic.tsx'
 import { ChartNode, TableNode } from './charts.tsx'
@@ -189,6 +189,58 @@ function listItemText(item: GenuiList['items'][number]): string {
   if (typeof item === 'string') return item
   if (isListItemNode(item)) return ''
   return `${item.title} ${item.desc ?? ''}`
+}
+
+interface TableDetailContextValue {
+  onAction: GenuiBlockProps['onAction'] | undefined
+  answers: AnswersState | undefined
+}
+
+const TableDetailRenderContext = createContext<TableDetailContextValue>({
+  onAction: undefined,
+  answers: undefined,
+})
+
+function TableDetailContent({ items, detailIndex, depth, path }: {
+  items: NonNullable<GenuiTable['details']>[number] & object[]
+  detailIndex: number
+  depth: number
+  path: string
+}) {
+  const { onAction, answers } = useContext(TableDetailRenderContext)
+  return (
+    <>
+      {items.map((child, i) => renderNode(child, i, onAction, depth + 1, answers, `${path}.details[${detailIndex}][${i}]`))}
+    </>
+  )
+}
+
+function TableWithDetails({ node, filterValue, sortValue, onAction, depth, answers, path }: {
+  node: GenuiTable
+  filterValue: string | undefined
+  sortValue: string | undefined
+  onAction: GenuiBlockProps['onAction'] | undefined
+  depth: number
+  answers: AnswersState | undefined
+  path: string
+}) {
+  const renderDetail = useCallback(
+    (items: NonNullable<GenuiTable['details']>[number] & object[], detailIndex: number) => (
+      <TableDetailContent items={items} detailIndex={detailIndex} depth={depth} path={path} />
+    ),
+    [depth, path],
+  )
+  const ctxValue = useMemo(() => ({ onAction, answers }), [onAction, answers])
+  return (
+    <TableDetailRenderContext.Provider value={ctxValue}>
+      <TableNode
+        node={node}
+        filterValue={filterValue}
+        sortValue={sortValue}
+        renderDetail={renderDetail}
+      />
+    </TableDetailRenderContext.Provider>
+  )
 }
 
 function boundField(answers: AnswersState | undefined, id: string | undefined): string | undefined {
@@ -580,19 +632,38 @@ function renderNodeBody(
         </div>
       )
     }
-    case 'table':
+    case 'table': {
+      const filterValue = boundField(answers, node.filter)
+      const sortValue = boundField(answers, node.sortField)
+      const hasDetails = node.details !== undefined
+        && node.details.some(item => item !== null && item !== undefined && item.length > 0)
+      if (!hasDetails) {
+        return (
+          <TableNode
+            key={key}
+            node={node}
+            // Bound controls are resolved here: the table (and the chart below)
+            // receive plain strings, so they stay presentational and the live
+            // filtering never needs a model round trip.
+            filterValue={filterValue}
+            sortValue={sortValue}
+            renderDetail={undefined}
+          />
+        )
+      }
       return (
-        <TableNode
+        <TableWithDetails
           key={key}
           node={node}
-          // Bound controls are resolved here: the table (and the chart below)
-          // receive plain strings, so they stay presentational and the live
-          // filtering never needs a model round trip.
-          filterValue={boundField(answers, node.filter)}
-          sortValue={boundField(answers, node.sortField)}
-          renderDetail={(items, detailIndex) => items.map((child, i) => renderNode(child, i, onAction, depth + 1, answers, `${path}.details[${detailIndex}][${i}]`))}
+          filterValue={filterValue}
+          sortValue={sortValue}
+          onAction={onAction}
+          depth={depth}
+          answers={answers}
+          path={path}
         />
       )
+    }
     case 'chart': return <ChartNode key={key} chart={node} filterValue={boundField(answers, node.filter)} />
     case 'tabs': return <TabsNode key={key} tabs={node} onAction={onAction} depth={depth + 1} answers={answers} path={path} />
     case 'avatar': {

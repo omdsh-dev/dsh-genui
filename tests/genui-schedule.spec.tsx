@@ -1,10 +1,11 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GenuiActionContext } from '../src/client/action-context.ts'
 import { GenuiBlock } from '../src/client/GenuiBlock.tsx'
 import { GENUI_LIMITS } from '../src/client/genui-runtime/limits.ts'
 import { processGenuiSpec, repairGenuiSpec } from '../src/client/guard.ts'
 import { t } from '../src/client/i18n/index.ts'
+import * as scheduleData from '../src/client/schedule-data.ts'
 import type { GenuiGantt, GenuiSchedule } from '../src/client/spec.ts'
 
 afterEach(cleanup)
@@ -282,5 +283,138 @@ describe('gantt', () => {
     const repaired = repairGenuiSpec({ type: 'gantt', axis: { start: '08:00', end: '18:00' }, rows: many })
     const node = repaired?.items[0] as GenuiGantt
     expect(node.rows).toHaveLength(GENUI_LIMITS.maxScheduleRows)
+  })
+
+  it('batches horizontal scroll with rAF without re-rendering 60 task items or querying DOM layout, and updates jumpChip/data-scrolled', () => {
+    const rafQueue = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    const cancelSpy = vi.fn((id: number) => { rafQueue.delete(id) })
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const id = nextRafId++
+      rafQueue.set(id, cb)
+      return id
+    })
+    vi.stubGlobal('cancelAnimationFrame', cancelSpy)
+    const flushRaf = () => {
+      const batch = [...rafQueue.entries()]
+      for (const [id] of batch) rafQueue.delete(id)
+      for (const [, cb] of batch) cb(performance.now())
+    }
+
+    const rows = Array.from({ length: 60 }, (_, i) => {
+      const startDay = 1 + (i % 18)
+      const endDay = Math.min(20, startDay + 1)
+      const pad = (n: number) => String(n).padStart(2, '0')
+      return {
+        label: `Sprint Task ${i + 1}`,
+        start: `2026-11-${pad(startDay)}`,
+        end: `2026-11-${pad(endDay)}`,
+      }
+    })
+    const spec: GenuiGantt = {
+      type: 'gantt',
+      title: '60-task scrollable roadmap',
+      axis: { start: '2026-11-01', end: '2026-11-20' },
+      rows,
+    }
+
+    const originalGetBCR = HTMLElement.prototype.getBoundingClientRect
+    const bcrSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.className.includes('axisHeading') || this.className.includes('taskCell')) {
+        return { x: 0, y: 0, left: 0, top: 0, width: 180, height: 32, right: 180, bottom: 32, toJSON: () => ({}) } as DOMRect
+      }
+      return originalGetBCR.call(this)
+    })
+
+    const durationSpy = vi.spyOn(scheduleData, 'ganttDurationMinutes')
+    const ticksSpy = vi.spyOn(scheduleData, 'generateAxisTicks')
+
+    try {
+      const scrollToSpy = vi.fn()
+      let currentScrollLeft = 0
+      const clientWidthSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+        return this.getAttribute('role') === 'region' ? 640 : 0
+      })
+      const scrollWidthSpy = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+        return this.getAttribute('role') === 'region' ? 2400 : 0
+      })
+
+      try {
+        const mounted = render(<GenuiBlock spec={{ items: [spec] }} animateEntrance={false} />)
+        const region = mounted.container.querySelector<HTMLDivElement>('[role="region"]')!
+        const ganttShell = region.parentElement as HTMLDivElement
+        region.scrollTo = scrollToSpy
+        Object.defineProperty(region, 'scrollLeft', {
+          configurable: true,
+          get: () => currentScrollLeft,
+          set: (v: number) => { currentScrollLeft = v },
+        })
+
+        // Initial right-offscreen jump chips should exist for late tasks, and not scrolled yet
+        expect(ganttShell.hasAttribute('data-scrolled')).toBe(false)
+        const rightChips = mounted.container.querySelectorAll<HTMLButtonElement>('button[data-dir="right"]')
+        expect(rightChips.length).toBeGreaterThan(0)
+
+        // Reset spies after initial mount + layout measurement
+        durationSpy.mockClear()
+        ticksSpy.mockClear()
+        bcrSpy.mockClear()
+        const querySelectorSpy = vi.spyOn(region, 'querySelector')
+        const computedStyleSpy = vi.spyOn(window, 'getComputedStyle')
+
+        // Perform 60 consecutive horizontal scroll steps
+        for (let step = 1; step <= 60; step++) {
+          currentScrollLeft = Math.round((step / 60) * 1600)
+          act(() => {
+            fireEvent.scroll(region)
+            flushRaf()
+          })
+        }
+
+        // Zero re-renders of GanttEventItem (ganttDurationMinutes) or axis recomputation (generateAxisTicks)
+        expect(durationSpy).not.toHaveBeenCalled()
+        expect(ticksSpy).not.toHaveBeenCalled()
+        // Zero DOM layout queries during scroll
+        expect(querySelectorSpy).not.toHaveBeenCalled()
+        expect(bcrSpy).not.toHaveBeenCalled()
+        expect(computedStyleSpy).not.toHaveBeenCalled()
+
+        // data-scrolled is set and left-offscreen jump chips now appear
+        expect(ganttShell.hasAttribute('data-scrolled')).toBe(true)
+        const leftChips = mounted.container.querySelectorAll<HTMLButtonElement>('button[data-dir="left"]')
+        expect(leftChips.length).toBeGreaterThan(0)
+
+        // Clicking a jumpChip scrolls smoothly toward that task
+        fireEvent.click(leftChips[0]!)
+        expect(scrollToSpy).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }))
+
+        // Scroll back to 0 clears data-scrolled
+        currentScrollLeft = 0
+        act(() => {
+          fireEvent.scroll(region)
+          flushRaf()
+        })
+        expect(ganttShell.hasAttribute('data-scrolled')).toBe(false)
+
+        // Unmounting with a pending rAF cancels it
+        currentScrollLeft = 100
+        fireEvent.scroll(region)
+        expect(rafQueue.size).toBe(1)
+        mounted.unmount()
+        expect(cancelSpy).toHaveBeenCalled()
+        expect(rafQueue.size).toBe(0)
+
+        querySelectorSpy.mockRestore()
+        computedStyleSpy.mockRestore()
+      } finally {
+        clientWidthSpy.mockRestore()
+        scrollWidthSpy.mockRestore()
+      }
+    } finally {
+      bcrSpy.mockRestore()
+      durationSpy.mockRestore()
+      ticksSpy.mockRestore()
+      vi.unstubAllGlobals()
+    }
   })
 })
