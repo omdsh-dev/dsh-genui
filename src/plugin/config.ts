@@ -108,6 +108,15 @@ export interface GenuiPluginConfig {
    * auto（默认，仅在宿主注入 dshGo 服务时开启）、on（强制开启）或 off（关闭）。
    */
   nativeFenceProjection?: NativeFenceProjectionMode | boolean
+
+  /**
+   * 本插件根相对地址（`/plugins/.../assets`、`/api/genui/*`）的前缀，留空保持现状。
+   * 相对值（不带前导斜杠，如 `ws-1`）在浏览器按 `document.baseURI` 解析；以 `/` 开头的值会被拒绝，
+   * 因为它会锚到 origin 根并静默丢掉网关前缀。文档基址本身已带前缀时用 `.`，即直接继承文档基址。
+   * 绝对 http(s) 值原样使用，并在宿主生成的扫码链接上优先于 `publicOrigin`。
+   * 浏览器端经宿主 `configForms` 读取，绑定生效前发出的请求仍是根相对路径。
+   */
+  baseUrl?: string
 }
 
 /** Fully resolved configuration in effect for one read. */
@@ -126,6 +135,7 @@ export interface ResolvedGenuiConfig {
   readonly publicOrigin: string
   readonly qrScanTtlMs: number
   readonly nativeFenceProjection: NativeFenceProjectionMode
+  readonly baseUrl: string
 }
 
 /** Schemastery schema for the plugin row, exported as `Config` for the host. */
@@ -145,6 +155,7 @@ export const Config = z.object({
   publicOrigin: z.string().default('').volatile(),
   qrScanTtlMs: z.natural().min(1).default(DEFAULT_QR_SCAN_TTL_MS).volatile(),
   nativeFenceProjection: z.union([z.const('auto'), z.const('on'), z.const('off')]).default(DEFAULT_NATIVE_FENCE_PROJECTION).volatile(),
+  baseUrl: z.string().default('').volatile(),
 })
 
 interface VolatileRef<T> { get(): T }
@@ -205,6 +216,8 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
       : (NATIVE_FENCE_PROJECTION_MODES as readonly unknown[]).includes(rawNativeProjection)
         ? rawNativeProjection as NativeFenceProjectionMode
         : DEFAULT_NATIVE_FENCE_PROJECTION
+  const rawBase = readField(source.baseUrl, '')
+  const baseUrl = typeof rawBase === 'string' ? rawBase.trim() : ''
   return {
     fenceSection,
     skillMode,
@@ -222,6 +235,7 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
     publicOrigin,
     qrScanTtlMs,
     nativeFenceProjection,
+    baseUrl,
   }
 }
 
@@ -241,4 +255,5 @@ export const DEFAULT_GENUI_CONFIG: ResolvedGenuiConfig = {
   publicOrigin: '',
   qrScanTtlMs: DEFAULT_QR_SCAN_TTL_MS,
   nativeFenceProjection: DEFAULT_NATIVE_FENCE_PROJECTION,
+  baseUrl: '',
 }
