@@ -56,7 +56,8 @@
     "ICON-NAMES.md",
     "THIRD_PARTY_NOTICES.md",
     "lib/assets/maplibre.js",
-    "docs/map.md"
+    "docs/map.md",
+    "!lib/types/client/i18n/**"
   ],
   "publishConfig": {
     "access": "public"

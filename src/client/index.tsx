@@ -141,6 +141,9 @@ export function apply(ctx: Context): () => void {
   // service still renders — a declared-but-absent service would park the
   // fiber forever and kill all GenUI rendering.
   const localeDispose = bridgeHostLocale(ctx)
+  // Optional configForms remains non-blocking, but bind any available prefix
+  // before the initial fence sweep or the first usage request.
+  installGenuiSettings(ctx)
   const fileLinkAvailability = createFileLinkAvailability(ctx as unknown as FileLinkCordisContext)
   const nativeFenceGate = createNativeFenceGate()
   // Probe DSH 0.3.0+ native fence HOC slot first so the gate is already active
@@ -218,9 +221,6 @@ export function apply(ctx: Context): () => void {
       createPanelSlashSource((sessionId, instruction) => sendPanelInstruction(ctx, sessionId, instruction)),
     ), 'genui: /panel')
   })
-  // Graphical settings page: optional, mounted only when the host exposes the
-  // configForms service and serves this plugin's settings namespace.
-  installGenuiSettings(ctx)
   return () => {
     for (const dispose of disposers) dispose()
   }
