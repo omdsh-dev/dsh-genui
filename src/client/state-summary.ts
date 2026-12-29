@@ -11,7 +11,9 @@
  */
 import { resolveComputedVisibility } from './computed-visibility.ts'
 import { resolveVisualState, restoreVisualStates, SENSITIVE_VISUAL_KEY, visualSource } from './blocks/visual-state.ts'
-import { evaluateWhen, type ConditionState } from './conditions.ts'
+import { isCurrentViewFocus } from './view-focus.ts'
+import { resolveComputedSpec } from './computed.ts'
+import type { ConditionState } from './conditions.ts'
 import { t } from './i18n/index.ts'
 import type { BlockInteractionState, ViewFocusContext } from './interaction-store.ts'
 import { collectPlotParams } from './plot-params.ts'
@@ -123,7 +125,7 @@ function resolveSanitizedVisibility(spec: GenuiSpec, state: BlockInteractionStat
     computed: computedResult.values,
     conditionHidden: hiddenKeys,
   }
-  return { excluded, safeFields, answers, multiAnswers, hiddenKeys, condState }
+  return { excluded, safeFields, answers, multiAnswers, hiddenKeys, condState, computedResult }
 }
 
 function nodeDisplayLabel(node: GenuiNode, fallbackId: string): string {
@@ -262,39 +264,12 @@ export function resolveValidViewFocus(
 ): ViewFocusContext | undefined {
   const focus = state?.viewFocus
   if (focus === undefined) return undefined
+  const { condState, computedResult } = resolveSanitizedVisibility(spec, state)
+  if (!isCurrentViewFocus(resolveComputedSpec(spec, computedResult), focus, condState)) return undefined
   const label = compactValue(focus.label, 80)
-  if (label === '') return undefined
-  const value = focus.value !== undefined ? compactValue(focus.value, 80) : undefined
-
-  const { hiddenKeys, condState } = resolveSanitizedVisibility(spec, state)
-  if (focus.nodeId !== undefined) {
-    if (hiddenKeys.has(focus.nodeId)) return undefined
-    let matched = false
-    walkGenuiNodes(spec, node => {
-      if (matched) return
-      if (!('id' in node) || node.id !== focus.nodeId) return
-      if (node.type === 'input' && node.inputType === 'password') return
-      matched = true
-    })
-    if (!matched) return undefined
-    return {
-      nodeId: focus.nodeId,
-      nodeType: focus.nodeType,
-      label,
-      ...(value !== undefined && value !== '' ? { value } : {}),
-    }
-  }
-
-  // Unnamed node focus: ensure at least one visible node of `focus.nodeType` exists.
-  let hasVisibleType = false
-  walkGenuiNodes(spec, node => {
-    if (hasVisibleType) return
-    if (node.type !== focus.nodeType) return
-    if (node.when !== undefined && !evaluateWhen(node.when, condState)) return
-    hasVisibleType = true
-  })
-  if (!hasVisibleType) return undefined
+  const value = typeof focus.value === 'string' ? compactValue(focus.value, 80) : undefined
   return {
+    ...(focus.nodeId === undefined ? {} : { nodeId: focus.nodeId }),
     nodeType: focus.nodeType,
     label,
     ...(value !== undefined && value !== '' ? { value } : {}),

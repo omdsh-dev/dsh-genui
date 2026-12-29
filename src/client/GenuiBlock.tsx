@@ -21,6 +21,7 @@ import { track } from './usage.ts'
 import { recordFence, recordInteraction } from './achievement-store.ts'
 import { renderNode } from './blocks/render-node.tsx'
 import type { AnswersState, GenuiBlockProps } from './blocks/state.ts'
+import { isCurrentViewFocus } from './view-focus.ts'
 import { collectNodeKeys } from './conditions.ts'
 import { collectPlotParams, normalizePlotParamValue, type PlotParamDescriptor } from './plot-params.ts'
 import { isTableGroupHeaderRow, tableRowsForDetails } from './table-details.ts'
@@ -215,7 +216,6 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     const numeric = new Set<string>()
     const secret = new Set<string>()
     const declared = new Set<string>()
-    const allNodeIds = new Set<string>()
     const visualSlots = new Set<string>()
     const quizzes = new Map<string, GenuiQuiz>()
     const visualIdsBySlot = new Map<string, string>()
@@ -227,7 +227,6 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     const datePickers = new Map<string, { mode: 'single' | 'range'; min?: string; max?: string }>()
     walkGenuiNodes(spec, (node, path) => {
       if (node.type === 'quiz') quizzes.set(node.id ?? path, node)
-      if ('id' in node && typeof node.id === 'string' && node.id.trim() !== '') allNodeIds.add(node.id)
       if ((node.type === 'input' || node.type === 'textarea' || node.type === 'editor' || node.type === 'select' || node.type === 'slider' || node.type === 'switch' || node.type === 'map' || node.type === 'date-picker' || node.type === 'segmented-control' || node.type === 'diagram' || node.type === 'echart' || node.type === 'chart' || node.type === 'table') && node.id !== undefined) declared.add(node.id)
       if (node.type === 'plot') {
         for (const param of collectPlotParams(node, path)) {
@@ -305,7 +304,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       if (node.inputType === 'number') numeric.add(node.id)
       if (node.inputType === 'password') secret.add(node.id)
     })
-    return { numeric, secret, declared, allNodeIds, quizzes, visualSlots, visualIdsBySlot, fieldOptions, datePickers, optionDefaults, sliders, plotParams, unavailable }
+    return { numeric, secret, declared, quizzes, visualSlots, visualIdsBySlot, fieldOptions, datePickers, optionDefaults, sliders, plotParams, unavailable }
   }, [spec, stableVisualSlot])
   const secretFields = fieldKinds.secret
   // 计算使用最近的有效数字。可编辑草稿保留原文，提交与续聊只接受有效值。
@@ -498,13 +497,10 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   }, [editQuiz])
   const viewFocus = useMemo<ViewFocusContext | null>(() => {
     if (storedViewFocus === null) return null
-    if (storedViewFocus.label.trim() === '') return null
-    if (storedViewFocus.nodeId !== undefined) {
-      if (!fieldKinds.allNodeIds.has(storedViewFocus.nodeId)) return null
-      if (hiddenKeys.has(storedViewFocus.nodeId) || secretFields.has(storedViewFocus.nodeId)) return null
-    }
-    return storedViewFocus
-  }, [storedViewFocus, fieldKinds.allNodeIds, hiddenKeys, secretFields])
+    return isCurrentViewFocus(computedSpec, storedViewFocus, {
+      fields, answers, multiAnswers, computed: computedResult.values, conditionHidden: hiddenKeys,
+    }) ? storedViewFocus : null
+  }, [storedViewFocus, computedSpec, fields, answers, multiAnswers, computedResult, hiddenKeys])
   const setViewFocus = useCallback((focus: ViewFocusContext | null) => {
     if (focus !== null && focus.nodeId !== undefined && secretFields.has(focus.nodeId)) return
     dirtyRef.current = true
