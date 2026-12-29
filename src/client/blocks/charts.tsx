@@ -247,6 +247,18 @@ function CellBar({ cell }: { cell: TableCell }) {
   )
 }
 
+const EMPTY_TABLE_TYPES: NonNullable<GenuiTable['types']> = []
+
+function compareTableRows(a: GenuiTable['rows'][number], b: GenuiTable['rows'][number], col: number, dir: 1 | -1): number {
+  const an = parseSortableNumber(a[col])
+  const bn = parseSortableNumber(b[col])
+  if (Number.isFinite(an) && Number.isFinite(bn) && an !== bn) return (an - bn) * dir
+  if (Number.isFinite(an) !== Number.isFinite(bn)) return Number.isFinite(an) ? -dir : dir
+  const as = tableCellText(a[col])
+  const bs = tableCellText(b[col])
+  return (as < bs ? -1 : as > bs ? 1 : 0) * dir
+}
+
 export const TableNode = memo(function TableNode({ node, renderDetail, filterValue, sortValue }: {
   node: GenuiTable
   /** Live value of `node.filter`: substring-match rows locally. */
@@ -259,9 +271,9 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
   renderDetail?: ((items: NonNullable<GenuiTable['details']>[number] & object[], detailIndex: number) => ReactNode) | undefined
 }) {
   useT()
-  const columns = node.columns.slice(0, GENUI_LIMITS.maxTableCols)
-  const rows = tableRowsForDetails<GenuiTable['rows'][number]>(node)
-  const types = node.types ?? []
+  const columns = useMemo(() => node.columns.slice(0, GENUI_LIMITS.maxTableCols), [node.columns])
+  const rows = useMemo(() => tableRowsForDetails<GenuiTable['rows'][number]>(node), [node])
+  const types = node.types ?? EMPTY_TABLE_TYPES
   const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null)
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(() => new Set())
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set())
@@ -289,63 +301,57 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
     return () => ro.disconnect()
   }, [syncOverflow, columns.length, rows.length, shouldWrap])
 
-  const compare = (a: GenuiTable['rows'][number], b: GenuiTable['rows'][number], col: number, dir: 1 | -1): number => {
-    const an = parseSortableNumber(a[col])
-    const bn = parseSortableNumber(b[col])
-    if (Number.isFinite(an) && Number.isFinite(bn) && an !== bn) return (an - bn) * dir
-    if (Number.isFinite(an) !== Number.isFinite(bn)) return Number.isFinite(an) ? -dir : dir
-    const as = tableCellText(a[col])
-    const bs = tableCellText(b[col])
-    return (as < bs ? -1 : as > bs ? 1 : 0) * dir
-  }
+  // Local filtering (bound control): the model ships the full data set once and
+  // the reader narrows it live — no round trip, no re-generation.
+  const needle = filterValue?.trim().toLowerCase()
+  const { filtered, visibleRows, hiddenCount } = useMemo(() => {
+    const matched = needle === undefined || needle === ''
+      ? rows.map((row, index) => ({ row, index }))
+      : rows.map((row, index) => ({ row, index })).filter(({ row }) => {
+        const cells = node.filterColumn === undefined
+          ? row
+          : [row[node.filterColumn]]
+        return cells.some(cell => tableCellText(cell).toLowerCase().includes(needle))
+      })
+    const visible = matched.map(entry => entry.row)
+    return { filtered: matched, visibleRows: visible, hiddenCount: rows.length - visible.length }
+  }, [rows, needle, node.filterColumn])
 
+  interface Section { header: { row: GenuiTable['rows'][number]; index: number } | null; children: Array<{ row: GenuiTable['rows'][number]; index: number; visibleIndex: number }> }
   // Group header rows: with `types[0] === 'group'`, a row whose first cell is
   // filled and every other cell empty opens a section. Data rows after it are
   // its CHILDREN — indented, counted, and collapsible — so the relationship is
   // unmistakable instead of "one more row at the same level".
-  const isGroupRow = (row: GenuiTable['rows'][number]): boolean => isTableGroupHeaderRow(row, types)
-
-  // Local filtering (bound control): the model ships the full data set once and
-  // the reader narrows it live — no round trip, no re-generation.
-  const needle = filterValue?.trim().toLowerCase()
-  const filtered = needle === undefined || needle === ''
-    ? rows.map((row, index) => ({ row, index }))
-    : rows.map((row, index) => ({ row, index })).filter(({ row }) => {
-      const cells = node.filterColumn === undefined
-        ? row
-        : [row[node.filterColumn]]
-      return cells.some(cell => tableCellText(cell).toLowerCase().includes(needle))
-    })
-  const visibleRows = filtered.map(entry => entry.row)
-  const hiddenCount = rows.length - visibleRows.length
-
-  interface Section { header: { row: GenuiTable['rows'][number]; index: number } | null; children: Array<{ row: GenuiTable['rows'][number]; index: number; visibleIndex: number }> }
-  const sections: Section[] = []
   // Details and local state belong to the original row, not its filtered
   // position. Keep the latter separately for the displayed index column.
-  filtered.forEach(({ row, index }, visibleIndex) => {
-    if (isGroupRow(row)) { sections.push({ header: { row, index }, children: [] }); return }
-    if (sections.length === 0 || sections[sections.length - 1]!.header === null) {
-      if (sections.length === 0) sections.push({ header: null, children: [] })
-    }
-    sections[sections.length - 1]!.children.push({ row, index, visibleIndex })
-  })
+  const sections = useMemo(() => {
+    const next: Section[] = []
+    filtered.forEach(({ row, index }, visibleIndex) => {
+      if (isTableGroupHeaderRow(row, types)) { next.push({ header: { row, index }, children: [] }); return }
+      if (next.length === 0 || next[next.length - 1]!.header === null) {
+        if (next.length === 0) next.push({ header: null, children: [] })
+      }
+      next[next.length - 1]!.children.push({ row, index, visibleIndex })
+    })
+    return next
+  }, [filtered, types])
 
   // Sorting keeps sections intact: each section's children sort among
   // themselves, so a grouped table can never scramble its own structure.
   // `sortField` is a select whose value is a column header: apply it as the
   // active sort (a click on the header still overrides it).
   const boundSortCol = sortValue === undefined ? -1 : columns.indexOf(sortValue)
-  const effectiveSort = sort !== null ? sort : (boundSortCol >= 0 ? { col: boundSortCol, dir: 1 as const } : null)
+  const effectiveSortCol = sort !== null ? sort.col : (boundSortCol >= 0 ? boundSortCol : null)
+  const effectiveSortDir = sort !== null ? sort.dir : (boundSortCol >= 0 ? (1 as const) : null)
 
-  const sortedSections = sections.map(section => ({
+  const sortedSections = useMemo(() => sections.map(section => ({
     header: section.header,
-    children: effectiveSort === null
+    children: effectiveSortCol === null || effectiveSortDir === null
       ? section.children
-      : [...section.children].sort((a, b) => compare(a.row, b.row, effectiveSort.col, effectiveSort.dir)),
-  }))
+      : [...section.children].sort((a, b) => compareTableRows(a.row, b.row, effectiveSortCol, effectiveSortDir)),
+  })), [sections, effectiveSortCol, effectiveSortDir])
 
-  const numeric = numericColumns(visibleRows, columns.length)
+  const numeric = useMemo(() => numericColumns(visibleRows, columns.length), [visibleRows, columns.length])
   const toggleSection = (index: number): void => {
     setCollapsed(prev => {
       const next = new Set(prev)
@@ -368,17 +374,20 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
       : { col: i, dir: 1 })
   }
   // Optional 合计 footer: sums every numeric column (section headers excluded).
-  const totals = columns.map((_c, j) => {
-    if (!numeric[j]) return null
-    let sum = 0
-    for (const row of visibleRows) {
-      if (isGroupRow(row)) continue
-      const n = parseSortableNumber(row[j])
-      if (Number.isFinite(n)) sum += n
-    }
-    return sum
-  })
-  const hasTotals = node.total === true && totals.some(t => t !== null)
+  const totals = useMemo(() => {
+    if (node.total !== true) return null
+    return columns.map((_c, j) => {
+      if (!numeric[j]) return null
+      let sum = 0
+      for (const row of visibleRows) {
+        if (isTableGroupHeaderRow(row, types)) continue
+        const n = parseSortableNumber(row[j])
+        if (Number.isFinite(n)) sum += n
+      }
+      return sum
+    })
+  }, [node.total, columns, numeric, visibleRows, types])
+  const hasTotals = totals !== null && totals.some(t => t !== null)
   const formatTotal = (n: number): string =>
     Number.isInteger(n) ? n.toLocaleString('en-US') : String(Math.round(n * 100) / 100)
 
@@ -502,7 +511,8 @@ export const TableNode = memo(function TableNode({ node, renderDetail, filterVal
                   </tr>
                 )}
                 {!isCollapsed && section.children.map(child => {
-                  const detail = node.details?.[child.index] ?? null
+                  const rawDetail = node.details?.[child.index] ?? null
+                  const detail = rawDetail !== null && rawDetail.length > 0 ? rawDetail : null
                   const open = expanded.has(child.index)
                   return (
                     <Fragment key={child.index}>

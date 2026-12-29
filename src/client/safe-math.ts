@@ -333,6 +333,37 @@ export function compileMathExprProgram(expr: string, options: SafeMathOptions = 
 }
 
 /**
+ * 使用已编译的 SafeMathProgram 在指定范围内采样，避免重复解析表达式。
+ * @param program - 由 compileMathExprProgram 编译的程序。
+ * @param xMin - 采样起点。
+ * @param xMax - 采样终点。
+ * @param samples - 采样点数量，至少为 2。
+ * @param params - 运行时参数值映射；任一非有限参数将返回空数组。
+ * @returns 有限的 [x, y] 坐标对。
+ */
+export function sampleProgram(
+  program: SafeMathProgram | null,
+  xMin: number,
+  xMax: number,
+  samples = 200,
+  params: Readonly<Record<string, number>> = {},
+): Array<[number, number]> {
+  if (program === null) return []
+  if (!Number.isFinite(xMin) || !Number.isFinite(xMax) || xMax <= xMin || samples < 2) return []
+  for (const key in params) {
+    if (Object.hasOwn(params, key) && !Number.isFinite(params[key]!)) return []
+  }
+  const points: Array<[number, number]> = []
+  const step = (xMax - xMin) / (samples - 1)
+  for (let i = 0; i < samples; i++) {
+    const x = xMin + step * i
+    const y = program.evaluateWithVars(params, x)
+    if (Number.isFinite(y)) points.push([x, y])
+  }
+  return points
+}
+
+/**
  * 在指定范围内采样表达式。
  * @param expr - 使用 x 和可选参数的数学表达式。
  * @param xMin - 采样起点。
@@ -348,15 +379,6 @@ export function sampleExpr(
   samples = 200,
   params: Record<string, number> = {},
 ): Array<[number, number]> {
-  const fn = compileMathExpr(expr, { vars: params })
-  if (fn === null) return []
-  if (!Number.isFinite(xMin) || !Number.isFinite(xMax) || xMax <= xMin || samples < 2) return []
-  const points: Array<[number, number]> = []
-  const step = (xMax - xMin) / (samples - 1)
-  for (let i = 0; i < samples; i++) {
-    const x = xMin + step * i
-    const y = fn(x)
-    if (Number.isFinite(y)) points.push([x, y])
-  }
-  return points
+  const program = compileMathExprProgram(expr, { vars: params })
+  return sampleProgram(program, xMin, xMax, samples, params)
 }

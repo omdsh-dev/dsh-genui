@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GenuiBlock, GENUI_ACTION_DEBOUNCE_MS } from '../src/client/GenuiBlock.tsx'
 import { GenuiActionContext } from '../src/client/action-context.ts'
 import { repairGenuiSpec } from '../src/client/guard.ts'
+import * as tableExport from '../src/client/table-export.ts'
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => {
@@ -174,5 +175,80 @@ describe('table filtering preserves original row/detail identity', () => {
     expect(indexes()).toEqual(['1', '2'])
     out.filter('')
     expect(indexes()).toEqual(['1', '2', '3'])
+  })
+
+  it('does not re-render unrelated TableNode on sibling input keystrokes (without details and with details)', () => {
+    const cellTextSpy = vi.spyOn(tableExport, 'tableCellText')
+    try {
+      // 1. Table without details
+      const noDetailsSpec = repairGenuiSpec({
+        items: [
+          { type: 'input', id: 'note', label: 'Notes' },
+          { type: 'table', columns: ['Service', 'Duration'], rows },
+        ],
+      })!
+      const out1 = render(<GenuiBlock spec={noDetailsSpec} animateEntrance={false} />)
+      expect(cellTextSpy).toHaveBeenCalled()
+      cellTextSpy.mockClear()
+      const input1 = out1.container.querySelector('input')!
+      for (let i = 1; i <= 10; i++) {
+        fireEvent.change(input1, { target: { value: `note-${i}` } })
+      }
+      expect(cellTextSpy).not.toHaveBeenCalled()
+      out1.unmount()
+
+      // 2. Table with details (including a when-gated node & button inside expanded detail)
+      const actions: string[] = []
+      const withDetailsSpec = repairGenuiSpec({
+        items: [
+          { type: 'input', id: 'note', label: 'Notes' },
+          {
+            type: 'table',
+            columns: ['Service', 'Duration'],
+            rows,
+            details: [
+              [
+                { type: 'text', content: 'Alpha detail' },
+                { type: 'text', content: 'Unlocked detail note', when: { field: 'note', op: 'eq', value: 'show' } },
+                { type: 'button', label: 'Inspect Alpha', action: 'inspect-alpha' },
+              ],
+              null,
+              null,
+            ],
+          },
+        ],
+      })!
+      const out2 = render(
+        <GenuiActionContext.Provider value={action => actions.push(action)}>
+          <GenuiBlock spec={withDetailsSpec} animateEntrance={false} />
+        </GenuiActionContext.Provider>,
+      )
+      // Expand Alpha's detail row
+      fireEvent.click(out2.container.querySelector('tbody button[aria-expanded]')!)
+      expect(out2.container.textContent).toContain('Alpha detail')
+      expect(out2.container.textContent).not.toContain('Unlocked detail note')
+
+      cellTextSpy.mockClear()
+      const input2 = out2.container.querySelector('input')!
+      for (const val of ['s', 'sh', 'sho', 'show']) {
+        fireEvent.change(input2, { target: { value: val } })
+      }
+      // TableNode itself skipped re-rendering (tableCellText never re-ran)
+      expect(cellTextSpy).not.toHaveBeenCalled()
+      // Yet the expanded detail subtree immediately received latest answers via context
+      expect(out2.container.textContent).toContain('Unlocked detail note')
+
+      // Action button inside expanded detail still dispatches properly
+      fireEvent.click(out2.getByRole('button', { name: 'Inspect Alpha' }))
+      act(() => vi.advanceTimersByTime(GENUI_ACTION_DEBOUNCE_MS))
+      expect(actions).toEqual(['inspect-alpha'])
+    } finally {
+      cellTextSpy.mockRestore()
+    }
+  })
+
+  it('treats all-null or empty-array details as having no expandable rows', () => {
+    const out = mount({ details: [null, [], null] })
+    expect(out.container.querySelector('tbody button[aria-expanded]')).toBeNull()
   })
 })

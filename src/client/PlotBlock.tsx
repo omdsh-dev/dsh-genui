@@ -9,8 +9,8 @@
  * curve in place. The plot itself supports drag-to-pan and wheel-to-zoom.
  */
 import { renderInline } from './inline.ts'
-import { memo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { compileMathExprProgram, sampleExpr } from './safe-math.ts'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { compileMathExprProgram, sampleExpr, sampleProgram, type SafeMathProgram } from './safe-math.ts'
 import './tokens.module.css'
 import css from './PlotBlock.module.css'
 import { useT } from './i18n/index.ts'
@@ -316,39 +316,74 @@ export const PlotBlock = memo(function PlotBlock({
   const hi = view.yMax
   const plotW = WIDTH - PAD_L - PAD_R
   const plotH = HEIGHT - PAD_T - PAD_B
-  const fromX = (px: number): number => xMin + ((px - PAD_L) / plotW) * (xMax - xMin)
-  const toX = (x: number): number => PAD_L + ((x - xMin) / (xMax - xMin)) * plotW
-  const toY = (y: number): number => PAD_T + (1 - (y - lo) / (hi - lo)) * plotH
+  const fromX = useCallback((px: number): number => xMin + ((px - PAD_L) / plotW) * (xMax - xMin), [xMin, xMax, plotW])
+  const toX = useCallback((x: number): number => PAD_L + ((x - xMin) / (xMax - xMin)) * plotW, [xMin, xMax, plotW])
+  const toY = useCallback((y: number): number => PAD_T + (1 - (y - lo) / (hi - lo)) * plotH, [lo, hi, plotH])
+
+  // Cache compiled SafeMathPrograms keyed by each series expression and its
+  // declared parameter names so hover/slider/animation frames never re-parse.
+  const compileSignature = series
+    .map(s => {
+      const names = (s.params ?? [])
+        .filter((param): param is PlotSeriesParam => param !== null && param !== undefined && param.name !== '')
+        .map(param => param.name)
+      return `${s.expr}\0${names.join('\u0001')}`
+    })
+    .join('\u0002')
+
+  const compiledPrograms = useMemo<Array<SafeMathProgram | null>>(() => {
+    return series.map(s => {
+      const declaredVars: Record<string, number> = {}
+      for (const param of s.params ?? []) {
+        if (param === null || param === undefined || param.name === '') continue
+        declaredVars[param.name] = 0
+      }
+      return compileMathExprProgram(s.expr, { vars: declaredVars })
+    })
+    // Intentionally keyed on compileSignature so prop param value changes
+    // (e.g. $computed updates) reuse the already-compiled programs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compileSignature])
 
   // Sample with current parameter values, then convert to screen coordinates
-  // in one pass against the LOCKED y range — the `points` string changes with
-  // the parameters, so the curve's shape visibly responds to the slider.
-  const sampled = series.map((s, si) => {
-    const p: Record<string, number> = {}
-    for (const param of s.params ?? []) {
-      if (param === null || param === undefined) continue
-      p[param.name] = params[`${si}:${param.name}`] ?? param.value
-    }
-    const pts = sampleExpr(s.expr, xMin, xMax, SAMPLES, p)
-    return {
-      series: s,
-      paramValues: p,
-      points: pts.map(([x, y]) => `${toX(x).toFixed(2)},${toY(y).toFixed(2)}`).join(' '),
-    }
-  })
+  // in one pass against the LOCKED y range — decoupled from hoverX and
+  // animProgress so pointer hover never re-samples or rebuilds SVG points.
+  const sampled = useMemo(() => {
+    return series.map((s, si) => {
+      const p: Record<string, number> = {}
+      for (const param of s.params ?? []) {
+        if (param === null || param === undefined) continue
+        p[param.name] = params[`${si}:${param.name}`] ?? param.value
+      }
+      const program = compiledPrograms[si] ?? null
+      const pts = sampleProgram(program, xMin, xMax, SAMPLES, p)
+      return {
+        series: s,
+        program,
+        paramValues: p,
+        points: pts.map(([x, y]) => `${toX(x).toFixed(2)},${toY(y).toFixed(2)}`).join(' '),
+      }
+    })
+  }, [compiledPrograms, series, xMin, xMax, lo, hi, params, toX, toY])
 
-  const xTicks = niceTicks(xMin, xMax)
-  const yTicks = niceTicks(lo, hi)
+  const xTicks = useMemo(() => niceTicks(xMin, xMax), [xMin, xMax])
+  const yTicks = useMemo(() => niceTicks(lo, hi), [lo, hi])
   const hasData = sampled.some(p => p.points.length > 1)
   const hasValidRange = Number.isFinite(xMin) && Number.isFinite(xMax) && xMax > xMin && Number.isFinite(hi) && Number.isFinite(lo) && hi > lo
 
-  const hoverReadout = (() => {
+  const hoverReadout = useMemo(() => {
     if (hoverX === null || !hasData || !hasValidRange || !Number.isFinite(hoverX)) return null
     const cx = toX(hoverX)
     if (cx < PAD_L - 0.5 || cx > WIDTH - PAD_R + 0.5) return null
-    const values = sampled.map(({ series: s, paramValues }, i) => {
-      const compiled = compileMathExprProgram(s.expr, { vars: paramValues })
-      const y = compiled === null ? NaN : compiled.evaluateWithVars(paramValues, hoverX)
+    const values = sampled.map(({ series: s, program, paramValues }, i) => {
+      let paramsFinite = true
+      for (const key in paramValues) {
+        if (Object.hasOwn(paramValues, key) && !Number.isFinite(paramValues[key]!)) {
+          paramsFinite = false
+          break
+        }
+      }
+      const y = program === null || !paramsFinite ? NaN : program.evaluateWithVars(paramValues, hoverX)
       const color = seriesColor(i, sampled.length, s.color) ?? 'var(--dsw-alias-state-business-primary, #4f8ef7)'
       const finite = Number.isFinite(y)
       const cy = finite ? toY(y) : NaN
@@ -356,7 +391,7 @@ export const PlotBlock = memo(function PlotBlock({
       return { label: s.label ?? s.expr, color, y, cy, finite, inPlot }
     })
     return { x: hoverX, cx, values }
-  })()
+  }, [hoverX, hasData, hasValidRange, sampled, toX, toY])
 
   // v2.9 draw shapes: line (polyline), area (fill to the locked baseline),
   // scatter (dots only). Colors stay on the shared categorical palette.
