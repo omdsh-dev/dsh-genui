@@ -1,12 +1,13 @@
 import { ErrorNotice } from '../ErrorNotice.tsx'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { subscribeGenuiBaseUrl } from '../base-url.ts'
 import { getLocale, t } from '../i18n/index.ts'
 import { renderInline } from '../inline.ts'
 import { GENUI_LIMITS } from '../genui-runtime/limits.ts'
 import type { GenuiVisual } from '../spec.ts'
 import type { AnswersState, GenuiBlockProps } from './state.ts'
 import { buildVisualDocument, VISUAL_BRIDGE } from './visual-document.ts'
-import { VisualFileError, fetchVisualFile } from '../visual-file.ts'
+import { VisualFileError, fetchVisualFile, visualFileUrl } from '../visual-file.ts'
 import { useActionDelivery } from './use-action-delivery.ts'
 import {
   validateVisualJsonValue,
@@ -336,6 +337,8 @@ export function VisualNode({
   onAction?: GenuiBlockProps['onAction'] | undefined
   answers?: AnswersState | undefined
 }) {
+  const fileUrl = useSyncExternalStore(subscribeGenuiBaseUrl, () =>
+    node.file === undefined ? '' : visualFileUrl(node.file), () => '')
   const inlineHtml = typeof node.html === 'string' && node.html.length <= GENUI_LIMITS.maxCode && node.html.trim() ? node.html : undefined
   const slot = inlineHtml !== undefined ? visualNodeSlot(node) : undefined
   const savedState = slot !== undefined ? answers?.visualStates?.[slot] : undefined
@@ -345,7 +348,7 @@ export function VisualNode({
   return <div data-genui-visual>
     {node.title && <div className={blockCss.echartTitle}>{renderInline(node.title)}</div>}
     {typeof node.file === 'string'
-      ? <FileVisual node={node} onAction={onAction} answers={answers} />
+      ? <FileVisual key={fileUrl} node={node} onAction={onAction} answers={answers} />
       : inlineHtml !== undefined
       ? <VisualFrame
           key={JSON.stringify([node.id, inlineHtml, node.actions])}

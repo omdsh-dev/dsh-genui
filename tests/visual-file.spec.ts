@@ -325,6 +325,22 @@ describe('visual guidance in the fence prompt', () => {
     }
   })
 
+  it.each(['', 'images', '~/images', '/' + 'x'.repeat(511)])('keeps the advertised capacity for directory %# in both tool scopes', visualDir => {
+    const settings = {
+      fenceSection: 'strict', renderUiTool: true, promptMode: 'append', visualMode: 'file', visualDir,
+    } as const
+    const customPrompt = 'p'.repeat(customPromptCapacity(settings))
+    const host = resolveConfig({ ...settings, customPrompt })
+    for (const writeVisualVisible of [true, false]) {
+      const opts = { ...base, writeVisualVisible }
+      const fence = composeFenceText(host, opts)!
+      expect(fence.endsWith(customPrompt)).toBe(true)
+      expect(fence.length + composeReferenceText(opts, fence).length + 2).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
+      if (!writeVisualVisible) expect(fence).not.toContain('write_visual_file')
+      if (fence.includes('visual（文件模式）')) expect(fence).toContain(host.visualDir)
+    }
+  })
+
   it('subtracts the configured directory from custom-prompt capacity and preserves it verbatim', () => {
     const longDir = 'C:/' + 'x'.repeat(509)
     const cfg = {

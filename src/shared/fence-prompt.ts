@@ -113,6 +113,8 @@ export interface FencePromptConfig {
   readonly promptMode: PromptMode
   /** How the model is told to author `visual` nodes. Defaults to file mode. */
   readonly visualMode?: VisualMode
+  /** Raw settings input, before the host resolves relative paths. */
+  readonly configuredVisualDir?: string
   /** Absolute directory shown in file-mode guidance; shown as the default label when omitted. */
   readonly visualDir?: string
 }
@@ -130,7 +132,7 @@ export function visualGuidance(
   if (!writeToolVisible) {
     // No writer tool in this tool scope: fall back to the generic file writer
     // instruction, never naming a tool the model cannot call.
-    return `- visual（文件模式）：把自包含 HTML 片段（≤1MB，无 doctype/html/head/body）写到 ${shown} 下的新 <name>.html（勿覆盖已有文件），围栏写 {"type":"visual","file":"<name>.html"}（不写 html）；写入不可用时回退内联。`
+    return `- visual（文件模式）：把自包含 HTML 片段（≤1MB）写入 ${shown} 下新建的 <name>.html，勿覆盖。围栏写 {"type":"visual","file":"<name>.html"}，写入不可用时回退内联。`
   }
   // Never abbreviate the path: the model must be able to write straight to it.
   return `- visual（文件模式）：用 write_visual_file 写自包含 HTML 片段（≤1MB）到 ${shown}；围栏写 {"type":"visual","file":"<name>.html"}（用返回的 file，不写 html）；不可用时回退内联。`
@@ -240,6 +242,12 @@ export function composeFenceText(cfg: FencePromptConfig, opts: ComposeFenceOptio
   }
   if (custom.length === 0) return text
   const available = Math.max(0, room - text.length - 2)
+  // Settings cannot know the host's DSH_HOME. Keep the promised custom
+  // characters when path expansion would consume them. Never abbreviate a path.
+  if (cfg.visualMode === 'file' && cfg.configuredVisualDir !== undefined
+    && cfg.configuredVisualDir !== cfg.visualDir && custom.length > available) {
+    return composeFenceText({ ...cfg, visualMode: 'inline' }, opts)
+  }
   const fitted = fitPromptText(custom, available)
   return fitted.length === 0 ? text : `${text}\n\n${fitted}`
 }

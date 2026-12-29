@@ -116,6 +116,7 @@ export interface GenuiPluginConfig {
    * 浏览器端经宿主 `configForms` 读取，绑定生效前发出的请求仍是根相对路径。
    */
   baseUrl?: string
+
   /**
    * visual 节点的书写模式：file（默认，模型把 HTML 片段写成文件、围栏引用文件名）
    * 或 inline（沿用直接内联 html 的旧方式）。渲染端始终两种都接受。
@@ -146,6 +147,8 @@ export interface ResolvedGenuiConfig {
   readonly qrScanTtlMs: number
   readonly baseUrl: string
   readonly visualMode: VisualMode
+  /** Original directory used to budget custom text in the settings UI. */
+  readonly configuredVisualDir: string
   /** Absolute directory the Host serves file-backed visuals from. */
   readonly visualDir: string
 }
@@ -267,6 +270,7 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
     qrScanTtlMs,
     baseUrl,
     visualMode: isVisualMode(rawVisualMode) ? rawVisualMode : DEFAULT_VISUAL_MODE,
+    configuredVisualDir: typeof rawVisualDir === 'string' ? rawVisualDir.trim() : '',
     visualDir: resolveVisualDir(typeof rawVisualDir === 'string' ? rawVisualDir : ''),
   }
 }
@@ -288,5 +292,6 @@ export const DEFAULT_GENUI_CONFIG: ResolvedGenuiConfig = {
   qrScanTtlMs: DEFAULT_QR_SCAN_TTL_MS,
   baseUrl: '',
   visualMode: DEFAULT_VISUAL_MODE,
+  configuredVisualDir: '',
   visualDir: defaultVisualDir(),
 }

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { GenuiBlock } from '../src/client/GenuiBlock.tsx'
+import { setGenuiBaseUrl } from '../src/client/base-url.ts'
 import { GenuiActionContext } from '../src/client/action-context.ts'
 import { GENUI_LIMITS } from '../src/client/genui-runtime/limits.ts'
 import { processGenuiSpec } from '../src/client/guard.ts'
@@ -444,6 +445,24 @@ describe('freeform visual', () => {
     }))
     act(() => { vi.advanceTimersByTime(VISUAL_LOAD_TIMEOUT_MS + 1000) })
     expect(view.queryByRole('alert')).toBeNull()
+  })
+
+  it('reloads a file under the committed gateway prefix and discards the old request', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response('<p>From gateway</p>'))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      setGenuiBaseUrl('https://example.test/ws-1')
+      const view = render(<GenuiBlock spec={{ items: [{ type: 'visual', file: 'poster.html' }] }} />)
+      const path = '/plugins/@changfenhuang/dsh-genui/visual/poster.html'
+      expect(fetchMock.mock.calls[0]?.[0]).toBe('https://example.test/ws-1' + path)
+      act(() => setGenuiBaseUrl('https://example.test/ws-2'))
+      expect(fetchMock.mock.calls[0]?.[1].signal?.aborted).toBe(true)
+      expect(fetchMock.mock.calls[1]?.[0]).toBe('https://example.test/ws-2' + path)
+      await waitFor(() => expect(frameIn(view.container).srcdoc).toContain('From gateway'))
+      view.unmount()
+    } finally {
+      act(() => setGenuiBaseUrl(''))
+    }
   })
 
   it('loads a file-backed visual from the plugin route into the sandboxed frame', async () => {
