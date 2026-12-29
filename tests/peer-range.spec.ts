@@ -61,9 +61,9 @@ describe('DSH peer version ranges', () => {
     expect(pkg.peerDependenciesMeta['@deepseek-ai/dsh-client-ui-settings']?.optional).toBe(true)
   })
 
-  it('accepts DSH 0.2.x and 0.3.0 Cordis peer versions', () => {
+  it('accepts DSH 0.2.x, 0.3.0 and 0.4.0 Cordis peer versions', () => {
     const cordisRange = pkg.peerDependencies['@deepseek-ai/cordis']!
-    for (const version of ['4.0.1', '4.0.6-alpha.1', '4.2.0-alpha.2', '4.2.1', '4.2.2-alpha.1', '4.2.2-alpha.3']) {
+    for (const version of ['4.0.1', '4.0.6-alpha.1', '4.2.0-alpha.2', '4.2.1', '4.2.2-alpha.1', '4.2.2-alpha.3', '4.3.0']) {
       expect(satisfies(version, cordisRange), version).toBe(true)
       expect(satisfies(version, cordisRange, { includePrerelease: true }), version).toBe(true)
     }
@@ -78,9 +78,10 @@ describe('DSH peer version ranges', () => {
   })
 
   it('accepts every exact npm host in the release matrix in both SemVer modes', () => {
-    expect(compatibilityVersions).toHaveLength(28)
+    expect(compatibilityVersions).toHaveLength(32)
     expect(compatibilityVersions).toEqual(expect.arrayContaining([
       '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5',
+      '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-alpha.3', '0.4.0-rc.1',
     ]))
     expect(new Set(compatibilityVersions).size).toBe(compatibilityVersions.length)
     for (const version of compatibilityVersions) {
