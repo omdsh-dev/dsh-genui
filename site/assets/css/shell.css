@@ -8,16 +8,19 @@
 
 .topbar__inner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 6px 16px;
   min-height: 38px;
 }
 
 .topbar__left {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .topbar__ver {
@@ -36,8 +39,10 @@
 
 .topbar__nav {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
+  min-width: 0;
 }
 
 .topbar__link {
@@ -322,8 +327,14 @@ body.is-docked .dock-wrap {
 }
 
 @media (max-width: 640px) {
+  .topbar__inner {
+    gap: 4px 6px;
+  }
+  .topbar__left {
+    gap: 5px;
+  }
   .topbar__nav {
-    gap: 10px;
+    gap: 6px;
   }
   .footer {
     padding-bottom: 32px;
