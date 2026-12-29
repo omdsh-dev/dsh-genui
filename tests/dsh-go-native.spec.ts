@@ -11,6 +11,7 @@ import { emptyNativeState } from '../src/plugin/dsh-go-types.ts'
 import type { NativeBridge,NativeView } from '../src/plugin/dsh-go-types.ts'
 import type { GenuiSpec } from '../src/client/spec.ts'
 import { processGenuiSpec } from '../src/client/guard.ts'
+import { genuiTemplates } from '../src/client/templates.ts'
 import { createValidateDshUiTool } from '../src/plugin/tool.ts'
 
 function append(session: SessionType,spec: GenuiSpec) {
@@ -107,9 +108,12 @@ describe('existing native surfaces without changing the App',() => {
     expect(dual.type).toBe('stack')
     expect(dual.items).toEqual(spec.items)
     expect(processGenuiSpec(dual)).toMatchObject({errors:[],warnings:[],spec:processGenuiSpec(spec).spec})
-    const result = String(await createValidateDshUiTool().execute({spec}))
+    const result = String(await createValidateDshUiTool(true, undefined, { nativeProjection: true }).execute({spec}))
     expect(result).toContain('native_fence_json:')
     expect(JSON.parse(result.split('native_fence_json:\n```\n')[1]!.split('\n```')[0]!)).toEqual(dual)
+    const webOnly = String(await createValidateDshUiTool().execute({spec}))
+    expect(webOnly).not.toContain('native_fence_json:')
+    expect(webOnly).toContain('emit=original_spec')
     expect(processGenuiSpec({...dual,typo:'still diagnosed'}).warnings).toContainEqual(expect.objectContaining({path:'spec.typo'}))
   })
 
@@ -583,7 +587,7 @@ describe('existing native surfaces without changing the App',() => {
 
   it('reports non-blocking native_notice diagnostics and host metrics in validate_dsh_ui',async () => {
     const counts: string[] = []
-    const validator = createValidateDshUiTool(true, metric => counts.push(metric))
+    const validator = createValidateDshUiTool(true, metric => counts.push(metric), { nativeProjection: true })
 
     const multiControl: GenuiSpec = {
       items: [
@@ -596,7 +600,7 @@ describe('existing native surfaces without changing the App',() => {
     expect(multiOut).toContain('status=valid')
     expect(multiOut).toContain('next=emit_fence')
     expect(multiOut).toContain('native_notice=fence_skipped reason=multiple_controls')
-    expect(multiOut).toContain('validated_json:')
+    expect(multiOut).toContain('emit=original_spec')
     expect(counts).toContain('native.fence_skipped')
 
     const oversized: GenuiSpec = { items: Array.from({ length: 10 }, () => ({ type: 'text', content: 'x'.repeat(1000) })) }
@@ -616,5 +620,91 @@ describe('existing native surfaces without changing the App',() => {
     expect(degradedOut).toContain('native_notice=degraded components=echart')
     expect(degradedOut).toContain('native_fence_json:')
     expect(counts).toContain('native.degraded')
+  })
+
+  it('controls native_fence_json projection via nativeFenceProjection (auto/on/off) in GenUI.apply', async () => {
+    const chartSpec = JSON.stringify({
+      items: [{ type: 'echart', preset: 'bar', data: [{ label: 'Q1', value: 120 }, { label: 'Q2', value: 180 }] }],
+    })
+
+    async function mountAndGetValidator(options: { withDshGo: boolean; nativeFenceProjection?: 'auto' | 'on' | 'off' }) {
+      const ctx = new Context()
+      await mountSystemPrompt(ctx)
+      const registered = new Map<string, { execute: (args: Record<string, unknown>) => Promise<string> }>()
+      ctx.provide('tools', {
+        register: (tool: { name: string; execute: (args: Record<string, unknown>) => Promise<string> }) => {
+          registered.set(tool.name, tool)
+          return () => { registered.delete(tool.name) }
+        },
+      })
+      if (options.withDshGo) {
+        const bridge: NativeBridge = {
+          panel: vi.fn(() => () => {}),
+          on: vi.fn(() => () => {}),
+          refresh: vi.fn(),
+        }
+        ctx.provide('dshGo', bridge)
+      }
+      const plugin = await ctx.plugin(GenUI, options.nativeFenceProjection ? { nativeFenceProjection: options.nativeFenceProjection } : {})
+      await vi.waitFor(() => expect(registered.has('validate_dsh_ui')).toBe(true))
+      return {
+        validate: registered.get('validate_dsh_ui')!,
+        dispose: () => plugin.dispose(),
+      }
+    }
+
+    // Pure Web host + auto (default): 0 native_fence_json and omit redundant validated_json across all 16 templates.
+    const webAuto = await mountAndGetValidator({ withDshGo: false })
+    try {
+      const chartOut = await webAuto.validate.execute({ spec: chartSpec })
+      expect(chartOut).toContain('status=valid')
+      expect(chartOut).toContain('emit=original_spec')
+      expect(chartOut).not.toContain('native_fence_json:')
+      expect(chartOut).not.toContain('validated_json:')
+
+      for (const tpl of genuiTemplates()) {
+        const out = await webAuto.validate.execute({ spec: JSON.stringify(tpl.demo) })
+        expect(out, tpl.id).toContain('status=valid')
+        expect(out, tpl.id).not.toContain('native_fence_json:')
+        // Canonicalized input (re-serialized through guard) never echoes redundant validated_json.
+        const canonical = JSON.stringify(processGenuiSpec(tpl.demo).spec)
+        const canonicalOut = await webAuto.validate.execute({ spec: canonical })
+        expect(canonicalOut, tpl.id).toContain('emit=original_spec')
+        expect(canonicalOut, tpl.id).not.toContain('validated_json:')
+      }
+    } finally {
+      await webAuto.dispose()
+    }
+
+    // dshGo host + auto (default): emits native_fence_json for charts.
+    const goAuto = await mountAndGetValidator({ withDshGo: true })
+    try {
+      const chartOut = await goAuto.validate.execute({ spec: chartSpec })
+      expect(chartOut).toContain('status=valid')
+      expect(chartOut).toContain('native_fence_json:')
+    } finally {
+      await goAuto.dispose()
+    }
+
+    // dshGo host + off: suppresses native_fence_json.
+    const goOff = await mountAndGetValidator({ withDshGo: true, nativeFenceProjection: 'off' })
+    try {
+      const chartOut = await goOff.validate.execute({ spec: chartSpec })
+      expect(chartOut).toContain('status=valid')
+      expect(chartOut).toContain('emit=original_spec')
+      expect(chartOut).not.toContain('native_fence_json:')
+    } finally {
+      await goOff.dispose()
+    }
+
+    // Pure Web host + on: forces native_fence_json.
+    const webOn = await mountAndGetValidator({ withDshGo: false, nativeFenceProjection: 'on' })
+    try {
+      const chartOut = await webOn.validate.execute({ spec: chartSpec })
+      expect(chartOut).toContain('status=valid')
+      expect(chartOut).toContain('native_fence_json:')
+    } finally {
+      await webOn.dispose()
+    }
   })
 })

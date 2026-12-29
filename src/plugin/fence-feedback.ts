@@ -34,7 +34,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { isRenderableProcess, processGenuiSpec } from '../client/guard.ts'
 import { bracketDiagnostic, COMMON_CAUSES, droppedNodeFailure, prunedNodeFailure, trailingContentGuidance } from './genui-diagnostic.ts'
-import { describeJsonFailure } from '../shared/fence-repair.ts'
+import { collectInlineContentWarnings } from './inline-content-diagnostic.ts'
+import { describeJsonFailureForProtocol } from '../shared/fence-repair.ts'
 import { resolveFence } from '../shared/fence-resolve.ts'
 import { isGenuiFenceLanguage } from '../shared/fence-language.ts'
 
@@ -152,19 +153,47 @@ export function fenceFailures(text: string): FenceFailure[] {
 function misplacedFenceFailures(text: string): FenceFailure[] {
   if (!MISPLACED_FENCE_OPEN.test(text)) return []
   const failures: FenceFailure[] = []
-  for (const node of fromMarkdown(text).children) {
-    if (node.type !== 'paragraph' || node.position === undefined) continue
-    const paragraph = text.slice(node.position.start.offset, node.position.end.offset)
-    const opener = MISPLACED_FENCE_OPEN.exec(paragraph)
-    if (opener === null || !isGenuiFenceLanguage(opener[1])) continue
-    const raw = paragraph.slice(opener.index + opener[0].length)
-    if (resolveFence(raw, { settled: true }).spec === null) continue
-    failures.push({
-      index: failures.length + 1,
-      fingerprint: fenceFingerprint(raw),
-      detail: 'error=misplaced_fence_opening\nrequired=fence_opening_on_own_line',
-    })
+  const visit = (node: MarkdownCodeNode): void => {
+    if (failures.length >= MAX_FENCES) return
+    if (node.type === 'paragraph') {
+      const start = node.position?.start.offset
+      const end = node.position?.end.offset
+      if (start !== undefined && end !== undefined) {
+        const paragraph = text.slice(start, end)
+        const opener = MISPLACED_FENCE_OPEN.exec(paragraph)
+        if (opener !== null && isGenuiFenceLanguage(opener[1])) {
+          const raw = paragraph
+            .slice(opener.index + opener[0].length)
+            .replace(/^[ \t]*>[ \t]?/gmu, '')
+            .replace(/\r?\n {0,3}(?:`{3,}|~{3,})[ \t]*$/u, '')
+          const resolution = resolveFence(raw, { settled: true })
+          const trimmed = raw.trim()
+          const looksLikeJsonPayload = trimmed.startsWith('{')
+            || trimmed.startsWith('[')
+            || resolution.spec !== null
+            || resolution.processed !== null
+            || resolution.unconsumedText !== undefined
+          if (looksLikeJsonPayload) {
+            const innerDetail = fenceFailureDetail({ raw, closed: true, index: failures.length + 1 })
+            const detail = innerDetail === null
+              ? 'error=misplaced_fence_opening\nrequired=fence_opening_on_own_line'
+              : `error=misplaced_fence_opening\nrequired=fence_opening_on_own_line\n${innerDetail}`
+            failures.push({
+              index: failures.length + 1,
+              fingerprint: fenceFingerprint(raw),
+              detail,
+            })
+          }
+        }
+      }
+      return
+    }
+    for (const child of node.children ?? []) {
+      visit(child)
+      if (failures.length >= MAX_FENCES) return
+    }
   }
+  visit(fromMarkdown(text) as unknown as MarkdownCodeNode)
   return failures
 }
 
@@ -180,6 +209,12 @@ function fenceFailureDetail(fence: ExtractedFence): string | null {
       const pruned = prunedNodeFailure(resolution.processed, resolution.value, renderedNativeCount)
       if (pruned !== undefined) return pruned.join('\n')
     }
+    const inlineWarnings = collectInlineContentWarnings(resolution.spec)
+    if (inlineWarnings.length > 0) {
+      return inlineWarnings
+        .map(warning => `warning=block_markdown path=${warning.path} kind=${warning.kind} replacement=${warning.replacement}`)
+        .join('\n')
+    }
     return null
   }
   // 缺少 Markdown 收尾不等于渲染失败；先复用 renderer 判断，避免把已显示的卡片重发（#288）。
@@ -189,7 +224,7 @@ function fenceFailureDetail(fence: ExtractedFence): string | null {
     return dropped?.join('\n')
       ?? ['error=invalid_spec', ...resolution.processed.errors.map(error => `diagnostic=${JSON.stringify(error)}`)].join('\n')
   }
-  const jsonFailure = describeJsonFailure(fence.raw)
+  const jsonFailure = describeJsonFailureForProtocol(fence.raw)
   return [
     'error=invalid_json',
     ...(jsonFailure === null ? [] : [`detail=${JSON.stringify(jsonFailure)}`]),
@@ -380,10 +415,21 @@ export function planFenceFeedback(input: FenceFeedbackPlanInput): FenceFeedbackP
  * @returns the message text to steer into the running turn.
  */
 export function missingBodyCorrectionText(turn: number, attempt = 1, renderUiToolEnabled = true): string {
-  const head = `${MARKER_PREFIX}turn-${turn}]\n\n[genui-fence-repair]\nstatus=nothing_delivered\nfences=0\nnext=emit_fence_in_body\nrepeat_rendered_content=false\nreply_language=conversation\n\n`
-  const emphasis = attempt <= 1 ? '' : `（第 ${attempt} 次提醒）`
-  const renderUiInstruction = renderUiToolEnabled ? '，或明确调用 render_ui' : ''
-  return `${head}本轮尚未产生正式回答，也没有通过支持的通道交付结果${emphasis}。请根据用户当前请求完成正式答复；需要 UI 时，在回答正文输出你最终选定的 dsh-ui 围栏${renderUiInstruction}。可以修改或放弃此前候选；不能完成时，请在正文说明原因。\n`
+  const channels = renderUiToolEnabled ? 'dsh-ui_fence,render_ui' : 'dsh-ui_fence'
+  return [
+    `${MARKER_PREFIX}turn-${turn}]`,
+    '',
+    '[genui-fence-repair]',
+    'status=nothing_delivered',
+    'fences=0',
+    `attempt=${attempt}`,
+    `channels=${channels}`,
+    'next=emit_fence_in_body',
+    'fallback=explain_reason_in_body',
+    'repeat_rendered_content=false',
+    'reply_language=conversation',
+    '',
+  ].join('\n')
 }
 
 /**
@@ -669,8 +715,8 @@ export function installFenceFeedback(ctx: Context, enabled: Flag, renderUiToolEn
       const data = event.data as { name?: unknown; callId?: unknown }
       const state = stateOf(sessionId)
       state.isSubagent = session.header.parentSession !== undefined
-      // validate_dsh_ui is the FORMAL signal that this turn is GenUI-related.
-      if (data.name === 'validate_dsh_ui') state.validatedThisTurn = true
+      // validate_dsh_ui and render_ui are FORMAL signals that this turn is GenUI-related.
+      if (data.name === 'validate_dsh_ui' || data.name === DELIVERY_TOOL) state.validatedThisTurn = true
       // The result — not the call — decides whether render_ui delivered.
       if (data.name === DELIVERY_TOOL && typeof data.callId === 'string') {
         state.pendingRenders.add(data.callId)

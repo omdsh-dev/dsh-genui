@@ -657,7 +657,8 @@ describe('genui:fence section', () => {
 
     expect(steered).toHaveLength(1)
     expect(steered[0]!.content[0]!.text).toContain('status=nothing_delivered')
-    expect(steered[0]!.content[0]!.text).toContain('需要 UI 时，在回答正文输出你最终选定的 dsh-ui 围栏。')
+    expect(steered[0]!.content[0]!.text).toContain('channels=dsh-ui_fence')
+    expect(steered[0]!.content[0]!.text).toContain('fallback=explain_reason_in_body')
     expect(steered[0]!.content[0]!.text).not.toContain('render_ui')
     await genui.dispose()
   })

@@ -39,7 +39,7 @@ fenceSection: full。SHOULD 优先直接用最小的合适组件，不必等用�
 
 Rules:
 - LANGUAGE: MUST match reply+UI to conversation language; NEVER infer it from examples/tools. Replace \`<user-language ...>\`; never emit placeholders literally.
-- JSON MUST 严格合法：≥3 节点或含 table 时 MUST 调 validate_dsh_ui 并按诊断重验；通过后 MUST 逐字复制 native_fence_json / validated_json / repaired_json；warning=block_markdown 按 replacement 改写重验。
+- JSON MUST 严格合法：≥3 节点或含 table 时 MUST 调 validate_dsh_ui 并按诊断重验；通过后若返回 native_fence_json / validated_json / repaired_json MUST 逐字复制，emit=original_spec 直接发原 JSON；warning=block_markdown 按 replacement 改写重验。
 - 长句留正文，大表按主题拆分后逐份校验；每份 ≤200 节点、≤8 层，组件带字符串 \`type\`。
 - LOCAL-FIRST：本地状态本地处理，action 仅用于需模型参与的操作（回传 [genui-action]）。Secrets ban：禁索取密码/API Key/Token/恢复码。
 ${RENDER_UI_TOOL_GUIDANCE}
@@ -138,7 +138,7 @@ export function visualGuidance(
   return `- visual（文件模式）：用 write_visual_file 写自包含 HTML 片段（≤1MB）到 ${shown}；围栏写 {"type":"visual","file":"<name>.html"}（用返回的 file，不写 html）；不可用时回退内联。`
 }
 
-const VALIDATE_RULE_LINE = "- JSON MUST 严格合法：≥3 节点或含 table 时 MUST 调 validate_dsh_ui 并按诊断重验；通过后 MUST 逐字复制 native_fence_json / validated_json / repaired_json；warning=block_markdown 按 replacement 改写重验。"
+const VALIDATE_RULE_LINE = "- JSON MUST 严格合法：≥3 节点或含 table 时 MUST 调 validate_dsh_ui 并按诊断重验；通过后若返回 native_fence_json / validated_json / repaired_json MUST 逐字复制，emit=original_spec 直接发原 JSON；warning=block_markdown 按 replacement 改写重验。"
 const VALIDATE_FALLBACK_RULE_LINE = '- JSON MUST 严格合法：输出前自行核对字段名、类型与括号闭合，确保可直接解析。'
 const BLOCK_MARKDOWN_WARNING_LINE = '- warning=block_markdown：按 replacement 改写并重验。\n'
 const VALIDATE_FIELD_EXAMPLE_SUFFIX = '；结构存疑调 validate_dsh_ui'

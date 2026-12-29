@@ -52,6 +52,10 @@ import {
   type VisualMode,
 } from '../shared/visual.ts'
 
+export const NATIVE_FENCE_PROJECTION_MODES = ['auto', 'on', 'off'] as const
+export type NativeFenceProjectionMode = (typeof NATIVE_FENCE_PROJECTION_MODES)[number]
+export const DEFAULT_NATIVE_FENCE_PROJECTION: NativeFenceProjectionMode = 'auto'
+
 /**
  * Plugin config as passed by the host or written in `cordis.patch.yml`.
  * Unknown values are tolerated at runtime and fall back to safe defaults.
@@ -109,6 +113,12 @@ export interface GenuiPluginConfig {
   qrScanTtlMs?: number
 
   /**
+   * 是否在 validate_dsh_ui 中启用 dsh-go 原生双格式投影：
+   * auto（默认，仅在宿主注入 dshGo 服务时开启）、on（强制开启）或 off（关闭）。
+   */
+  nativeFenceProjection?: NativeFenceProjectionMode | boolean
+
+  /**
    * 本插件根相对地址（`/plugins/.../assets`、`/api/genui/*`）的前缀，留空保持现状。
    * 相对值（不带前导斜杠，如 `ws-1`）在浏览器按 `document.baseURI` 解析；以 `/` 开头的值会被拒绝，
    * 因为它会锚到 origin 根并静默丢掉网关前缀。文档基址本身已带前缀时用 `.`，即直接继承文档基址。
@@ -145,6 +155,7 @@ export interface ResolvedGenuiConfig {
   readonly mermaidMaxWidth: number
   readonly publicOrigin: string
   readonly qrScanTtlMs: number
+  readonly nativeFenceProjection: NativeFenceProjectionMode
   readonly baseUrl: string
   readonly visualMode: VisualMode
   /** Original directory used to budget custom text in the settings UI. */
@@ -193,6 +204,7 @@ export const Config = z.object({
   mermaidMaxWidth: z.number().min(MIN_MERMAID_MAX_WIDTH).max(MAX_MERMAID_MAX_WIDTH).default(DEFAULT_MERMAID_MAX_WIDTH).volatile(),
   publicOrigin: z.string().default('').volatile(),
   qrScanTtlMs: z.natural().min(1).default(DEFAULT_QR_SCAN_TTL_MS).volatile(),
+  nativeFenceProjection: z.union([z.const('auto'), z.const('on'), z.const('off')]).default(DEFAULT_NATIVE_FENCE_PROJECTION).volatile(),
   baseUrl: z.string().default('').volatile(),
   visualMode: z.union([z.const('file'), z.const('inline')]).default(DEFAULT_VISUAL_MODE).volatile(),
   visualDir: z.string().max(MAX_VISUAL_DIR_CHARS).default('').volatile(),
@@ -248,6 +260,14 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
   const publicOrigin = typeof rawOrigin === 'string' ? rawOrigin.trim() : ''
   const rawTtl = readField(source.qrScanTtlMs, DEFAULT_QR_SCAN_TTL_MS)
   const qrScanTtlMs = typeof rawTtl === 'number' && Number.isFinite(rawTtl) && rawTtl > 0 ? rawTtl : DEFAULT_QR_SCAN_TTL_MS
+  const rawNativeProjection = readField(source.nativeFenceProjection, DEFAULT_NATIVE_FENCE_PROJECTION)
+  const nativeFenceProjection: NativeFenceProjectionMode = rawNativeProjection === true
+    ? 'on'
+    : rawNativeProjection === false
+      ? 'off'
+      : (NATIVE_FENCE_PROJECTION_MODES as readonly unknown[]).includes(rawNativeProjection)
+        ? rawNativeProjection as NativeFenceProjectionMode
+        : DEFAULT_NATIVE_FENCE_PROJECTION
   const rawBase = readField(source.baseUrl, '')
   const baseUrl = typeof rawBase === 'string' ? rawBase.trim() : ''
   const rawVisualMode = readField(source.visualMode, DEFAULT_VISUAL_MODE)
@@ -268,6 +288,7 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
     mermaidMaxWidth: mermaid.maxWidth,
     publicOrigin,
     qrScanTtlMs,
+    nativeFenceProjection,
     baseUrl,
     visualMode: isVisualMode(rawVisualMode) ? rawVisualMode : DEFAULT_VISUAL_MODE,
     configuredVisualDir: typeof rawVisualDir === 'string' ? rawVisualDir.trim() : '',
@@ -290,6 +311,7 @@ export const DEFAULT_GENUI_CONFIG: ResolvedGenuiConfig = {
   mermaidMaxWidth: DEFAULT_MERMAID_MAX_WIDTH,
   publicOrigin: '',
   qrScanTtlMs: DEFAULT_QR_SCAN_TTL_MS,
+  nativeFenceProjection: DEFAULT_NATIVE_FENCE_PROJECTION,
   baseUrl: '',
   visualMode: DEFAULT_VISUAL_MODE,
   configuredVisualDir: '',

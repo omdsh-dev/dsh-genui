@@ -70,6 +70,28 @@ export function describeJsonFailure(raw: string): string | null {
   }
 }
 
+/** Pure-English JSON parse failure reason for model-facing protocol diagnostics. */
+export function describeJsonFailureForProtocol(raw: string): string | null {
+  try {
+    JSON.parse(raw)
+    return null
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return msg.slice(0, 140)
+  }
+}
+
+/** Strip an accidental outer Markdown code fence (e.g. ```dsh-ui / ```json) wrapping a JSON spec string. */
+export function stripOuterMarkdownFence(raw: string): string {
+  const trimmed = raw.trim()
+  const openMatch = /^(`{3,}|~{3,})[^\r\n]*\r?\n/u.exec(trimmed)
+  if (openMatch === null) return raw
+  const marker = openMatch[1]!
+  const char = marker[0]!
+  const closeRe = new RegExp(`\\r?\\n {0,3}${char}{${marker.length},}[ \\t]*$`, 'u')
+  return trimmed.slice(openMatch[0].length).replace(closeRe, '')
+}
+
 /**
  * Tier-1 repair — SAFE AT ANY TIME (streaming included): heals the most
  * common model JSON typos that do NOT change the body's structure, and only
@@ -271,6 +293,15 @@ function scanFenceCandidate(raw: string, complete: boolean, contentQuotes: Reado
         }
         out += ch
         escaped = true
+        continue
+      }
+      const code = ch.charCodeAt(0)
+      if (code < 0x20) {
+        if (ch === '\n') out += '\\n'
+        else if (ch === '\r') out += '\\r'
+        else if (ch === '\t') out += '\\t'
+        else out += `\\u${code.toString(16).padStart(4, '0')}`
+        repairs++
         continue
       }
       if (ch !== '"') { out += ch; continue }

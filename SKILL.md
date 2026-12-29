@@ -429,7 +429,7 @@ Check CheckCircle Info InfoCircle Warning Error X Plus Minus Circle ArrowDown Ar
 
 1. **按呈现位置选择通道**：正文内联用 `dsh-ui` 围栏；工具结果区独立 UI 用 `render_ui`（工具可用时）；持续更新会话面板用 `panel:true`。围栏和工具均支持状态保存，按位置选择。
 2. **组合优先**：复杂界面用 `grid`+`stat`+`table` 等原生组件组合，仅在需要分组边界时用 `card`。
-3. **JSON 必须严格合法**：调用 `validate_dsh_ui` 后，`next=emit_fence` 时逐字复制 `native_fence_json` 或 `validated_json`；`next=emit_repaired_fence` 时逐字复制 `repaired_json`，不要手抄增删。未通过校验时按诊断修正重验。
+3. **JSON 必须严格合法**：调用 `validate_dsh_ui` 后，`next=emit_fence` 时若返回 `emit=original_spec` 直接发出原已校验 JSON，若返回 `native_fence_json` 或 `validated_json` 则逐字复制；`next=emit_repaired_fence` 时逐字复制 `repaired_json`，不要手抄增删。`warning=unknown_field` 为非阻断提醒（已从返回 JSON 剥离），其余未通过校验或 `warning=block_markdown` 按诊断修正重验。
 4. **字段名逐个核对**：未知组件类型（含 `Card`/`Text` 大小写误写）和缺失必填字段会被拒绝。`tabs[].items` 必填（可为空数组）；高频易错：`callout.content`、`table.columns+rows`、`keyvalue.pairs`、`diff.diffs`、`image/audio/video.src`、`code/mermaid/svg.code`、`copy.text`。拿不准就先调 `validate_dsh_ui`。
 5. **不要嵌套围栏**：`dsh-ui` 里不要再包 ```` ``` ```` 代码围栏。
 6. **深色主题友好与合理范围**：配色跟随宿主主题；`plot` 给合理 `xMin`/`xMax`；`scene3d` 仅在空间/几何主题下使用且 mesh 少而精。
