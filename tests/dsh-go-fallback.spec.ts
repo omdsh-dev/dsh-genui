@@ -26,10 +26,14 @@ describe('dsh-go graceful table degradation, readable unmapped summaries', () =>
     expect(serialized).toContain('API Gateway')
     expect(serialized).toContain('网页版')
 
-    // Tool surface keeps strict behavior (does not silently degrade)
+    // Tool surface also degrades gracefully while preserving main table
     const toolCompiled = compileDshGo(spec, 'tool')
-    expect(toolCompiled.degradations.some(d => d.kind === 'unsupported' && d.reason === 'table_details_or_graphic' && d.blocking === true)).toBe(true)
-    expect(JSON.stringify(toolCompiled.view)).not.toContain('"type":"table"')
+    expect(toolCompiled.issues).toEqual([])
+    expect(toolCompiled.hasEffectiveContent).toBe(true)
+    expect(toolCompiled.degradations.some(d => d.kind === 'unsupported' && d.reason === 'table_details_or_graphic' && d.blocking === false)).toBe(true)
+    expect(JSON.stringify(toolCompiled.view)).toContain('"type":"table"')
+    expect(JSON.stringify(toolCompiled.view)).toContain('API Gateway')
+    expect(JSON.stringify(toolCompiled.view)).toContain('网页版')
   })
 
   it('produces readable structured plain-text summary for unmapped components while preserving compiled.issues', () => {

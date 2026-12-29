@@ -51,6 +51,7 @@ export const REMOTE_V1_HOST_METRICS = [
   'validate.valid', 'validate.warning', 'validate.repaired', 'validate.invalid',
   'render_ui.valid', 'render_ui.invalid', 'feedback.repair', 'feedback.delivery', 'feedback.failed',
   'qr.delivered', 'qr.failed', 'native.action', 'native.followup',
+  'native.degraded', 'native.fence_skipped', 'native.tool_null',
 ] as const
 
 export const LOCAL_HOST_METRICS = [

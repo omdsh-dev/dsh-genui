@@ -118,7 +118,7 @@ describe('owner usage store', () => {
     writeFileSync(file, '')
     expect(await createRenderUiTool(store.count).execute({ spec: raw })).toContain('status=rendered')
     expect((await request(USAGE_PATH, post({ 'card.inline': 1 }))).status).toBe(503)
-    expect((await (await request()).json()).dropped).toBe(1)
+    expect((await (await request()).json()).dropped).toBe(2)
   })
 
   it('counts tool executions, excluding their repeated presentation calls', async () => {
@@ -128,7 +128,7 @@ describe('owner usage store', () => {
     tool.output.presentationMeta({ spec: raw })
     await validator.execute({ spec: raw })
     await validator.execute({})
-    expect(await rows()).toEqual(['render_ui.valid', 'validate.invalid', 'validate.valid'].map(metric => ({ day: '2026-01-01', metric, count: 1 })))
+    expect(await rows()).toEqual(['native.degraded', 'render_ui.valid', 'validate.invalid', 'validate.valid'].map(metric => ({ day: '2026-01-01', metric, count: 1 })))
   })
 })
 

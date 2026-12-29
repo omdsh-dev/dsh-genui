@@ -155,7 +155,11 @@ describe('native choices',() => {
 
   it('points at the panel where a one-reply card cannot carry the interaction',() => {
     const tool: GenuiSpec = {items:[{type:'choices',items:[{label:'A'},{label:'B'}]}]}
-    expect(compileDshGo(tool,'tool').issues).toEqual(['n.0: 此交互请打开 GenUI 原生面板'])
+    const toolCompiled = compileDshGo(tool,'tool')
+    expect(toolCompiled.issues).toEqual([])
+    expect(toolCompiled.hasEffectiveContent).toBe(false)
+    expect(toolCompiled.degradations).toContainEqual(expect.objectContaining({kind:'unsupported',reason:'panel_only',blocking:false}))
+    expect(JSON.stringify(toolCompiled.view)).toContain('原生面板')
     // A multi or grouped list still needs panel state, so the card carries no
     // control — only a readable pointer, so its siblings survive.
     for (const spec of [

@@ -19,12 +19,26 @@ export function countNativeDegradations(degradations: readonly NativeDegradation
   if (panelOnly > 0) count('native.degrade_panel_only', panelOnly)
 }
 
+export interface DshGoViewResult {
+  view: NativeView | null
+  degradations: NativeDegradation[]
+}
+
+/** A complete read-only projection with non-blocking partial degradation and empty-shell protection. */
+export function compileDshGoView(spec: GenuiSpec): DshGoViewResult {
+  try {
+    if (spec.panel || spec.append) return { view: null, degradations: [] }
+    const result = compileDshGo(spec, 'tool')
+    const valid = !result.issues.length && result.hasEffectiveContent && fitsNativeView(result.view, 'tool')
+    return { view: valid ? result.view : null, degradations: result.degradations }
+  } catch {
+    return { view: null, degradations: [] }
+  }
+}
+
 /** A complete read-only projection; tool cards have no native action handler. */
 export function toDshGoView(spec: GenuiSpec, count?: CountHost): NativeView | null {
-  try {
-    if (spec.panel || spec.append) return null
-    const result = compileDshGo(spec,'tool')
-    countNativeDegradations(result.degradations, count)
-    return result.issues.length || !fitsNativeView(result.view,'tool') ? null:result.view
-  } catch { return null }
+  const result = compileDshGoView(spec)
+  countNativeDegradations(result.degradations, count)
+  return result.view
 }

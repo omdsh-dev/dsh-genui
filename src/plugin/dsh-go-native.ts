@@ -50,37 +50,157 @@ export interface NativeDocument { spec: GenuiSpec; source: number; generation: s
 const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0,24)
 const object = (v: unknown): Record<string,unknown> | undefined => typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Record<string,unknown>:undefined
 
-/** Ordered replay of committed results and closed fences; never pending tool args. */
-export function nativeDocument(events: readonly SessionEvent[],sessionId: string): NativeDocument | null {
-  let spec: GenuiSpec | null = null, panel: GenuiSpec | null = null, source = -1, panelIdentity = '', stateIdentity = ''
-  const calls = new Map<string,string>()
-  const accept = (raw: unknown,seq: number,fromTool = false): void => {
-    const result = processGenuiSpec(raw,{deferPanelReferences:true})
+/** Event-level cache of parsed closed dsh-ui fences for committed assistant messages. */
+const parsedAssistantFences = new WeakMap<SessionEvent, readonly unknown[]>()
+
+function assistantFenceSpecs(event: SessionEvent): readonly unknown[] {
+  const cached = parsedAssistantFences.get(event)
+  if (cached !== undefined) return cached
+  if (event.type !== 'assistant/message') return []
+  const parsed: unknown[] = []
+  for (const block of event.data.message.content) {
+    if (block.type !== 'text') continue
+    for (const fence of extractDshUiFences(block.text)) {
+      if (!fence.closed) continue
+      try { parsed.push(JSON.parse(fence.raw)) } catch { /* Invalid source remains available in the transcript. */ }
+    }
+  }
+  parsedAssistantFences.set(event, parsed)
+  return parsed
+}
+
+interface NativeProjectionState {
+  cursor: number
+  firstSeq: number | undefined
+  lastSeq: number | undefined
+  calls: Map<string, string>
+  spec: GenuiSpec | null
+  panel: GenuiSpec | null
+  source: number
+  panelIdentity: string
+  stateIdentity: string
+  document: NativeDocument | null
+  records: Map<string, unknown>
+}
+
+function createProjectionState(): NativeProjectionState {
+  return {
+    cursor: 0,
+    firstSeq: undefined,
+    lastSeq: undefined,
+    calls: new Map(),
+    spec: null,
+    panel: null,
+    source: -1,
+    panelIdentity: '',
+    stateIdentity: '',
+    document: null,
+    records: new Map(),
+  }
+}
+
+function resetProjectionState(proj: NativeProjectionState): void {
+  proj.cursor = 0
+  proj.firstSeq = undefined
+  proj.lastSeq = undefined
+  proj.calls.clear()
+  proj.spec = null
+  proj.panel = null
+  proj.source = -1
+  proj.panelIdentity = ''
+  proj.stateIdentity = ''
+  proj.document = null
+  proj.records.clear()
+}
+
+function advanceProjection(
+  proj: NativeProjectionState,
+  events: readonly SessionEvent[],
+  sessionId: string,
+  pluginRecordOf?: SessionRecords['pluginRecordOf'],
+): { document: NativeDocument | null; documentChanged: boolean; recordChanged: boolean } {
+  const prevGeneration = proj.document?.generation
+  const prevHadDoc = proj.document !== null
+  let docDirty = false
+  let recordChanged = false
+
+  if (
+    proj.cursor > 0
+    && (events.length < proj.cursor || events[0]?.seq !== proj.firstSeq || events[proj.cursor - 1]?.seq !== proj.lastSeq)
+  ) {
+    resetProjectionState(proj)
+    docDirty = prevHadDoc
+  }
+
+  const accept = (raw: unknown, seq: number, fromTool = false): void => {
+    const result = processGenuiSpec(raw, { deferPanelReferences: true })
     if (!isRenderableProcess(result) || !result.spec) return
     const next = result.spec
-    if (fromTool) {panel = next;panelIdentity = hash([sessionId,seq,next]);spec = panel;stateIdentity = panelIdentity}
-    else if (next.panel) {
-      if (!next.append || panel === null) panelIdentity = hash([sessionId,seq,next])
-      panel = next.append ? mergePanelSpecs(panel,next):next;spec = panel;stateIdentity = panelIdentity
-    } else {spec = next;stateIdentity = hash([sessionId,seq,next])}
-    source = seq
+    if (fromTool) {
+      proj.panel = next
+      proj.panelIdentity = hash([sessionId, seq, next])
+      proj.spec = proj.panel
+      proj.stateIdentity = proj.panelIdentity
+    } else if (next.panel) {
+      if (!next.append || proj.panel === null) proj.panelIdentity = hash([sessionId, seq, next])
+      proj.panel = next.append ? mergePanelSpecs(proj.panel, next) : next
+      proj.spec = proj.panel
+      proj.stateIdentity = proj.panelIdentity
+    } else {
+      proj.spec = next
+      proj.stateIdentity = hash([sessionId, seq, next])
+    }
+    proj.source = seq
+    docDirty = true
   }
-  for (const event of events) {
+
+  for (let i = proj.cursor; i < events.length; i++) {
+    const event = events[i]!
+    if (pluginRecordOf !== undefined) {
+      const record = pluginRecordOf(event)
+      if (record?.type === RECORD) {
+        const data = object(record.data)
+        if (typeof data?.document === 'string') {
+          proj.records.set(data.document, data.state)
+          recordChanged = true
+        }
+      }
+    }
     if ('surfaceOp' in event && event.surfaceOp !== 'append') continue
-    if (event.type === 'tool/call') calls.set(event.data.callId,event.data.name)
-    if (event.type === 'tool/result' && !event.data.message.isError && calls.get(event.data.message.toolCallId) === 'render_ui') accept(event.data.meta,event.seq,true)
+    if (event.type === 'tool/call') proj.calls.set(event.data.callId, event.data.name)
+    if (event.type === 'tool/result' && !event.data.message.isError && proj.calls.get(event.data.message.toolCallId) === 'render_ui') {
+      accept(event.data.meta, event.seq, true)
+    }
     if (event.type !== 'assistant/message' || event.data.interrupted) continue
-    for (const block of event.data.message.content) {
-      if (block.type !== 'text') continue
-      for (const fence of extractDshUiFences(block.text)) {
-        if (!fence.closed) continue
-        try { accept(JSON.parse(fence.raw),event.seq) } catch { /* Invalid source remains available in the transcript. */ }
+    for (const raw of assistantFenceSpecs(event)) accept(raw, event.seq)
+  }
+
+  proj.cursor = events.length
+  proj.firstSeq = events[0]?.seq
+  proj.lastSeq = events[events.length - 1]?.seq
+
+  if (docDirty) {
+    if (proj.spec === null) {
+      proj.document = null
+    } else {
+      const checked = processGenuiSpec(proj.spec)
+      proj.document = {
+        spec: proj.spec,
+        source: proj.source,
+        generation: hash([sessionId, proj.source, proj.spec]),
+        stateIdentity: proj.stateIdentity,
+        valid: isRenderableProcess(checked) && !checked.warnings.some(w => w.kind === 'truncated'),
       }
     }
   }
-  if (spec === null) return null
-  const checked = processGenuiSpec(spec)
-  return {spec,source,generation:hash([sessionId,source,spec]),stateIdentity,valid:isRenderableProcess(checked) && !checked.warnings.some(w => w.kind === 'truncated')}
+
+  const documentChanged = prevHadDoc !== (proj.document !== null) || prevGeneration !== proj.document?.generation
+  return { document: proj.document, documentChanged, recordChanged }
+}
+
+/** Ordered replay of committed results and closed fences; never pending tool args. */
+export function nativeDocument(events: readonly SessionEvent[],sessionId: string): NativeDocument | null {
+  return advanceProjection(createProjectionState(), events, sessionId).document
 }
 
 function stateFrom(value: unknown): NativeState | undefined {
@@ -98,6 +218,9 @@ function effectiveState(spec: GenuiSpec,saved: NativeState = emptyNativeState())
       const key = node.type === 'radio' ? node.group:node.id
       const value = node.options[node.selected]
       if (key && value !== undefined && !Object.hasOwn(saved.fields,key)) saved.fields[key] = value
+    }
+    if (node.type === 'segmented-control' && node.id && node.value !== undefined && node.options.includes(node.value) && !Object.hasOwn(saved.fields,node.id)) {
+      saved.fields[node.id] = node.value
     }
     if (node.type === 'checkbox' && node.group && node.checked) {
       const list = checkboxDefaults.get(node.group) ?? []
@@ -130,28 +253,32 @@ export function installDshGoNative(ctx: Context, fenceEnabled: boolean | (() => 
       }
       const {appendPluginRecord,pluginRecordOf} = api
       const subscribers = new Map<string,Set<(data: Record<string,unknown>) => void>>()
+      const projections = new WeakMap<Session,NativeProjectionState>()
       const sessions = native.reflect.get('sessions') as Pick<SessionStore,'get'>
       const read = (scope: NativeScope) => scope.sessionId === undefined ? undefined:sessions.get(scope.sessionId as Session['id'])
-      const saved = (session: Session,document: NativeDocument): NativeState => {
-        const events = session.snapshotEvents()
-        for (let i = events.length-1;i >= 0;i--) {
-          const record = pluginRecordOf(events[i]!)
-          if (record?.type !== RECORD) continue
-          const data = object(record.data)
-          if (data?.document === document.stateIdentity) return effectiveState(document.spec,stateFrom(data.state))
+      const project = (session: Session) => {
+        let proj = projections.get(session)
+        if (proj === undefined) {
+          proj = createProjectionState()
+          projections.set(session,proj)
         }
-        return effectiveState(document.spec)
+        return {proj,...advanceProjection(proj,session.snapshotEvents(),session.id,pluginRecordOf)}
+      }
+      const saved = (proj: NativeProjectionState,document: NativeDocument): NativeState => {
+        const rawState = proj.records.get(document.stateIdentity)
+        return rawState !== undefined ? effectiveState(document.spec,stateFrom(rawState)):effectiveState(document.spec)
       }
       const info = (text: string): NativeView => ({type:'callout',tone:'info',text})
       const view = (scope: NativeScope,locale: string): NativeView => {
         const session = read(scope), en = locale.startsWith('en')
         if (!session) return info(en ? 'Open GenUI from a loaded conversation.':'请在已加载的对话中打开 GenUI。')
-        const document = nativeDocument(session.snapshotEvents(),session.id)
+        const {proj,document} = project(session)
         if (!document) return info(en ? 'No GenUI content in this conversation yet.':'这个对话还没有 GenUI 内容。')
         if (!document.valid) return info(en ? 'This document is incomplete or exceeds the native limits.':'此内容结构尚未完整，或已超过原生容量。')
-        const state = saved(session,document)
+        const state = saved(proj,document)
         const compiled = compileDshGo(document.spec,'panel',state,locale,hash([document.generation,state]))
         countNativeDegradations(compiled.degradations, count)
+        if (compiled.degradations.length > 0) count?.('native.degraded')
         return fitsNativeView(compiled.view,'panel') ? compiled.view:info(en ? 'This document exceeds the native panel limits. Its full content remains in the conversation.':'此内容超过原生面板容量，完整内容仍保留在对话中。')
       }
       const notify = (session: Session): void => {
@@ -162,9 +289,9 @@ export function installDshGoNative(ctx: Context, fenceEnabled: boolean | (() => 
         const en = event.locale.startsWith('en'), toast = (text: string): NativeEffect[] => [{type:'toast',text}]
         const session = read(scope)
         if (!session) return toast(en ? 'Conversation is unavailable.':'对话尚未加载。')
-        const document = nativeDocument(session.snapshotEvents(),session.id)
+        const {proj,document} = project(session)
         if (!document || !document.valid) return toast(en ? 'No usable GenUI content.':'暂无可操作的 GenUI 内容。')
-        const state = saved(session,document)
+        const state = saved(proj,document)
         const compiled = compileDshGo(document.spec,'panel',state,event.locale,hash([document.generation,state]))
         const descriptor = compiled.actions.get(event.action ?? '')
         if (!descriptor || !fitsNativeView(compiled.view,'panel')) return toast(en ? 'Outdated control. Reopen the panel.':'此控件已失效，请重新打开面板。')
@@ -191,6 +318,15 @@ export function installDshGoNative(ctx: Context, fenceEnabled: boolean | (() => 
             if (group) state.feedback = Object.create(null)
             modelAction = node.type === 'radio' && node.group ? undefined:node.action
             payload = {type:node.type,value:value.value,...(node.type === 'select' && node.id ? {id:node.id}:{})}
+            break
+          }
+          case 'segmented-control': {
+            if (typeof value.value !== 'string' || !node.options.includes(value.value)) return toast(en ? 'Invalid choice.':'选项无效。')
+            const group = node.id
+            state.fields[group ?? key] = value.value
+            if (group) state.feedback = Object.create(null)
+            modelAction = node.action
+            payload = {type:'segmented-control',value:value.value,...(node.id ? {id:node.id}:{})}
             break
           }
           case 'choices': {
@@ -286,7 +422,21 @@ export function installDshGoNative(ctx: Context, fenceEnabled: boolean | (() => 
       })
       const disposeActions = bridge.on(PANEL,invoke)
       const disposeEvents = native.on('session/event',(session,event) => {
-        if (['assistant/message','tool/result',RECORD].includes(event.type)) notify(session)
+        if (pluginRecordOf(event)?.type === RECORD) {
+          project(session)
+          notify(session)
+          return
+        }
+        if ('surfaceOp' in event && event.surfaceOp !== 'append') return
+        if (event.type === 'tool/result') {
+          if (event.data.message.isError) return
+          if (project(session).documentChanged) notify(session)
+          return
+        }
+        if (event.type === 'assistant/message') {
+          if (event.data.interrupted) return
+          if (project(session).documentChanged) notify(session)
+        }
       })
       return () => {disposeEvents();disposeActions();disposePanel();subscribers.clear()}
     },'dsh-genui: native panel')
