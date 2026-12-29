@@ -21,7 +21,9 @@ document.head.append(theme)
 document.body.style.backgroundColor = 'var(--dsw-alias-bg-base)'
 document.body.style.color = 'var(--dsw-alias-label-primary)'
 
-const long = '如果条件不满足则返回上一流程并检查所有输入参数'
+// Long enough to exceed the 200px limit even on CI machines whose
+// fallback font has much narrower CJK glyphs than a desktop font.
+const long = '如果条件不满足则返回上一流程并检查所有输入参数确认数据来源是否准确重新计算全部结果并记录异常原因等待系统复核通过之后继续后续流程'
 const source = [
   'flowchart LR',
   '  D{"条件?"} -->|是| A["分支一"]',
@@ -47,12 +49,24 @@ async function snapshot(previous?: SVGElement) {
   const labels = [...svg.querySelectorAll<HTMLElement>('.labelBkg')].map(box => {
     const label = box.querySelector<HTMLElement>('p, .edgeLabel') ?? box
     const rect = box.getBoundingClientRect()
+    // Measure the actual line fragments, rather than inferring wrapping
+    // from the height of a different label (which depends on fallback fonts).
+    const range = document.createRange()
+    const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT)
+    const lineTops = new Set<number>()
+    for (let text = walker.nextNode(); text !== null; text = walker.nextNode()) {
+      range.selectNodeContents(text)
+      for (const fragment of range.getClientRects()) {
+        if (fragment.width > 0 && fragment.height > 0) lineTops.add(Math.round(fragment.top))
+      }
+    }
     return {
       text: label.textContent?.replace(/\s+/g, '').trim() ?? '',
       background: getComputedStyle(box).backgroundColor,
       color: getComputedStyle(label).color,
       width: rect.width,
       height: rect.height,
+      lines: lineTops.size,
     }
   })
   return { svg, labels, paths: svg.querySelectorAll('.flowchart-link').length,

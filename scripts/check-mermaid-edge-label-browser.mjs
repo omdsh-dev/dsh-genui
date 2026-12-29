@@ -60,10 +60,11 @@ try {
         const visible = current.labels.filter(box => box.text !== '')
         assert.deepEqual(visible.map(box => box.text).sort(), ['是', '否', result.long].sort(), `${label}: actual labels preserved`)
         const long = visible.find(box => box.text === result.long)
-        const short = visible.find(box => box.text === '是')
-        // The fixture deliberately exceeds Mermaid's default 200px wrap
-        // threshold, so retaining HTML labels must retain the multiline box.
-        assert.ok(long.height > short.height * 1.5, `${label}: long Chinese label still wraps`)
+        // Require actual multiline layout, independent of relative label
+        // heights or machine-specific CJK fallback font metrics.
+        assert.ok(long.lines >= 2, `${label}: long Chinese label still wraps (${long.lines} lines)`)
+        assert.ok(visible.filter(box => box.text !== result.long).every(box => box.lines === 1),
+          `${label}: short labels stay on one line`)
         for (const box of visible) {
           assert.ok(box.width > 0 && box.height > 0, `${label}/${box.text}: measurable label geometry`)
           assert.equal(box.color, `rgb(${color.ink})`, `${label}/${box.text}: label follows theme`)
