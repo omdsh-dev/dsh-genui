@@ -55,7 +55,9 @@ function nodeHasInlineMath(node: GenuiNode & Record<string, unknown>): boolean {
   }
   if (node.type === 'list' && Array.isArray(node.items)) {
     for (const entry of node.items) {
-      if (typeof entry === 'string' && hasInlineMath(entry)) return true
+      // Typed list children are visited by scan with their own literal-field rules.
+      if (typeof entry === 'object' && entry !== null && 'type' in entry) continue
+      if (valueHasInlineMath(entry)) return true
     }
   } else if (node.type === 'accordion' && Array.isArray(node.items)) {
     for (const section of node.items) {
@@ -65,7 +67,7 @@ function nodeHasInlineMath(node: GenuiNode & Record<string, unknown>): boolean {
     for (const tab of node.tabs) {
       if (typeof tab === 'object' && tab !== null && 'label' in tab && typeof tab.label === 'string' && hasInlineMath(tab.label)) return true
     }
-  } else if ((node.type === 'timeline' || node.type === 'image-group' || node.type === 'breadcrumb') && Array.isArray(node.items)) {
+  } else if ((node.type === 'choices' || node.type === 'timeline' || node.type === 'image-group' || node.type === 'breadcrumb') && Array.isArray(node.items)) {
     if (valueHasInlineMath(node.items)) return true
   }
   return false

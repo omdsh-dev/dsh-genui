@@ -56,6 +56,21 @@ describe('GenUI standalone asset selection', () => {
     ]).requiredAssets).toEqual([])
   })
 
+  it.each([
+    { type: 'choices', items: [{ label: '$x^2$' }] },
+    { type: 'choices', items: [{ label: 'A', hint: '$x^2$' }] },
+    { type: 'choices', items: [{ label: 'A', meta: '$x^2$' }] },
+    { type: 'choices', items: [{ label: 'A', disabled: true, reason: '$x^2$' }] },
+    { type: 'list', items: [{ title: '$x^2$' }] },
+    { type: 'list', items: [{ title: 'A', desc: '$x^2$' }] },
+  ])('embeds both KaTeX assets when only a $type item contains math (%#)', node => {
+    expect(report([node]).requiredAssets).toEqual(['katex', 'katex-style'])
+  })
+
+  it('still treats code inside a list as literal', () => {
+    expect(report([{ type: 'list', items: [{ type: 'code', code: '$x^2$' }] }]).requiredAssets).toEqual([])
+  })
+
   it('includes katex and katex-style when math appears in spec title or nested rich-text fields', () => {
     expect(analyzeGenuiPortability({ title: 'Energy $E=mc^2$', items: [] } as GenuiSpec).requiredAssets)
       .toEqual(['katex', 'katex-style'])
