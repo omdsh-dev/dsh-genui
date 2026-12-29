@@ -5,9 +5,10 @@
   padding: 14px 16px;
   container-type: inline-size;
   min-width: 0;
-  background: var(--dsl-g-canvas);
-  border: 1px solid var(--dsl-g-border);
+  background: var(--dsl-g-surface);
+  border: 1px solid var(--dsl-g-border-surface);
   border-radius: var(--dsl-g-radius-surface);
+  box-shadow: var(--dsl-g-shadow-card);
   display: flex;
   flex-direction: column;
   gap: var(--dsl-g-gap-sm);
@@ -212,5 +213,5 @@
   .surface .tick { font-size: calc(var(--dsl-g-font-data) * 1.55); }
 }
 
-[data-genui-card] .block { border: 0; background: transparent; padding: 0; }
+[data-genui-card] .block { border: 0; border-radius: 0; background: transparent; box-shadow: none; padding: 0; }
 .surface:focus-visible { outline: 2px solid var(--dsl-g-ring); outline-offset: 2px; }

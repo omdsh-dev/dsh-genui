@@ -1,5 +1,6 @@
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { t } from '../i18n/index.ts'
+import styles from './primitive-adapter.module.css'
 
 export interface DiffBlockLabels {
   copy: string
@@ -37,7 +38,7 @@ export function CodeBlock({ code, lang, copyLabel, copiedLabel }: { code: string
     setCopied(true)
     window.setTimeout(() => setCopied(false), 1200)
   }
-  return <div><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: 'var(--dsw-alias-label-secondary)' }}><span>{lang ?? t('label.code')}</span><button type="button" onClick={() => void copy()}>{copied ? copiedLabel ?? t('label.copied') : copyLabel ?? t('label.copy')}</button></div><pre style={codeStyle}><code>{code}</code></pre></div>
+  return <div><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: 'var(--dsw-alias-label-secondary)' }}><span>{lang ?? t('label.code')}</span><button type="button" className={styles.actionBtn} onClick={() => void copy()}>{copied ? copiedLabel ?? t('label.copied') : copyLabel ?? t('label.copy')}</button></div><pre style={codeStyle}><code>{code}</code></pre></div>
 }
 
 /** 在独立页面以差异文本显示文件变更。 */
@@ -56,7 +57,7 @@ export function JsonTree({ data, label, copyable, labels }: { data: object | unk
     setCopied(true)
     window.setTimeout(() => setCopied(false), 1200)
   }
-  return <section><div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? t('label.collapse') : t('label.expandNode')} {label ?? 'JSON'}</button>{copyable && <button type="button" onClick={() => void copy()}>{copied ? labels?.copied ?? t('label.copied') : labels?.copyJson ?? t('label.copy')}</button>}</div>{expanded && <pre style={codeStyle}>{json}</pre>}</section>
+  return <section><div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><button type="button" className={styles.actionBtn} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? t('label.collapse') : t('label.expandNode')} {label ?? 'JSON'}</button>{copyable && <button type="button" className={styles.actionBtn} onClick={() => void copy()}>{copied ? labels?.copied ?? t('label.copied') : labels?.copyJson ?? t('label.copy')}</button>}</div>{expanded && <pre style={codeStyle}>{json}</pre>}</section>
 }
 
 /** 将文本复制到系统剪贴板。 */
