@@ -73,6 +73,14 @@ export interface PlotBlockProps {
   yMax?: number | undefined
   /** Chart title. */
   title?: string | undefined
+  /** Persisted parameter overrides keyed by `${seriesIndex}:${paramName}` (from answers.fields). */
+  persistedParams?: Readonly<Record<string, number>> | undefined
+  /** Callback when the user drags a parameter slider. */
+  onParamChange?: ((seriesIndex: number, paramName: string, value: number) => void) | undefined
+  /** Callback when an external `$computed` update invalidates a persisted override. */
+  onParamClear?: ((seriesIndex: number, paramName: string) => void) | undefined
+  /** Callback when the user clicks Reset to clear persisted overrides. */
+  onParamsReset?: (() => void) | undefined
 }
 
 const DEFAULT_WIDTH = 480
@@ -195,6 +203,7 @@ function computeDefaultView(
 /** Render one plot: grid, axes, one polyline per series, legend, sliders. */
 export const PlotBlock = memo(function PlotBlock({
   series, xMin: propXMin = -5, xMax: propXMax = 5, yMin, yMax, title,
+  persistedParams, onParamChange, onParamClear, onParamsReset,
 }: PlotBlockProps) {
   const t = useT()
   // Pan/zoom view state: x range plus a LOCKED y range. The y range is fit
@@ -233,14 +242,18 @@ export const PlotBlock = memo(function PlotBlock({
   // Parameter values keyed by series index + param name; slider drag updates.
   // Deliberately starts EMPTY: the initializer must never read series props
   // (a parent re-mount can rebuild them mid-interaction), so every value
-  // falls back to the param's declared default at render time. This makes
-  // remounts during slider drags crash-proof.
-  const [params, setParams] = useState<Record<string, number>>(() => ({}))
+  // falls back to persistedParams (if wired) or the param's declared default
+  // at render time. This makes remounts during slider drags crash-proof.
+  const [localParams, setParams] = useState<Record<string, number>>(() => ({}))
+  const params: Readonly<Record<string, number>> = persistedParams !== undefined
+    ? { ...persistedParams, ...localParams }
+    : localParams
   const [hoverX, setHoverX] = useState<number | null>(null)
 
   // Sync external parameter updates (e.g. from `$computed` bindings): when a
-  // prop param's value changes, drop any stale local slider override for that
-  // key so the curve and slider immediately reflect the new computed value.
+  // prop param's value changes, drop any stale local and persisted slider
+  // override for that key so the curve and slider immediately reflect the new
+  // computed value.
   const prevPropParamsRef = useRef<Record<string, number>>({})
   const propParamSignature = series
     .flatMap((s, si) => (s.params ?? []).map(p => (p !== null && p !== undefined ? `${si}:${p.name}=${p.value}` : '')))
@@ -248,14 +261,14 @@ export const PlotBlock = memo(function PlotBlock({
   useEffect(() => {
     const prev = prevPropParamsRef.current
     const next: Record<string, number> = {}
-    const changedKeys: string[] = []
+    const changedKeys: Array<{ key: string; si: number; name: string }> = []
     for (const [si, s] of series.entries()) {
       for (const p of s.params ?? []) {
         if (p === null || p === undefined) continue
         const key = `${si}:${p.name}`
         next[key] = p.value
         if (Object.hasOwn(prev, key) && prev[key] !== p.value) {
-          changedKeys.push(key)
+          changedKeys.push({ key, si, name: p.name })
         }
       }
     }
@@ -264,7 +277,7 @@ export const PlotBlock = memo(function PlotBlock({
       setParams(current => {
         let mutated = false
         const updated = { ...current }
-        for (const key of changedKeys) {
+        for (const { key } of changedKeys) {
           if (Object.hasOwn(updated, key)) {
             delete updated[key]
             mutated = true
@@ -272,8 +285,13 @@ export const PlotBlock = memo(function PlotBlock({
         }
         return mutated ? updated : current
       })
+      if (onParamClear !== undefined) {
+        for (const { si, name } of changedKeys) {
+          onParamClear(si, name)
+        }
+      }
     }
-  }, [propParamSignature, series])
+  }, [propParamSignature, series, onParamClear])
 
   // Animation: pick the first parameter that declares animateTo. A play/pause
   // button drives it from its current value to animateTo over durationMs
@@ -685,13 +703,8 @@ export const PlotBlock = memo(function PlotBlock({
               className={css.resetBtn}
               onClick={() => {
                 setPlaying(false)
-                const reset: Record<string, number> = {}
-                for (const [si, s] of series.entries()) {
-                  for (const p of s.params ?? []) {
-                    if (p !== null && p !== undefined) reset[`${si}:${p.name}`] = p.value
-                  }
-                }
-                setParams(reset)
+                setParams({})
+                onParamsReset?.()
                 setAnimProgress(0)
               }}
             >
@@ -722,6 +735,7 @@ export const PlotBlock = memo(function PlotBlock({
                     // currentTarget after the handler in concurrent renders.
                     const next = Number(e.currentTarget.value)
                     setParams(prev => ({ ...prev, [key]: next }))
+                    onParamChange?.(si, p.name, next)
                   }}
                 />
                 <span className={css.sliderValue}>{Math.round(value * 100) / 100}</span>

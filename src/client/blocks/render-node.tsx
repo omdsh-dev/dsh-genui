@@ -236,6 +236,9 @@ function TableWithDetails({ node, filterValue, sortValue, onAction, depth, answe
       <TableNode
         node={node}
         filterValue={filterValue}
+        selection={boundField(answers, node.id)}
+        setField={answers?.setField}
+        setViewFocus={answers?.setViewFocus}
         sortValue={sortValue}
         renderDetail={renderDetail}
       />
@@ -243,10 +246,11 @@ function TableWithDetails({ node, filterValue, sortValue, onAction, depth, answe
   )
 }
 
-function boundField(answers: AnswersState | undefined, id: string | undefined): string | undefined {
-  if (id === undefined) return undefined
-  if (answers?.fields === undefined || !Object.hasOwn(answers.fields, id)) return undefined
-  const value = answers?.fields[id]
+export function boundField(answers: AnswersState | undefined, id: string | undefined): string | undefined {
+  if (id === undefined || answers === undefined) return undefined
+  if (answers.hidden.has(id) || answers.secretFields.has(id)) return undefined
+  if (!Object.hasOwn(answers.fields, id)) return undefined
+  const value = answers.fields[id]
   return value === undefined || value === '' ? undefined : value
 }
 
@@ -646,6 +650,9 @@ function renderNodeBody(
             // receive plain strings, so they stay presentational and the live
             // filtering never needs a model round trip.
             filterValue={filterValue}
+            selection={boundField(answers, node.id)}
+            setField={answers?.setField}
+            setViewFocus={answers?.setViewFocus}
             sortValue={sortValue}
             renderDetail={undefined}
           />
@@ -664,7 +671,7 @@ function renderNodeBody(
         />
       )
     }
-    case 'chart': return <ChartNode key={key} chart={node} filterValue={boundField(answers, node.filter)} />
+    case 'chart': return <ChartNode key={key} chart={node} filterValue={boundField(answers, node.filter)} answers={answers} />
     case 'tabs': return <TabsNode key={key} tabs={node} onAction={onAction} depth={depth + 1} answers={answers} path={path} />
     case 'avatar': {
       return (
@@ -708,7 +715,7 @@ function renderNodeBody(
         </div>
       )
     }
-    case 'plot': return <PlotNode key={key} plot={node} />
+    case 'plot': return <PlotNode key={key} plot={node} answers={answers} path={path} />
     case 'callout': return <CalloutNode key={key} node={node} />
     case 'steps': return <StepsNode key={key} steps={node} />
     case 'keyvalue': return <KeyValueNode key={key} node={node} />
@@ -734,7 +741,7 @@ function renderNodeBody(
     case 'quiz': return <QuizNode key={key} node={node} onAction={onAction} answers={answers} path={path} />
     case 'diagram': return <DiagramNode key={key} node={node} answers={answers} />
 
-    case 'echart': return <EChartNode key={key} node={node} />
+    case 'echart': return <EChartNode key={key} node={node} answers={answers} filterValue={boundField(answers, node.filter)} />
     default: return <div key={key} role="alert" data-genui-error>{t('err.unknownType', { type: String((node as { type: string }).type) })}</div>
   }
 }

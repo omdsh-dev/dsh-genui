@@ -45,7 +45,7 @@ import {
   subscribePanel,
   subscribePanelExpand,
 } from './panel-store.ts'
-import { buildContinueWithStateDraft, extractSanitizedStateSummary } from './state-summary.ts'
+import { buildContinueWithStateDraft, extractSanitizedStateSummary, resolveValidViewFocus } from './state-summary.ts'
 import { useT } from './i18n/index.ts'
 import css from './GenuiBlock.module.css'
 
@@ -159,6 +159,10 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   const stateSummary = useMemo(
     () => (spec === null ? null : extractSanitizedStateSummary(spec, panelState)),
     [spec, panelState],
+  )
+  const hasContinueContext = useMemo(
+    () => spec !== null && ((stateSummary !== null && stateSummary.count > 0) || resolveValidViewFocus(spec, panelState) !== undefined),
+    [spec, stateSummary, panelState],
   )
   // First-panel hint: shown once beside the first rendered spec (never on the
   // hero — the host composer hero flex-compresses dock items with no content,
@@ -456,7 +460,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
           </button>
           {menuOpen && (
             <div className={css.panelMenu} role="menu" ref={menuList} onKeyDown={onMenuKeyDown}>
-              {drawer === null && stateSummary !== null && stateSummary.count > 0 && (
+              {drawer === null && hasContinueContext && (
                 <button type="button" role="menuitem" tabIndex={-1} className={css.panelMenuItem}
                   aria-label={t('panel.continueWithState.aria')}
                   onClick={() => { closeAndRestoreFocus(); void handleContinueWithState() }}>
@@ -563,6 +567,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
                       stateKey={stateKey}
                       usageSurface="tool"
                       activeToolId={activeToolId}
+                      surface="panel"
                       onStateSnapshot={setPanelState}
                     />
                   </ErrorBoundary>
@@ -580,6 +585,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
                         stateKey={stateKey}
                         usageSurface="tool"
                         activeToolId={activeToolId}
+                        surface="panel"
                         onStateSnapshot={setPanelState}
                       />
                     </ErrorBoundary>,

@@ -901,12 +901,14 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
         })
       return {
         type: 'table', columns, rows,
+        ...opt('id', str(v.id, 64)),
         ...opt('types', types),
         ...opt('total', v.total === true ? true : undefined),
         ...opt('export', v.export === true ? true : undefined),
         ...opt('wrap', typeof v.wrap === 'boolean' ? v.wrap : undefined),
         ...opt('filter', str(v.filter, 64)),
         ...opt('filterColumn', int(v.filterColumn, 0, GENUI_LIMITS.maxTableCols - 1)),
+        ...opt('selectColumn', int(v.selectColumn, 0, Math.max(0, columns.length - 1))),
         ...opt('sortField', str(v.sortField, 64)),
         ...opt('details', details !== undefined && details.some(d => d !== null) ? details : undefined),
       }
@@ -920,6 +922,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
       if (data === undefined && series === undefined) return null
       return {
         type: 'chart', data: data ?? [],
+        ...opt('id', str(v.id, 64)),
         ...opt('kind', enu(v.kind, CHART_KINDS)),
         ...opt('series', series),
         ...opt('horizontal', v.horizontal === true ? true : undefined),
@@ -1171,6 +1174,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
         && (links === undefined || links.length === 0)) return null
       return {
         type: 'echart',
+        ...opt('id', str(v.id, 64)),
         ...opt('title', str(v.title, GENUI_LIMITS.maxString)),
         ...opt('height', int(v.height, 100, 800)),
         ...opt('preset', enu(v.preset, ECHART_PRESETS)),
@@ -1178,6 +1182,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
         ...opt('series', series),
         ...opt('links', links !== undefined && links.length > 0 ? links : undefined),
         ...opt('palette', paletteValues(v.palette)),
+        ...opt('filter', str(v.filter, 64)),
         ...opt('option', option),
       }
     }

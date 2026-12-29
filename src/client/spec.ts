@@ -788,6 +788,8 @@ export interface GenuiList {
 
 export interface GenuiTable {
   type: 'table'
+  /** Optional shared field id: clicking a data row toggles its selected value in `answers.fields`. */
+  id?: string
   columns: string[]
   rows: Array<Array<string | number | GenuiComputedRef | GenuiComputedCell>>
   /** Per-column cell type; missing = auto (numeric right-align, signed delta). */
@@ -804,6 +806,8 @@ export interface GenuiTable {
   filter?: string
   /** Restrict `filter` to one column index (default: every column). */
   filterColumn?: number
+  /** Column index whose cell text is written to `answers.fields[id]` on row click (default: 0). */
+  selectColumn?: number
   /** Field id of a select whose value is a column header: sorts by it locally. */
   sortField?: string
   /** Wrap prose text columns by default (`wrap !== false`) so comparison tables
@@ -829,6 +833,8 @@ export interface GenuiChartDatum {
 
 export interface GenuiChart {
   type: 'chart'
+  /** Optional shared field id: clicking a category toggles its label in `answers.fields`. */
+  id?: string
   /** Chart shape: bars (default), line (trend), donut (share). */
   kind?: 'bars' | 'line' | 'donut'
   data: GenuiChartDatum[]
@@ -1374,6 +1380,8 @@ export type EChartPreset =
  * `echart` node appears in a spec. */
 export interface GenuiEChart {
   type: 'echart'
+  /** Optional shared field id: clicking a data item toggles its name in `answers.fields`. */
+  id?: string
   /** Optional title shown above the chart. */
   title?: string
   /** Chart height in pixels (default 300). */
@@ -1389,6 +1397,8 @@ export interface GenuiEChart {
   links?: Array<{ from: string; to: string; value?: number }>
   /** Explicit categorical palette (hex) for preset mode. */
   palette?: string[]
+  /** Field id of a sibling control: its value filters preset data locally. */
+  filter?: string
   /** Full ECharts option object. When present, `preset`/`data`/`series` are
    * ignored. This is a pass-through to `echarts.setOption`. */
   option?: Record<string, unknown>

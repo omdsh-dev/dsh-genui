@@ -298,6 +298,21 @@ describe('PR-15 Workstream 2: My Tools commands, overwrite update, HTML export, 
 })
 
 describe('PR-15 Workstream 3: Quiz persistence, FileTree host navigation, SocialPost editor binding', () => {
+  it('restores untouched quiz answers and view focus while keeping streaming edits', () => {
+    const spec: GenuiSpec = { items: [
+      { type: 'quiz', id: 'q1', question: 'A?', options: [{ label: 'A1', correct: true }, { label: 'A2' }] },
+      { type: 'quiz', id: 'q2', question: 'B?', options: [{ label: 'B1', correct: true }, { label: 'B2' }] },
+      { type: 'table', id: 'tbl', columns: ['City'], rows: [['Tokyo']] },
+    ] }
+    const viewFocus = { nodeType: 'table' as const, nodeId: 'tbl', label: 'Tokyo' }
+    saveBlockState('settled', { quizAnswers: { q1: 0, q2: 0 }, viewFocus })
+    const view = render(<GenuiBlock spec={spec} />)
+    fireEvent.click(view.getByText('A2'))
+    view.rerender(<GenuiBlock spec={spec} stateKey="settled" />)
+    view.unmount()
+    expect(loadBlockState('settled')).toMatchObject({ quizAnswers: { q1: 1, q2: 0 }, viewFocus })
+  })
+
   it('persists quizAnswers across remount and supports Retry wrong & Reset all', () => {
     const spec: GenuiSpec = {
       items: [

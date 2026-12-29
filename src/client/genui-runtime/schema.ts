@@ -425,6 +425,7 @@ const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
   }),
   chart: schema([], {
     ...nodeFields,
+    id: 'string',
     kind: 'string',
     data: 'array',
     series: 'array',
@@ -457,7 +458,7 @@ const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
   // `title`/`text` are what models reach for on a labeled separator; adopt
   // them as aliases so the whole node (and fence) never drops for it.
   divider: schema([], { ...nodeFields, label: 'string' }, { title: 'label', text: 'label' }),
-  echart: schema([], { ...nodeFields, title: 'string', height: 'number', preset: 'string', data: 'array', series: 'array', links: 'array', palette: 'array', option: 'object' }, {}, {
+  echart: schema([], { ...nodeFields, id: 'string', title: 'string', height: 'number', preset: 'string', data: 'array', series: 'array', links: 'array', palette: 'array', filter: 'string', option: 'object' }, {}, {
     // `links` alone is valid: the sankey/graph presets are edge-driven.
     oneOfRequired: [['option', 'data', 'series', 'links']],
     enums: { preset: ECHART_PRESETS },
@@ -520,7 +521,7 @@ const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
   steps: schema(['steps'], { ...nodeFields, steps: 'array', current: 'number' }, { items: 'steps' }, { nested: { steps: stepsRecordSchema } }),
   submit: schema(['label'], { ...nodeFields, label: 'string', action: 'string', resetAction: 'string', groups: 'array' }),
   switch: schema(['label'], { ...nodeFields, label: 'string', checked: 'boolean', action: 'string', id: 'string' }),
-  table: schema(['columns', 'rows'], { ...nodeFields, columns: 'array', rows: 'array', types: 'array', total: 'boolean', details: 'array', filter: 'string', filterColumn: 'number', sortField: 'string', export: 'boolean', wrap: 'boolean' }, { headers: 'columns', data: 'rows', items: 'rows' }),
+  table: schema(['columns', 'rows'], { ...nodeFields, id: 'string', columns: 'array', rows: 'array', types: 'array', total: 'boolean', details: 'array', filter: 'string', filterColumn: 'number', selectColumn: 'number', sortField: 'string', export: 'boolean', wrap: 'boolean' }, { headers: 'columns', data: 'rows', items: 'rows' }),
   tabs: schema(['tabs'], { ...nodeFields, tabs: 'array' }, {}, { nested: { tabs: tabHolderSchema } }),
   text: schema(['content'], { ...nodeFields, content: 'string', size: 'string', center: 'boolean', align: 'string', tone: 'string', mono: 'boolean' }, { text: 'content' }, { enums: { size: TEXT_SIZES, align: TEXT_ALIGNS, tone: TEXT_TONES } }),
   textarea: schema([], { ...nodeFields, label: 'string', placeholder: 'string', rows: 'number', value: 'string', action: 'string', id: 'string' }),

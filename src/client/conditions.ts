@@ -27,6 +27,7 @@ import type { GenuiNode, GenuiWhen, GenuiSpec } from './spec.ts'
 import { isTableRowDetailReachable, tableRowsForDetails } from './table-details.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
+import { collectPlotParams } from './plot-params.ts'
 
 /** 最大组合条件嵌套深度（0 为顶层原子条件，最多允许 3 层嵌套）。 */
 export const MAX_WHEN_DEPTH = 3
@@ -211,52 +212,57 @@ export function collectHiddenKeys(items: unknown, state: ConditionState): Readon
   const collectPass = (conditionHidden: ReadonlySet<string>): Set<string> => {
     const found = new Set<string>()
     const passState = { ...state, conditionHidden }
-    const walk = (nodes: GenuiNode[], depth: number): void => {
+    const walk = (nodes: GenuiNode[], basePath: string, depth: number): void => {
+      nodes.forEach((node, index) => visit(node, `${basePath}[${index}]`, depth))
+    }
+    const visit = (node: GenuiNode, nodePath: string, depth: number): void => {
       if (depth > GENUI_LIMITS.maxDepth) return
-      nodes.forEach(node => {
-        const visible = node.when === undefined || evaluateWhen(node.when, passState)
-        if (!visible) {
-          const key = ownKey(node)
-          if (key !== undefined) found.add(key)
-          // A found container hides every real GenUI field beneath it.
-          collectKeys(node, found)
-          return
-        }
-        if (depth >= GENUI_LIMITS.maxDepth) return
-        switch (node.type) {
-          case 'row':
-          case 'col':
-          case 'grid':
-          case 'card':
-            walk(node.items, depth + 1)
-            break
-          case 'carousel':
-            walk(node.items.slice(0, GENUI_LIMITS.maxCarouselItems), depth + 1)
-            break
-          case 'tabs':
-            node.tabs.forEach(tab => walk(tab.items, depth + 1))
-            break
-          case 'accordion':
-            node.items.forEach(item => walk(item.items, depth + 1))
-            break
-          case 'list':
-            node.items.forEach(item => {
-              if (item !== null && typeof item === 'object' && 'type' in item) walk([item as GenuiNode], depth + 1)
-            })
-            break
-          case 'table':
-            if (Array.isArray(node.details)) {
-              const rows = tableRowsForDetails(node)
-              node.details.slice(0, rows.length).forEach((detail, rowIndex) => {
-                if (detail !== null && isTableRowDetailReachable(rows, rowIndex, node.types)) walk(detail, depth + 1)
-              })
+      const visible = node.when === undefined || evaluateWhen(node.when, passState)
+      if (!visible) {
+        const key = ownKey(node)
+        if (key !== undefined) found.add(key)
+        // A found container hides every real GenUI field beneath it.
+        collectKeys(node, found, nodePath)
+        return
+      }
+      if (depth >= GENUI_LIMITS.maxDepth) return
+      switch (node.type) {
+        case 'row':
+        case 'col':
+        case 'grid':
+        case 'card':
+          walk(node.items, `${nodePath}.items`, depth + 1)
+          break
+        case 'carousel':
+          walk(node.items.slice(0, GENUI_LIMITS.maxCarouselItems), `${nodePath}.items`, depth + 1)
+          break
+        case 'tabs':
+          node.tabs.forEach((tab, tabIndex) => walk(tab.items, `${nodePath}.tabs[${tabIndex}].items`, depth + 1))
+          break
+        case 'accordion':
+          node.items.forEach((item, itemIndex) => walk(item.items, `${nodePath}.items[${itemIndex}].items`, depth + 1))
+          break
+        case 'list':
+          node.items.forEach((item, itemIndex) => {
+            if (item !== null && typeof item === 'object' && 'type' in item) {
+              visit(item as GenuiNode, `${nodePath}.items[${itemIndex}]`, depth + 1)
             }
-            break
-        }
-      })
+          })
+          break
+        case 'table':
+          if (Array.isArray(node.details)) {
+            const rows = tableRowsForDetails(node)
+            node.details.slice(0, rows.length).forEach((detail, rowIndex) => {
+              if (detail !== null && isTableRowDetailReachable(rows, rowIndex, node.types)) {
+                walk(detail, `${nodePath}.details[${rowIndex}]`, depth + 1)
+              }
+            })
+          }
+          break
+      }
     }
 
-    walk(items as GenuiNode[], 0)
+    walk(items as GenuiNode[], 'items', 0)
     return found
   }
 
@@ -278,14 +284,20 @@ export function collectHiddenKeys(items: unknown, state: ConditionState): Readon
   return conservativeHidden
 }
 
-/** Add only real GenUI field ids/groups, keeping diagram-internal node ids out. */
-export function collectNodeKeys(value: GenuiNode, into: Set<string>): void {
-  walkGenuiNodes({ items: [value] } as GenuiSpec, node => {
+/** Add only real GenUI field ids/groups (plus derived plot param keys), keeping diagram-internal node ids out. */
+export function collectNodeKeys(value: GenuiNode, into: Set<string>, basePath = 'items[0]'): void {
+  walkGenuiNodes({ items: [value] } as GenuiSpec, (node, relPath) => {
+    const fullPath = relPath.startsWith('items[0]') ? `${basePath}${relPath.slice('items[0]'.length)}` : relPath
     if ('id' in node && typeof node.id === 'string') into.add(node.id)
     if ('group' in node && typeof node.group === 'string') into.add(node.group)
+    if (node.type === 'plot') {
+      for (const param of collectPlotParams(node, fullPath)) {
+        into.add(param.key)
+      }
+    }
   })
 }
 
-function collectKeys(value: GenuiNode, into: Set<string>): void {
-  collectNodeKeys(value, into)
+function collectKeys(value: GenuiNode, into: Set<string>, basePath: string): void {
+  collectNodeKeys(value, into, basePath)
 }

@@ -3614,3 +3614,45 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
   font-size: var(--dsl-g-font-meta, 12.5px);
   color: var(--dsw-alias-label-secondary, inherit);
 }
+
+/* ---------- cross-component selection (table rows & chart items) ---------- */
+
+.tableRowSelectable {
+  cursor: pointer;
+}
+
+.tableRowSelectable:focus-visible {
+  outline: 2px solid var(--dsl-g-ring);
+  outline-offset: -2px;
+}
+
+.table tbody tr.tableRowSelected {
+  background: color-mix(in srgb, var(--dsl-g-accent) 12%, transparent);
+}
+
+.table tbody tr.tableRowSelected:hover {
+  background: color-mix(in srgb, var(--dsl-g-accent) 16%, transparent);
+}
+
+.table tbody tr.tableRowSelected td {
+  border-bottom-color: color-mix(in srgb, var(--dsl-g-accent) 32%, var(--dsl-g-border));
+}
+
+.chartItemSelectable {
+  cursor: pointer;
+}
+
+.chartItemSelected {
+  outline: 2px solid var(--dsl-g-accent);
+  outline-offset: 1px;
+}
+
+.chartItemDimmed {
+  opacity: 0.38;
+}
+
+svg .chartItemSelected {
+  outline: none;
+  stroke: var(--dsw-alias-label-primary, #1f2329);
+  stroke-width: 2;
+}

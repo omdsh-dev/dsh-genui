@@ -7,7 +7,7 @@
  */
 import type { GenuiActionHandler } from '../action-context.ts'
 import type { GenuiSpec } from '../spec.ts'
-import type { BlockInteractionState } from '../interaction-store.ts'
+import type { BlockInteractionState, ViewFocusContext } from '../interaction-store.ts'
 import type { SubmissionRegistry } from '../submission-registry.ts'
 
 export interface GenuiBlockProps {
@@ -84,6 +84,9 @@ export interface AnswersState {
   quizAnswers?: Readonly<Record<string, number>>
   setQuizAnswer?: (key: string, index: number | null) => void
   clearQuizAnswers?: (keys?: readonly string[]) => void
+  /** Latest sanitized data-point or table-row selection (non-form, excluded from submit progress). */
+  viewFocus?: ViewFocusContext | null | undefined
+  setViewFocus?: (focus: ViewFocusContext | null) => void
   clear: () => void
   setLocked: (locked: boolean) => void
 }

@@ -364,7 +364,7 @@ describe('multi-turn stateId draft continuity and safe pruning', () => {
       stateId: 'viz-card',
       items: [{ type: 'visual', id: 'counter', title: '计数器', html }],
     }
-    const slot = visualStateSlot('counter', html)
+    const slot = visualStateSlot('counter', html, true)
 
     // Turn 1: persist visual state { count: 7 }
     const view1 = render(
