@@ -1,5 +1,5 @@
 /**
- * Local personal tool library backed by `localStorage` (`dsh.genui.tools`).
+ * Local personal tool library backed by versioned localStorage.
  *
  * Reuses `GenuiArtifactV1` and `parseGenuiArtifact` so every saved or imported
  * tool is schema-validated, canonicalized, and stripped of password fields.
@@ -12,7 +12,8 @@ import type { GenuiArtifactV1 } from './artifact/types.ts'
 import { clearBlockState, saveBlockState, savedToolStateKey, type BlockInteractionState } from './interaction-store.ts'
 import { t } from './i18n/index.ts'
 
-export const SAVED_TOOLS_STORAGE_KEY = 'dsh.genui.tools'
+const LEGACY_TOOLS_STORAGE_KEY = 'dsh.genui.tools'
+export const SAVED_TOOLS_STORAGE_KEY = 'dsh.genui.tools.v2'
 export const MAX_SAVED_TOOLS = 50
 export const MAX_TOOL_JSON_BYTES = 512 * 1024
 
@@ -55,7 +56,9 @@ function isQuotaError(err: unknown): boolean {
 
 function readStorage(): readonly SavedGenuiTool[] {
   try {
-    const raw = localStorage.getItem(SAVED_TOOLS_STORAGE_KEY)
+    // Fork on first successful write. Older clients discard file visuals when
+    // rewriting their list. An empty v2 list is authoritative after deletion.
+    const raw = localStorage.getItem(SAVED_TOOLS_STORAGE_KEY) ?? localStorage.getItem(LEGACY_TOOLS_STORAGE_KEY)
     if (raw === cachedRaw) return cachedList
     cachedRaw = raw
     if (raw === null) {
@@ -275,8 +278,9 @@ export function deleteSavedTool(id: string): boolean {
   const existing = readStorage()
   const next = existing.filter(tool => tool.id !== id)
   if (next.length === existing.length) return false
+  if (!writeStorage(next).ok) return false
   clearBlockState(savedToolStateKey(id))
-  return writeStorage(next).ok
+  return true
 }
 
 /** Reset internal cache (for tests that mutate localStorage directly). */
