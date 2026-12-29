@@ -287,29 +287,44 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
     expect(candidate.run).toContain('DSH_DESKTOP_VERSION=0.4.0-rc.1')
     expect(desktop.steps.find((s: { id?: string }) => s.id === 'replay').run).toContain('$DSH_DESKTOP_VERSION')
   })
-  it('requires previous APIs and both 0.3 prompt checks before publication', async () => {
+  it('runs all nine release API checks alongside Desktop and requires both gates before publication', async () => {
     const workflow = parse(await readFile('.github/workflows/release.yml', 'utf8'))
     expect(workflow.jobs.compatibility.uses).toBe('./.github/workflows/compatibility.yml')
-    expect(workflow.jobs.publish.needs).toBe('compatibility')
+    const api = workflow.jobs['host-api']
+    expect(api.needs).toBeUndefined()
+    expect(api.strategy['max-parallel']).toBe(3)
+    expect(api.strategy['fail-fast']).toBe(false)
+    expect(api.strategy.matrix.version).toEqual([
+      '0.2.0-rc.1', '0.2.1-rc.3', '0.2.1-rc.4', '0.2.1-rc.5', '0.2.2-alpha.2',
+      '0.2.2-rc.1', '0.2.2-rc.5', '0.3.0-rc.5', '0.4.0-rc.1',
+    ])
+    expect(api.steps.at(-1).run).toBe('pnpm run check:host-api "dsh-v${{ matrix.version }}"')
+    expect(api.steps.at(-1)['continue-on-error']).toBeUndefined()
+    expect(api['continue-on-error']).toBeUndefined()
+    expect(workflow.permissions).toEqual({ contents: 'read' })
+    expect(workflow.jobs.publish.permissions['id-token']).toBe('write')
+    expect(workflow.jobs.publish.needs).toEqual(['compatibility', 'host-api'])
+    expect(workflow.jobs.publish.if).toBeUndefined()
+  })
+  it('requires the verified tarball and packed browser and prompt checks before publication', async () => {
+    const workflow = parse(await readFile('.github/workflows/release.yml', 'utf8'))
     const matrix = parse(await readFile('.github/workflows/compatibility.yml', 'utf8'))
     expect(matrix.jobs['exact-host'].strategy.matrix.version).toBe('${{ fromJSON(needs.package.outputs.versions) }}')
     expect(matrix.jobs['exact-host'].steps.at(-1).run).toContain('--smoke --compat --install tarball')
     const steps = workflow.jobs.publish.steps
     expect(steps.find((s: { id?: string }) => s.id === 'pack').run).toContain('sha256sum --check')
     const publish = steps.findIndex((s: { name?: string }) => s.name === 'Publish to npm')
-    for (const name of ['Check published alpha API', 'Install exact published alpha host', 'Alpha packed gallery and computed acceptance', 'Alpha packed Map browser acceptance', 'Check published current API', 'Check published preview API', 'Check previous published RC APIs', 'Install exact published current host', 'Current packed gallery and computed acceptance', 'Current packed Map browser acceptance', 'DSH 0.2.3-alpha.3 prompt assembly', 'DSH current prompt assembly', 'DSH preview prompt assembly', 'Install exact published preview host', 'Preview packed conversation acceptance']) {
+    for (const name of ['Install exact published alpha host', 'Alpha packed gallery and computed acceptance', 'Alpha packed Map browser acceptance', 'Install exact published current host', 'Current packed gallery and computed acceptance', 'Current packed Map browser acceptance', 'DSH 0.2.3-alpha.3 prompt assembly', 'DSH current prompt assembly', 'DSH preview prompt assembly', 'Install exact published preview host', 'Preview packed conversation acceptance']) {
       const index = steps.findIndex((s: { name?: string }) => s.name === name)
       expect(index).toBeGreaterThanOrEqual(0)
       expect(index).toBeLessThan(publish)
       expect(steps[index]['continue-on-error']).not.toBe(true)
     }
-    expect(steps.find((s: { name?: string }) => s.name === 'Check previous published RC APIs').run).toContain('dsh-v0.2.2-rc.5')
     expect(workflow.jobs.publish.env.CURRENT_HOST_VERSION).toBe('0.3.0-rc.5')
     expect(workflow.jobs.publish.env.PREVIEW_HOST_VERSION).toBe('0.4.0-rc.1')
     const preview = steps.find((s: { name?: string }) => s.name === 'Preview packed conversation acceptance')
     expect(preview.run).toContain('steps.pack.outputs.sha256')
     expect(preview.env.DSH_HOST_VERSION).toBe('${{ env.PREVIEW_HOST_VERSION }}')
-    expect(steps.find((s: { name?: string }) => s.name === 'Check published current API').run).toContain('dsh-v$CURRENT_HOST_VERSION')
     expect(steps.find((s: { name?: string }) => s.name === 'Install exact published current host').run).toContain('prepare-published-host.mjs "$CURRENT_HOST_VERSION"')
     const prompt = steps.find((s: { name?: string }) => s.name === 'DSH 0.2.3-alpha.3 prompt assembly')
     expect(prompt.run).toContain('check-published-host-prompt.mjs')

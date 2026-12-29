@@ -55,11 +55,11 @@ try {
   await cp(join(repoRoot, 'scripts'), join(checkRoot, 'scripts'), { recursive: true })
   // skill-contract-gate 等测试校验 docs/ 下的分片与本地文档引用，隔离目录需要一并拷贝
   await cp(join(repoRoot, 'docs'), join(checkRoot, 'docs'), { recursive: true })
-  // Map 的 CI/发布契约测试读取真实工作流；只复制需要的工作流输入。
+  // 隔离环境的契约测试也会读取实际的 CI、发布和重试工作流。
   await mkdir(join(checkRoot, '.github/workflows'), { recursive: true })
-  await cp(join(repoRoot, '.github/workflows/ci.yml'), join(checkRoot, '.github/workflows/ci.yml'))
-  await cp(join(repoRoot, '.github/workflows/release.yml'), join(checkRoot, '.github/workflows/release.yml'))
-  await cp(join(repoRoot, '.github/workflows/compatibility.yml'), join(checkRoot, '.github/workflows/compatibility.yml'))
+  for (const file of ['ci.yml', 'release.yml', 'compatibility.yml', 'retry-release-macos.yml']) {
+    await cp(join(repoRoot, '.github/workflows', file), join(checkRoot, '.github/workflows', file))
+  }
 
   // 所有直接 DSH 依赖统一到目标版本，避免测试辅助包把另一版宿主混入检查。
   // pnpm 在隔离目录安装发布包，源码中的 import 由该目录的 node_modules 解析。

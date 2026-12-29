@@ -1,0 +1,70 @@
+name: Retry unassigned release Mac
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: retry-release-macos-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: >-
+      github.event.workflow_run.event == 'release' &&
+      github.event.workflow_run.path == '.github/workflows/release.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt <= 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    outputs:
+      job_id: ${{ steps.inspect.outputs.job_id }}
+    steps:
+      # workflow_run's own SHA is on the default branch. Never check out the triggering ref.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/release-macos-retry.mjs
+          sparse-checkout-cone-mode: false
+      - id: inspect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-macos-retry.mjs
+
+  retry:
+    needs: inspect
+    if: needs.inspect.outputs.job_id != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      # No checkout, artifact download or release credentials in the write-capable job.
+      - name: Retry only the unassigned job and its dependants
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          JOB_ID: ${{ needs.inspect.outputs.job_id }}
+        run: |
+          set -euo pipefail
+          [[ "$JOB_ID" =~ ^[1-9][0-9]*$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions"
+          # A maintainer may already have retried the run while we waited for a runner.
+          state=$(gh api "$api/runs/$RUN_ID" --jq '"\(.run_attempt) \(.status) \(.conclusion)"')
+          if [[ "$state" != "$ATTEMPT completed failure" ]]; then
+            echo "Release attempt changed. Skipping retry."
+            exit 0
+          fi
+          gh api --method POST "$api/jobs/$JOB_ID/rerun"
+          echo "Requested release Mac retry $ATTEMPT/3 for job $JOB_ID" >> "$GITHUB_STEP_SUMMARY"
