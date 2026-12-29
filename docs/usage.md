@@ -45,7 +45,7 @@ CSV 表头为 `day,metric,count`，如 `2026-01-02,card.inline,3`。JSON 为 `{ 
 | 动作发送是否顺利？ | `action.sent / (action.sent + action.failed + action.unavailable)`。按 `action.inline`、`action.panel`、`action.sidechat` 看尝试入口。控件发出动作记 `control.<type>`，滑块防抖后计。发送完成只表示宿主发送调用兑现。成功耗时按 <250ms、250ms–<1s、1s–<5s、≥5s 分桶。 |
 | 校验和自动纠错有用吗？ | `validate.valid/warning/repaired/invalid` 是互斥的工具执行结果，repaired 表示给出了可修复的 JSON，仍需模型采纳。另看 `render_ui.valid/invalid` 与 `feedback.repair/delivery/failed`。工具重复展示不会增加调用数。 |
 | 哪些功能需要排查？ | `panel.*`、`template.*`、`achievements.open`、`settings.*`、`export.*`、`mermaid.*`、`render.error`、`qr.*`、`native.*`。例如二维码链接生成、确认后投递分开计数，未点击的扫码预览不会记投递。 |
-| 0.22+ 本机扩展指标有哪些？ | `panel.tools_open`、`panel.continue_with_state`、`card.refine`、`tool.save/update/open/delete/undo/reset/import`、`control.quiz-explain`、`visual.state_save/action_blocked/timeout`、`export.svg/png` 及失败计数、`settings.skill_compact/full`、`native.degrade_unmapped/unsupported/panel_only`。 |
+| 0.22+ 本机扩展指标有哪些？ | `panel.tools_open`、`panel.continue_with_state`、`card.refine`、`tool.save/update/open/delete/undo/reset/import`、`control.quiz-explain`、`visual.state_save/action_blocked/timeout`、`export.svg/png` 及失败计数、`settings.skill_compact/full`、`native.degraded`、`native.fence_skipped`、`native.tool_null`、`native.degrade_unmapped/unsupported/panel_only`。 |
 
 ### 指标分层：远端 v1 冻结词汇与本机扩展词汇
 

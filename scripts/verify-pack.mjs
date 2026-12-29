@@ -38,10 +38,9 @@ const { values: options } = parseArgs({
 // 2026-11-28: 新增 schedule / gantt 区块与 3 尺度时间引擎（issue #472）后，
 // 解包体积实测 14,767,322 B（超出 14 MiB 上限 87,258 B），tarball 仍为 4,414,890 B
 //（低于 4.5 MiB）。将解包预算调整为 15 MiB。
-// 2026-12-25: 文件型 visual（PR #527）新增插件路由、文件加载器、设置项、
-// 运行时提示与 docs/visual-guide.md；实测 tarball 4,750,543 B、解包 15,871,543 B。
-// 两项均贴近旧上限，压缩包预算 4.5→4.6 MiB，解包预算 15→16 MiB。
-const MAX_TARBALL = Number(process.env.GENUI_PACK_MAX_TARBALL ?? 4.6 * 1024 * 1024)
+// The integrated visual loader, standalone export, and schema changes exceed
+// 15 MiB unpacked (15.08 MiB measured). Keep the existing compressed limit.
+const MAX_TARBALL = Number(process.env.GENUI_PACK_MAX_TARBALL ?? 4.5 * 1024 * 1024)
 const MAX_UNPACKED = Number(process.env.GENUI_PACK_MAX_UNPACKED ?? 16 * 1024 * 1024)
 
 const pkgJson = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
@@ -114,7 +113,7 @@ try {
   }
 
   console.log(`verify-pack: OK — ${packed.filename}`)
-  console.log(`  tarball ${(tarballBytes / 1048576).toFixed(2)} MB (max ${(MAX_TARBALL / 1048576).toFixed(0)} MB), unpacked ${(packed.unpackedSize / 1048576).toFixed(2)} MB (max ${(MAX_UNPACKED / 1048576).toFixed(0)} MB), ${packed.entryCount} files`)
+  console.log(`  tarball ${(tarballBytes / 1048576).toFixed(2)} MiB (max ${(MAX_TARBALL / 1048576).toFixed(1)} MiB), unpacked ${(packed.unpackedSize / 1048576).toFixed(2)} MiB (max ${(MAX_UNPACKED / 1048576).toFixed(0)} MiB), ${packed.entryCount} files`)
   if (options.keep) {
     const sha256 = createHash('sha256').update(readFileSync(tarballPath)).digest('hex')
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `tarball=${tarballPath}\nsha256=${sha256}\n`)

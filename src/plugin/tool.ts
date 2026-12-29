@@ -419,18 +419,15 @@ export function createRenderUiTool(count?: CountHost): ToolDefinition {
  */
 const VALIDATE_DESCRIPTION =
   'Validate a ```dsh-ui fence (≥3 nodes or table; skip ≤2 nodes without table). '
-  + 'Pass `spec` as JSON string or object. '
+  + 'Pass `spec` as a JSON string. '
   + 'Returns [genui-validation] with status, diagnostics, next: emit_fence (use original JSON if emit=original_spec, else copy native_fence_json/validated_json verbatim), emit_repaired_fence (copy repaired_json), or fix_and_revalidate (errors, warning=unknown_field, warning=block_markdown).'
 
 const VALIDATE_PARAMETERS: Record<string, unknown> = {
   type: 'object',
   properties: {
     spec: {
-      oneOf: [
-        { type: 'string', description: 'Exact JSON text.' },
-        { type: 'object', description: 'Spec object.' },
-      ],
-      description: 'Fence JSON string or spec object.',
+      type: 'string',
+      description: 'Exact spec JSON text.',
     },
   },
   required: ['spec'],
@@ -441,11 +438,8 @@ const VALIDATE_SPEC_PARAMETERS: Record<string, unknown> = {
   type: 'object',
   properties: {
     spec: {
-      oneOf: [
-        { type: 'string', description: 'Exact JSON text.' },
-        { type: 'object', description: 'Spec object.' },
-      ],
-      description: 'GenUI spec JSON string or object.',
+      type: 'string',
+      description: 'Exact spec JSON text.',
     },
   },
   required: ['spec'],
@@ -553,7 +547,7 @@ export function createValidateDshUiTool(
     name: 'validate_dsh_ui',
     description: fenceEnabled
       ? VALIDATE_DESCRIPTION
-      : 'Validate a GenUI spec (JSON string or object) and return diagnostics/repair hints. Fix errors, warning=unknown_field, and warning=block_markdown before re-validating.',
+      : 'Validate a GenUI spec (JSON string) and return diagnostics/repair hints. Fix errors, warning=unknown_field, and warning=block_markdown before re-validating.',
     parameters: fenceEnabled ? VALIDATE_PARAMETERS : VALIDATE_SPEC_PARAMETERS,
     output: {
       schema: { type: 'string', description: 'Validation verdict for the model.' },

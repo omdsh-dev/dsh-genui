@@ -259,8 +259,8 @@ describe('genui:fence section', () => {
 
   it('keeps fence modes within budget and supplies the bundled component reference when needed', async () => {
     for (const { fenceSection, limit } of [
-      { fenceSection: 'full' as const, limit: 1850 },
-      { fenceSection: 'minimal' as const, limit: 500 },
+      { fenceSection: 'full' as const, limit: 1600 },
+      { fenceSection: 'minimal' as const, limit: 420 },
       { fenceSection: false as const, limit: 0 },
     ]) {
       const assembly = await assemble({ fenceSection })

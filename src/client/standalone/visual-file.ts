@@ -1,9 +1,5 @@
-/**
- * Standalone-export variant of the visual file loader: an exported document is
- * offline and has no DSH Host route, so file-backed visuals fail with an
- * explicit message instead of embedding a Host URL in the portable bundle.
- * Inline visuals keep working unchanged.
- */
+// Standalone visuals use the embedded copy. Keep the live plugin route out
+// of the export even if a caller tries to request a missing file.
 
 export class VisualFileError extends Error {
   constructor(readonly status: number, message: string) {

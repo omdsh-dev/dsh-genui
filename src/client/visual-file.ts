@@ -1,7 +1,6 @@
 /**
- * File-backed visual loader. The fragment lives in the plugin's visual
- * directory on the Host; the browser reads it through the plugin's own route
- * and hands the text to the same sandboxed srcdoc renderer as inline visuals.
+ * The plugin serves plain text fragments. The host file route supplies HTML.
+ * The renderer displays both in the same sandboxed srcdoc as inline visuals.
  */
 
 import { genuiUrl } from './base-url.ts'

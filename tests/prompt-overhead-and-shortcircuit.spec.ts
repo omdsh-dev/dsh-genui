@@ -116,7 +116,9 @@ describe('prompt overhead budgets and off-tier short-circuit', () => {
     const vtool = createValidateDshUiTool(true)
     expect(vtool.description).toContain('≥3 nodes or table')
     expect(vtool.description).toContain('≤2 nodes without table')
-    expect(vtool.description).toContain('JSON string or object')
+    // Tool schemas remain string-only for providers that reject bare objects.
+    expect(vtool.description).toContain('as a JSON string')
+    expect(vtool.description).toContain('emit=original_spec')
   })
 })
 

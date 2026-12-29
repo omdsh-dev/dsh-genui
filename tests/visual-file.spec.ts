@@ -95,6 +95,16 @@ describe('file-backed visuals guard', () => {
     }
   })
 
+  it('accepts a workspace HTML route only as a single visual source', () => {
+    const src = '/api/file?path=workspace%2Fchart.html'
+    expect(processGenuiSpec({ items: [{ type: 'visual', src }] }).repaired?.items).toEqual([{ type: 'visual', src }])
+    for (const source of [{ src, file: 'a.html' }, { src, html: '<p>A</p>' }, { src: '/api/file?path=data.txt' }, { src: 'https://example.org/v.html' }]) {
+      const result = processGenuiSpec({ items: [{ type: 'visual', ...source }] })
+      expect(result.errors.length).toBeGreaterThan(0)
+      expect(result.repaired?.items).toEqual([])
+    }
+  })
+
   it('diagnoses specifying both html and file, and still rejects oversized inline html', () => {
     const both = validateGenuiSpec({ items: [{ type: 'visual', html: '<p>x</p>', file: 'a.html' }] })
     expect(both.ok).toBe(false)

@@ -409,7 +409,7 @@ export function VisualNode({
   answers?: AnswersState | undefined
 }) {
   const fileUrl = useSyncExternalStore(subscribeGenuiBaseUrl, () =>
-    node.file === undefined ? node.src ?? '' : visualFileUrl(node.file), () => '')
+    node.file === undefined ? (node.src ?? '') : visualFileUrl(node.file), () => '')
   const inlineHtml = typeof node.html === 'string' && node.html.length <= GENUI_LIMITS.maxCode && node.html.trim() ? node.html : undefined
   const html = fileUrl ? getGenuiVisualOverride(visualSource(node)) : inlineHtml
 

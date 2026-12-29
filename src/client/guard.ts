@@ -1092,7 +1092,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
         return { type: 'visual', src: v.src, ...metadata }
       }
       if (v.file !== undefined) {
-        if (!isVisualFileName(v.file)) return null
+        if (v.html !== undefined || !isVisualFileName(v.file)) return null
         return { type: 'visual', file: v.file, ...metadata }
       }
       const html = v.html

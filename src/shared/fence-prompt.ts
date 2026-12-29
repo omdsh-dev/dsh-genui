@@ -44,11 +44,9 @@ ${RENDER_UI_TOOL_GUIDANCE}
 - \`dsh-ui\` 只写正文；"panel":true 原地更新会话面板（"append":true 追加，上限 200 节点/200 次；面板 [genui-action] 回一个 panel:true 围栏 + ≤10 字确认）。`
 
 /** 最小围栏提示词要求模型加载完整组件规范。 */
-export const GENUI_MINIMAL_SECTION_TEXT = `fenceSection: minimal. RFC2119: MUST=required; MAY=optional.
-MAY emit \`dsh-ui\` JSON; MUST follow user preference.
+export const GENUI_MINIMAL_SECTION_TEXT = `fenceSection: minimal. 按用户偏好选用 dsh-ui。
 ${LOAD_GENUI_SKILL}
-LANGUAGE: match reply+UI to conversation language. Secrets ban: no passwords/API keys/tokens/recovery codes.
-生成围栏无需改文件或起服务。
+LANGUAGE 随对话。Secrets ban 禁索取密码、密钥、令牌或恢复码。围栏无需改文件或起服务。
 
 \`\`\`dsh-ui
 {"items":[{"type":"text","content":"<user-language text>"}]}
@@ -77,14 +75,14 @@ export function strictSectionFromFull(full: string): string {
 export const GENUI_STRICT_SECTION_TEXT = strictSectionFromFull(GENUI_SECTION_TEXT)
 
 const FIELD_EXAMPLES = [
-  '- chart: kind(bars|line|donut), labels?, data[{label,value}|[l,v]], series?; table: columns[], rows[][], types?, filter?; callout: content, tone.',
-  '- stat: label, value, delta?, spark?; keyvalue: pairs[{key,value}|[k,v]]; card: title?, tone?, flat?, items[].',
-  '- steps: steps[{title,desc?}], current?; choices: items[{label,hint?,meta?}], mode?, submit?, action?, group?; compare: before, after, mode?.',
-  '- echart: preset(bar|line|area|pie|scatter|radar|gauge|funnel|treemap|sankey|graph|heatmap|bigline|wordCloud), labels?, data|series|links; diagram: kind, nodes, edges, id?; mermaid: code.',
-  '- input: label?, id?, inputType?, value?, action?; select: label?, options[], selected?, id?, action?; visual: file or html, title?, id?, actions?.',
-  '- diff: diffs[{path,oldText,newText}]; progress: label?, value(0-100), variant?, target?; timeline: items[{title,desc?,time?}].',
-  '- file-tree: items[{name,type,children?}]; schedule/gantt: axis?, rows[]; map: id?, locations[{id,label,coordinates}], routes?.',
-  '- qrcode: content, size?, scan?; 行内富文本: `code`/**粗**/==亮==/[文](url), \\n换行, 禁MD块; action 回传；存疑调 validate_dsh_ui。',
+  '- chart: kind(bars|line|donut),labels?,data[{label,value}|[l,v]],series?; table: columns[],rows[][],types?,filter?; callout: content,tone.',
+  '- stat: label,value,delta?,spark?; keyvalue: pairs[{key,value}|[k,v]]; card: title?,tone?,flat?,items[].',
+  '- steps: steps[{title,desc?}],current?; choices: items[{label,hint?,meta?}],mode?,submit?,action?,group?; compare: before,after,mode?.',
+  '- echart: preset(bar|line|area|pie|scatter|radar|gauge|funnel|treemap|sankey|graph|heatmap|bigline|wordCloud),labels?,data|series|links; diagram: kind,nodes,edges,id?; mermaid: code.',
+  '- input: label?,id?,inputType?,value?,action?; select: label?,options[],selected?,id?,action?; visual: file or html,title?,id?,actions?.',
+  '- diff: diffs[{path,oldText,newText}]; progress: label?,value(0-100),variant?,target?; timeline: items[{title,desc?,time?}].',
+  '- file-tree: items[{name,type,children?}]; schedule/gantt: axis?,rows[]; map: id?,locations[{id,label,coordinates}],routes?.',
+  '- qrcode: content,size?,scan?; 行内富文本: `code`/**粗**/==亮==/[文](url),\\n换行,禁MD块; action 回传；存疑调 validate_dsh_ui。',
 ]
 
 const VOCABULARY_HEADER = [
@@ -131,10 +129,10 @@ export function visualGuidance(
   if (!writeToolVisible) {
     // No writer tool in this tool scope: fall back to the generic file writer
     // instruction, never naming a tool the model cannot call.
-    return `- visual（文件模式）：把自包含 HTML 片段（≤1MB）写入 ${shown} 下新建的 <name>.html，勿覆盖。围栏写 {"type":"visual","file":"<name>.html"}，写入不可用时回退内联。`
+    return `- visual（文件模式）：自包含 HTML（≤1MB）写入 ${shown} 下新建的 <name>.html，勿覆盖。用 {"type":"visual","file":"<name>.html"}，不可用则回退内联。`
   }
   // Never abbreviate the path: the model must be able to write straight to it.
-  return `- visual（文件模式）：用 write_visual_file 写自包含 HTML 片段（≤1MB）到 ${shown}；围栏写 {"type":"visual","file":"<name>.html"}（用返回的 file，不写 html）；不可用时回退内联。`
+  return `- visual（文件模式）：write_visual_file 写自包含 HTML（≤1MB）到 ${shown}，用返回值填 {"type":"visual","file":"<name>.html"}，不可用则回退内联。`
 }
 
 const VALIDATE_RULE_LINE = '- JSON MUST 合法：≥3 节点或含 table 时 MUST 调 validate_dsh_ui 并按诊断重验（≤2 节点且不含 table 可跳过）；emit=original_spec 直接发原 JSON，否则 MUST 逐字复制 native_fence_json / validated_json / repaired_json；warning=block_markdown 按 replacement 改写重验。'

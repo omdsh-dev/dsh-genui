@@ -30,7 +30,7 @@ export const ZH: Record<keyof typeof EN, string> = {
   'artifact.updateTool': '更新当前工具',
   'artifact.updatedTool': '已更新当前工具',
   'artifact.saveAsNewTool': '另存为新工具',
-  'artifact.inlineVisualNotice': '独立 HTML 会尝试内联同源文件型自由展示区，超限将保持外链提示',
+  'artifact.inlineVisualNotice': '独立 HTML 会尝试内嵌同源图表文件，无法读取或超限的文件会跳过。',
   'artifact.savedAsTool': '已收藏到「我的工具」',
   'artifact.saveToolLimit': '「我的工具」已达上限（最多 {max} 个），请先删除旧工具或导出备份。',
   'artifact.saveToolTooLarge': '该卡片体积超出单条本地存储上限，无法收藏。',

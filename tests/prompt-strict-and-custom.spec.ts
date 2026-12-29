@@ -23,7 +23,7 @@ import {
 } from '../src/shared/prompt-limits.ts'
 
 const FULL_HASH = '6bf5379246773e47989f9f739fc17b6a380ac4b029eb7747cd0fffdf22a0bcda'
-const MINIMAL_HASH = '75ec4c7f435271275a4d0dc1af55b185416ab5c93685be83b14e11fbc1a3033c'
+const MINIMAL_HASH = '25f0a5e99a1971edc57bb1ddb0bfa0d3f409a39a7c40fb6d76adc482a99d4abe'
 
 async function assemble(config?: GenUI.GenuiPluginConfig, skillTool = true) {
   const ctx = new Context()

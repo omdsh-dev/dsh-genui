@@ -32,7 +32,7 @@ const messages = {
   'artifact.updateTool': 'Update current tool',
   'artifact.updatedTool': 'Current tool updated',
   'artifact.saveAsNewTool': 'Save as new tool',
-  'artifact.inlineVisualNotice': 'Standalone HTML tries to inline same-origin file visuals; oversized files remain external.',
+  'artifact.inlineVisualNotice': 'Standalone HTML skips visual files that are too large or cannot be read.',
   'artifact.savedAsTool': 'Saved to My tools',
   'artifact.saveToolLimit': 'My tools is full (max {max}). Delete an old tool or export a backup first.',
   'artifact.saveToolTooLarge': 'This card is too large to save in local storage.',
