@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <title>Mermaid edge label · #572</title>
+  <style>
+    body { margin: 0; padding: 12px; font: 14px sans-serif; }
+    .markdown { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+    #results { display: none; }
+  </style>
+</head>
+<body>
+  <main id="root" class="markdown"></main>
+  <pre id="results">pending</pre>
+  <pre id="browser-errors"></pre>
+  <script>
+    window.addEventListener('error', event => {
+      document.getElementById('browser-errors').textContent += event.message + '\n'
+    })
+    window.addEventListener('unhandledrejection', event => {
+      document.getElementById('browser-errors').textContent += String(event.reason) + '\n'
+    })
+  </script>
+  <script type="module" src="/tests/browser/mermaid-edge-label.tsx"></script>
+</body>
+</html>

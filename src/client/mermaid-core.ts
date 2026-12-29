@@ -68,7 +68,11 @@ async function loadMermaid(target?: HTMLElement): Promise<typeof import('mermaid
       nodeTextColor: token('--dsw-alias-label-primary', '#e6e6e6'),
       lineColor: token('--dsw-alias-label-tertiary', '#8a8a92'),
       textColor: token('--dsw-alias-label-primary', '#e6e6e6'),
-      edgeLabelBackground: 'transparent',
+      // Mermaid flowcharts replace alpha in fade(edgeLabelBackground, .5)
+      // for the outer .labelBkg; 'transparent' becomes half-opaque black.
+      // Use the resolved host surface (also exported with standalone themes)
+      // so labels obscure the underlying path without a mismatched gray patch.
+      edgeLabelBackground: token('--dsw-alias-bg-layer-2', '#2c2c2e'),
       noteBkgColor: token('--dsw-alias-bg-layer-2', '#2c2c2e'),
       noteTextColor: token('--dsw-alias-label-primary', '#e6e6e6'),
       noteBorderColor: token('--dsw-alias-border-l2', 'rgba(255,255,255,0.12)'),
