@@ -28,7 +28,7 @@ function InlineMath({ source, display }: { source: string; display: boolean }) {
 // run. Real newlines survive both the paint and the copy path; containers that
 // can carry them declare `white-space: pre-line` (prose) or `pre-wrap` (code).
 // No HTML parsing happens here, only the model's `\n`.
-const INLINE = /(?<!`)`[^`\n]+`(?!`)|\\\\|\\\$|(?<![\\$])\$\$(?:\\.|[^\\])*?\$\$|\\\[(?:\\(?!\])[^]|[^\\])*?\\\]|\\\((?:\\(?!\))[^]|[^\\])*?\\\)|(?<![\\$])\$(?!\s|\$)(?:\\.|[^$\\\n])+(?<!\s)\$(?!\d|\$)|\*\*[\s\S]+?\*\*|==[\s\S]+?==|\[[^\]\n]+\]\([^)\s]+\)|\r?\n/g
+const INLINE = /(?<!`)`[^`\n]+`(?!`)|\\\\|\\\$|(?<![\\$])\$\$(?:\\.|[^\\])*?\$\$|\\\[(?:\\(?!\])[^]|[^\\])*?\\\]|\\\((?:\\(?!\))[^]|[^\\])*?\\\)|(?<![\\$])\$(?!\s|\$)(?:\\.|[^$\\\n])+(?<!\s)\$(?!\d|\$)|\*\*[\s\S]+?\*\*|==[\s\S]+?==|\[[^\]\n]+\]\((?:<[^<>\r\n]+>|[^)\s<>]+)\)|\r?\n/g
 const FENCE_MARKER = /`{3,}|~{3,}/g
 
 export function hasInlineMarkup(text: string): boolean {
@@ -90,7 +90,7 @@ export function renderInline(text: string, allowLinks: boolean | 'file' = true, 
         key: key++, className: bold ? css.inlineStrong : css.inlineMark,
       }, renderInline(token.slice(2, -2), allowLinks, depth + 1)))
     } else {
-      const parts = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/.exec(token)
+      const parts = /^\[([^\]\n]+)\]\((<[^<>\r\n]+>|[^)\s<>]+)\)$/.exec(token)
       if (parts === null) {
         out.push(token)
       } else {

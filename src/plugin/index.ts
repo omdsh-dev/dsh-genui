@@ -464,6 +464,7 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   const qrDeps = {
     store: qrStore,
     publicOrigin: () => live().publicOrigin,
+    baseUrl: () => live().baseUrl,
     agentIdOf: (sessionId: string): string | undefined => {
       const agents = ctx.get('agents') as { get?(id: string): { id?: string } | undefined } | undefined
       const agent = agents?.get?.(sessionId)

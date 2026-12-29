@@ -202,6 +202,11 @@ jobs:
         env:
           BROWSER_BIN: google-chrome
 
+      - name: Check Mermaid edge label themes in real browser
+        run: node scripts/check-mermaid-edge-label-browser.mjs
+        env:
+          BROWSER_BIN: google-chrome
+
       - name: Check native interaction state in real browser
         run: node scripts/check-interaction-state-browser.mjs
         env:
@@ -223,6 +228,7 @@ jobs:
             .e2e-artifacts/blocks-theme/
             .e2e-artifacts/interaction-state/
             .e2e-artifacts/steps-marker/
+            .e2e-artifacts/mermaid-edge-label/
           if-no-files-found: ignore
 
   windows-pack:
@@ -266,12 +272,12 @@ jobs:
             host-ref: dsh-v0.2.2-rc.5
             previous-host-ref: dsh-v0.2.1-rc.5
           - channel: current
-            version: 0.3.0-rc.4
-            host-ref: dsh-v0.3.0-rc.4
-            previous-host-ref: ""
-          - channel: next
             version: 0.3.0-rc.5
             host-ref: dsh-v0.3.0-rc.5
+            previous-host-ref: ""
+          - channel: next
+            version: 0.4.0-rc.1
+            host-ref: dsh-v0.4.0-rc.1
             previous-host-ref: ""
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -334,7 +340,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ['0.2.3-alpha.3', '0.2.3-alpha.4', '0.3.0-rc.4', '0.3.0-rc.5']
+        version: ['0.2.3-alpha.3', '0.2.3-alpha.4', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1']
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
