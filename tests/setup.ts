@@ -29,7 +29,7 @@ if (typeof globalThis.requestAnimationFrame !== 'function') {
 // jsdom lacks PointerEvent: the panel resize drag and pointer interactions
 // in general rely on it. A MouseEvent subclass carries pointerId/pointerType
 // so fireEvent.pointerDown/pointerMove/pointerUp behave like the browser.
-if (typeof window.PointerEvent === 'undefined') {
+if (typeof window !== 'undefined' && typeof window.PointerEvent === 'undefined') {
   class PointerEventPolyfill extends MouseEvent {
     readonly pointerId: number
     readonly pointerType: string

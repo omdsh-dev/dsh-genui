@@ -260,6 +260,9 @@ body.is-docked .morph-install__copy {
     width: 196px;
     height: 44px;
   }
+  .hero__logo-slot::before {
+    inset: -22px -48px;
+  }
   .hero__install-slot {
     width: 100%;
     height: 38px;

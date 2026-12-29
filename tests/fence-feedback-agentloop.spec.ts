@@ -1,3 +1,4 @@
+// @vitest-environment node
 // 真实 AgentLoop 集成测试：验证首次缺正文时提醒进入下一请求，
 // 以及坏围栏修正只返回 reasoning 时，宿主重试仍能补出正文。
 // 断言 provider 实际收到的请求、重试错误和最终会话正文。
@@ -97,15 +98,42 @@ describe('真实 AgentLoop：reasoning-only 后的提醒与重试恢复', () => 
     ctx.llm.registerAdapter(['mock'], adapter)
     await ctx.plugin(AgentLoop, { agents: [] })
 
-    const agent = await ctx.agentLoop.create('agentloop-reasoning-only', { provider: 'mock', model: 'mock-model' })
+    const agentLoop = (ctx as unknown as {
+      agentLoop?: {
+        create?: (id: string, options: { provider: string; model: string }) => Promise<typeof ctx.agents extends never ? never : any>
+      }
+    }).agentLoop
+    const agents = (ctx as unknown as {
+      agents?: {
+        create?: (options: { sessionId: string; agentOptions: { provider: string; model: string } }) => Promise<{ agent: any } | any>
+      }
+    }).agents
+    const created = typeof agentLoop?.create === 'function'
+      ? await agentLoop.create('agentloop-reasoning-only', { provider: 'mock', model: 'mock-model' })
+      : await agents!.create!({ sessionId: 'agentloop-reasoning-only', agentOptions: { provider: 'mock', model: 'mock-model' } })
+    const agent = created && typeof created === 'object' && 'agent' in created ? created.agent : created
     // kick() 会把 driver 内的失败吞在边界里，测试期间显式记录，避免「0 请求」无从归因。
     const failures: unknown[] = []
     ctx.on('agent/error', payload => { failures.push((payload as { error?: unknown }).error) })
     const requestErrors: string[] = []
+    const on = ctx.on.bind(ctx) as (event: string, listener: (...args: any[]) => unknown) => void
     // Model the host retry policy, with one retry so a regression cannot loop.
-    ctx.on('agent/request-error', ({ failure }) => {
-      requestErrors.push(failure.code ?? '')
-      if (failure.code === 'EMPTY_RESPONSE' && requestErrors.length === 1) return { kind: 'retry' as const }
+    // DSH 0.2.x/0.3.x emit agent/request-error; DSH 0.4.0+ uses waterfall agent/request-finish.
+    on('agent/request-error', ({ failure }: { failure?: { code?: string } }) => {
+      requestErrors.push(failure?.code ?? '')
+      if (failure?.code === 'EMPTY_RESPONSE' && requestErrors.length === 1) return { kind: 'retry' as const }
+    })
+    on('agent/request-finish', async (
+      { reason }: { reason?: { kind?: string; failure?: { code?: string } } },
+      next: () => Promise<unknown>,
+    ) => {
+      if (reason?.kind === 'error') {
+        requestErrors.push(reason.failure?.code ?? '')
+        if (reason.failure?.code === 'EMPTY_RESPONSE' && requestErrors.length === 1) {
+          return { kind: 'retry' as const }
+        }
+      }
+      return next()
     })
     agent.followup(createUserMessage({
       content: [{ type: 'text', text: '请展示界面' }],

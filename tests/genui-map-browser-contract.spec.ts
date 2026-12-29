@@ -222,8 +222,8 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
     expect(published.strategy.matrix.include).toEqual([
       { channel: 'alpha', version: '0.2.2-alpha.2', 'host-ref': 'dsh-v0.2.2-alpha.2', 'previous-host-ref': '' },
       { channel: 'legacy', version: '0.2.2-rc.5', 'host-ref': 'dsh-v0.2.2-rc.5', 'previous-host-ref': 'dsh-v0.2.1-rc.5' },
-      { channel: 'current', version: '0.3.0-rc.4', 'host-ref': 'dsh-v0.3.0-rc.4', 'previous-host-ref': '' },
-      { channel: 'next', version: '0.3.0-rc.5', 'host-ref': 'dsh-v0.3.0-rc.5', 'previous-host-ref': '' },
+      { channel: 'current', version: '0.3.0-rc.5', 'host-ref': 'dsh-v0.3.0-rc.5', 'previous-host-ref': '' },
+      { channel: 'next', version: '0.4.0-rc.1', 'host-ref': 'dsh-v0.4.0-rc.1', 'previous-host-ref': '' },
     ])
     const publishedSteps = published.steps
     expect(publishedSteps.find((s: { name?: string }) => s.name === 'Check published host API').run).toContain('matrix.host-ref')
@@ -238,7 +238,7 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
       expect(acceptance.env.DSH_HOST_VERSION).toBe('${{ matrix.version }}')
       expect(acceptance['continue-on-error']).not.toBe(true)
     }
-    expect(workflow.jobs['alpha-prompt'].strategy.matrix.version).toEqual(['0.2.3-alpha.3', '0.2.3-alpha.4', '0.3.0-rc.4', '0.3.0-rc.5'])
+    expect(workflow.jobs['alpha-prompt'].strategy.matrix.version).toEqual(['0.2.3-alpha.3', '0.2.3-alpha.4', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1'])
     const promptSteps = workflow.jobs['alpha-prompt'].steps
     const pack = promptSteps.findIndex((s: { id?: string }) => s.id === 'pack')
     const prompt = promptSteps.findIndex((s: { name?: string }) => s.name === 'Assemble prompt with packed GenUI')
@@ -284,7 +284,7 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
     const candidate = desktop.steps.find((s: { run?: string }) => s.run?.includes('DSH_DESKTOP_VERSION='))
     expect(candidate.if).toContain("github.event_name == 'pull_request'")
     expect(candidate.if).toContain("!startsWith(github.head_ref, 'release/genui-')")
-    expect(candidate.run).toContain('DSH_DESKTOP_VERSION=0.3.0-rc.4')
+    expect(candidate.run).toContain('DSH_DESKTOP_VERSION=0.4.0-rc.1')
     expect(desktop.steps.find((s: { id?: string }) => s.id === 'replay').run).toContain('$DSH_DESKTOP_VERSION')
   })
   it('requires previous APIs and both 0.3 prompt checks before publication', async () => {
@@ -304,8 +304,8 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
       expect(steps[index]['continue-on-error']).not.toBe(true)
     }
     expect(steps.find((s: { name?: string }) => s.name === 'Check previous published RC APIs').run).toContain('dsh-v0.2.2-rc.5')
-    expect(workflow.jobs.publish.env.CURRENT_HOST_VERSION).toBe('0.3.0-rc.4')
-    expect(workflow.jobs.publish.env.PREVIEW_HOST_VERSION).toBe('0.3.0-rc.5')
+    expect(workflow.jobs.publish.env.CURRENT_HOST_VERSION).toBe('0.3.0-rc.5')
+    expect(workflow.jobs.publish.env.PREVIEW_HOST_VERSION).toBe('0.4.0-rc.1')
     const preview = steps.find((s: { name?: string }) => s.name === 'Preview packed conversation acceptance')
     expect(preview.run).toContain('steps.pack.outputs.sha256')
     expect(preview.env.DSH_HOST_VERSION).toBe('${{ env.PREVIEW_HOST_VERSION }}')
