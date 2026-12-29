@@ -120,11 +120,11 @@ describe('genui:fence section', () => {
     expect(guidance).toContain('current system guidance and reference updates MUST take precedence')
     const currentBody = readFileSync('SKILL.md', 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '').trim()
     const current = await assemble(undefined, true, currentBody)
-    expect(current.sections.find(section => section.name === 'genui:reference')?.text).toBe('')
+    expect(current.sections.find(section => section.name === 'genui:reference')).toBeUndefined()
     expect(current.sections.find(section => section.name === 'genui:fence')?.text).toContain('call the skill tool')
     for (const fenceSection of ['full', 'minimal', false] as const) {
       const customized = await assemble({ fenceSection }, true, `${currentBody}\n\nUser preference: keep diagrams in monochrome.`)
-      expect(customized.sections.find(section => section.name === 'genui:reference')?.text).toBe('')
+      expect(customized.sections.find(section => section.name === 'genui:reference')).toBeUndefined()
       if (fenceSection !== false) expect(customized.sections.find(section => section.name === 'genui:fence')?.text).toContain('call the skill tool')
     }
   })
@@ -132,7 +132,7 @@ describe('genui:fence section', () => {
   it('loads the compact bundled skill without re-injecting the full component reference', async () => {
     const compact = await assemble({ skillMode: 'compact' })
     const reference = compact.sections.find(section => section.name === 'genui:reference')
-    expect(reference?.text).toBe('')
+    expect(reference).toBeUndefined()
     expect(compact.sections.find(section => section.name === 'genui:fence')?.text).toContain('call the skill tool')
 
     // A user skill still shadows the bundled compact reference, so incomplete
@@ -183,7 +183,7 @@ describe('genui:fence section', () => {
     const currentBody = readFileSync('SKILL.md', 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '').trim()
     for (const fenceSection of ['full', 'minimal', false] as const) {
       const current = await assemble({ fenceSection }, 'scoped', currentBody)
-      expect(current.sections.find(section => section.name === 'genui:reference')?.text).toBe('')
+      expect(current.sections.find(section => section.name === 'genui:reference')).toBeUndefined()
       if (fenceSection !== false) expect(current.sections.find(section => section.name === 'genui:fence')?.text).toContain('MUST call the skill tool')
       const oldBody = currentBody.replace(/交互区内随输入变化的数字[^\n]+\n/, '')
       const older = await assemble({ fenceSection }, 'scoped', oldBody)
@@ -274,7 +274,7 @@ describe('genui:fence section', () => {
         expect(text).toContain('call the skill tool to load `genui`')
         if (fenceSection === 'minimal') expect(text).toContain('fenceSection: minimal')
       }
-      expect(assembly.sections.find(s => s.name === 'genui:reference')?.text).toBe('')
+      expect(assembly.sections.find(s => s.name === 'genui:reference')).toBeUndefined()
     }
 
     const fallback = await assemble({ fenceSection: 'minimal' }, false)
@@ -290,11 +290,11 @@ describe('genui:fence section', () => {
     }
 
     const withoutTools = await assemble({ fenceSection: false }, false)
-    expect(withoutTools.sections.find(section => section.name === 'genui:reference')?.text).toBe('')
+    expect(withoutTools.sections.find(section => section.name === 'genui:reference')).toBeUndefined()
 
     const disabled = await assemble({ fenceSection: false, renderUiTool: false }, false)
     expect(disabled.sections.find(section => section.name === 'genui:fence')).toBeUndefined()
-    expect(disabled.sections.find(section => section.name === 'genui:reference')?.text).toBe('')
+    expect(disabled.sections.find(section => section.name === 'genui:reference')).toBeUndefined()
   })
 
   it('makes proactive semantic guidance the default with or without Skill and render_ui', async () => {
@@ -917,7 +917,7 @@ describe('bundled skill caching and AST reference reuse', () => {
 
       for (let i = 0; i < 4; i++) {
         const assembly = await ctx.systemPrompt.assemble({})
-        expect(assembly.sections.find(section => section.name === 'genui:reference')?.text).toBe('')
+        expect(assembly.sections.find(section => section.name === 'genui:reference')).toBeUndefined()
         expect(assembly.sections.find(section => section.name === 'genui:fence')?.text).toContain('call the skill tool')
       }
     }
@@ -957,7 +957,7 @@ describe('bundled skill caching and AST reference reuse', () => {
     fromMarkdownSpy.mockImplementationOnce(() => { throw new Error('temporary parser failure') })
     const first = await ctx.systemPrompt.assemble({})
     expect(first.sections.find(s => s.name === 'genui:fence')?.text).toContain('call the skill tool')
-    expect(first.sections.find(s => s.name === 'genui:reference')?.text).toBe('')
+    expect(first.sections.find(s => s.name === 'genui:reference')).toBeUndefined()
     const next = await ctx.systemPrompt.assemble({})
     expect(next.sections.find(s => s.name === 'genui:reference')?.text).toContain('shownPeople')
   })

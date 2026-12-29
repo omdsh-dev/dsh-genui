@@ -19,40 +19,39 @@ import {
 
 export const LOAD_GENUI_SKILL = 'Before emitting UI, MUST call the skill tool to load `genui`.'
 
-export const RENDER_UI_TOOL_GUIDANCE = '- Tool channel: render_ui 用于工具结果区域的独立 UI；正文内联用围栏，持续更新的会话面板用 panel:true。围栏和工具都能交互并保存状态，按呈现位置选择。'
+export const RENDER_UI_TOOL_GUIDANCE = '- Tool channel: render_ui 用于工具区独立 UI；正文用围栏，会话面板用 panel:true。均保存交互状态。'
 
 /** 默认按内容任务主动使用 UI，组件规范由 genui Skill 提供。 */
 export const GENUI_SECTION_TEXT = `Reply UI in \`dsh-ui\` JSON:
-
 \`\`\`dsh-ui
 {"items":[{"type":"callout","content":"一个 items 对象一个组件"},{"type":"table","columns":["组件","字段"],"rows":[["callout","content"]]}]}
 \`\`\`
-
 ${LOAD_GENUI_SKILL}
 RFC2119: MUST=必须；SHOULD=推荐；MAY=可选。
 
 fenceSection: full。SHOULD 优先直接用最小的合适组件，不必等用户提醒：
-- 纯文字 vs GenUI：单结论、2–3 条简单要点、普通解释和短清单默认正文；多维对比、数值趋势、交互试算、空间/流程关系优先用组件；MUST 服从用户明确的纯文字要求。
-- 同维度比较优先用 dsh-ui 围栏里的 table 组件（用户明确要求 Markdown 表格时除外）；选型用 choices，前后对比用 compare；趋势/占比/多指标 → chart / echart / table。
-- 流程/步骤/架构 → steps / diagram / mermaid；课表 → schedule；甘特图 → gantt；自定版式/小工具 → visual；二维码 → qrcode；筛选/计算 → input / select / choices + 结果组件。
+- 纯文字 vs GenUI：单结论、2–3 条要点、普通解释和短清单默认正文；多维对比、趋势、试算、空间/流程优先用组件；MUST 服从用户明确的纯文字要求。
+- 比较用 dsh-ui 围栏里的 table 组件（用户明确要求 Markdown 表格时除外）；选型 → choices；对比 → compare；趋势/占比 → chart / echart / table。
+- 流程/架构 → steps / diagram / mermaid；课表/甘特 → schedule / gantt；自定版式 → visual；二维码 → qrcode；试算 → input / select / choices + 结果组件。
 按需使用，无数量配额，信息只呈现一次。card MAY 用作容器。生成围栏本身不是仓库视觉改动，无需改文件或起服务。
 
 Rules:
 - LANGUAGE: MUST match reply+UI to conversation language; NEVER infer it from examples/tools. Replace \`<user-language ...>\`; never emit placeholders literally.
-- JSON MUST 严格合法：≥3 节点或含 table 时 MUST 调 validate_dsh_ui 并按诊断重验；通过后若返回 native_fence_json / validated_json / repaired_json MUST 逐字复制，emit=original_spec 直接发原 JSON；warning=block_markdown 按 replacement 改写重验。
-- 长句留正文，大表按主题拆分后逐份校验；每份 ≤200 节点、≤8 层，组件带字符串 \`type\`。
+- JSON MUST 合法：≥3 节点或含 table 时 MUST 调 validate_dsh_ui 并按诊断重验（≤2 节点且不含 table 可跳过）；emit=original_spec 直接发原 JSON，否则 MUST 逐字复制 native_fence_json / validated_json / repaired_json；warning=block_markdown 按 replacement 改写重验。
+- 长句留正文，大表按主题拆分后逐份校验；≤200 节点、≤8 层，组件带字符串 \`type\`。
 - LOCAL-FIRST：本地状态本地处理，action 仅用于需模型参与的操作（回传 [genui-action]）。Secrets ban：禁索取密码/API Key/Token/恢复码。
 ${RENDER_UI_TOOL_GUIDANCE}
-- \`dsh-ui\` 只写回答正文；"panel":true 渲染进会话面板原地更新（"append":true 追加，上限 200 节点/200 次；面板 [genui-action] 回一个 panel:true 围栏 + 至多一行 10 字内确认）。`
+- \`dsh-ui\` 只写正文；"panel":true 原地更新会话面板（"append":true 追加，上限 200 节点/200 次；面板 [genui-action] 回一个 panel:true 围栏 + ≤10 字确认）。`
 
 /** 最小围栏提示词要求模型加载完整组件规范。 */
 export const GENUI_MINIMAL_SECTION_TEXT = `fenceSection: minimal. RFC2119: MUST=required; MAY=optional.
-MAY emit reply-body \`dsh-ui\` JSON; MUST follow user preference.
+MAY emit \`dsh-ui\` JSON; MUST follow user preference.
 ${LOAD_GENUI_SKILL}
-生成围栏无需改文件或启动应用。
+LANGUAGE: match reply+UI to conversation language. Secrets ban: no passwords/API keys/tokens/recovery codes.
+生成围栏无需改文件或起服务。
 
 \`\`\`dsh-ui
-{"items":[{"type":"text","content":"Example"}]}
+{"items":[{"type":"text","content":"<user-language text>"}]}
 \`\`\``
 
 /** Compute the strict tier from the same canonical full text so shared rules
@@ -64,7 +63,7 @@ export function strictSectionFromFull(full: string): string {
       'fenceSection: strict。凡是可图形化的逻辑默认 MUST 出 dsh-ui 围栏，不必等用户提醒：',
     )
     .replace(
-      '- 纯文字 vs GenUI：单结论、2–3 条简单要点、普通解释和短清单默认正文；多维对比、数值趋势、交互试算、空间/流程关系优先用组件；MUST 服从用户明确的纯文字要求。\n',
+      '- 纯文字 vs GenUI：单结论、2–3 条要点、普通解释和短清单默认正文；多维对比、趋势、试算、空间/流程优先用组件；MUST 服从用户明确的纯文字要求。\n',
       '- 流程/链路/架构/状态机 → mermaid / steps / diagram；排查诊断 → steps / diff / callout。\n'
       + '- 对比取舍/方案选型 → table / compare / choices；指标/状态/进度/里程碑 → stat / progress / keyvalue / timeline。\n',
     )
@@ -78,14 +77,14 @@ export function strictSectionFromFull(full: string): string {
 export const GENUI_STRICT_SECTION_TEXT = strictSectionFromFull(GENUI_SECTION_TEXT)
 
 const FIELD_EXAMPLES = [
-  '- chart: kind(bars|line|donut), data[{label,value}], series?; table: columns[], rows[][], types?, filter?; callout: content, tone(info|success|warning|error).',
-  '- stat: label, value, delta?, spark?; keyvalue: pairs[{key,value}]; card: title?, tone?, flat?, items[].',
-  '- steps: steps[{title,desc?}], current?; choices: items[{label,hint?,meta?,recommended?}], mode?, submit?, action?, group?; compare: before{src,label}, after{src,label}, mode?.',
-  '- echart: preset(bar|line|area|pie|scatter|radar|gauge|funnel|treemap|sankey|graph|heatmap|bigline|wordCloud), data|series|links, height?; diagram: kind, nodes[{id,label,description?}], edges[{from,to,label?}], id?; mermaid: code.',
-  '- input: label?, id?, inputType?, value?, action?; select: label?, options[], selected?, id?, action?; visual: file("name.html" in visual dir) or html, title?.',
-  '- diff: diffs[{path,oldText,newText}]; progress: label?, value(0-100), valueLabel?, variant?, target?; timeline: items[{title,desc?,time?}].',
-  '- file-tree: items[{name,type(file|dir),children?}]; schedule/gantt: axis{start,end}(gantt optional), rows[{label,start,end,progress?,milestone?}]|[{group,items}].',
-  '- qrcode: content, size?, caption?, alt?, scan?:{message,once?}; button/choices 需要 action 才能回传；结构存疑调 validate_dsh_ui。',
+  '- chart: kind(bars|line|donut), labels?, data[{label,value}|[l,v]], series?; table: columns[], rows[][], types?, filter?; callout: content, tone.',
+  '- stat: label, value, delta?, spark?; keyvalue: pairs[{key,value}|[k,v]]; card: title?, tone?, flat?, items[].',
+  '- steps: steps[{title,desc?}], current?; choices: items[{label,hint?,meta?}], mode?, submit?, action?, group?; compare: before, after, mode?.',
+  '- echart: preset(bar|line|area|pie|scatter|radar|gauge|funnel|treemap|sankey|graph|heatmap|bigline|wordCloud), labels?, data|series|links; diagram: kind, nodes, edges, id?; mermaid: code.',
+  '- input: label?, id?, inputType?, value?, action?; select: label?, options[], selected?, id?, action?; visual: file or html, title?, id?, actions?.',
+  '- diff: diffs[{path,oldText,newText}]; progress: label?, value(0-100), variant?, target?; timeline: items[{title,desc?,time?}].',
+  '- file-tree: items[{name,type,children?}]; schedule/gantt: axis?, rows[]; map: id?, locations[{id,label,coordinates}], routes?.',
+  '- qrcode: content, size?, scan?; 行内富文本: `code`/**粗**/==亮==/[文](url), \\n换行, 禁MD块; action 回传；存疑调 validate_dsh_ui。',
 ]
 
 const VOCABULARY_HEADER = [
@@ -103,7 +102,7 @@ export const GENUI_QUICK_REFERENCE = [
   ...FIELD_EXAMPLES,
 ].join('\n')
 
-export const GENUI_REFERENCE_RULES = 'Reply and write UI text in the conversation language. Never request passwords, API keys, tokens, or recovery codes. Validate complex specs with validate_dsh_ui and fix diagnostics. For panels, panel:true replaces the panel; append:true appends, within 200 nodes and 200 appends. Respond to panel actions with an updated panel.'
+export const GENUI_REFERENCE_RULES = 'LANGUAGE: Reply and write UI text in the conversation language. Secrets ban: never request passwords, API keys, tokens, or recovery codes. Validate complex specs with validate_dsh_ui and fix diagnostics. For panels, panel:true replaces the panel; append:true appends, within 200 nodes and 200 appends. Respond to panel actions with an updated panel.'
 
 /** Everything the fence prompt depends on. */
 export interface FencePromptConfig {
@@ -138,10 +137,9 @@ export function visualGuidance(
   return `- visual（文件模式）：用 write_visual_file 写自包含 HTML 片段（≤1MB）到 ${shown}；围栏写 {"type":"visual","file":"<name>.html"}（用返回的 file，不写 html）；不可用时回退内联。`
 }
 
-const VALIDATE_RULE_LINE = "- JSON MUST 严格合法：≥3 节点或含 table 时 MUST 调 validate_dsh_ui 并按诊断重验；通过后若返回 native_fence_json / validated_json / repaired_json MUST 逐字复制，emit=original_spec 直接发原 JSON；warning=block_markdown 按 replacement 改写重验。"
-const VALIDATE_FALLBACK_RULE_LINE = '- JSON MUST 严格合法：输出前自行核对字段名、类型与括号闭合，确保可直接解析。'
-const BLOCK_MARKDOWN_WARNING_LINE = '- warning=block_markdown：按 replacement 改写并重验。\n'
-const VALIDATE_FIELD_EXAMPLE_SUFFIX = '；结构存疑调 validate_dsh_ui'
+const VALIDATE_RULE_LINE = '- JSON MUST 合法：≥3 节点或含 table 时 MUST 调 validate_dsh_ui 并按诊断重验（≤2 节点且不含 table 可跳过）；emit=original_spec 直接发原 JSON，否则 MUST 逐字复制 native_fence_json / validated_json / repaired_json；warning=block_markdown 按 replacement 改写重验。'
+const VALIDATE_FALLBACK_RULE_LINE = '- JSON MUST 合法：输出前自行核对字段名、类型与括号闭合，确保可直接解析。'
+const VALIDATE_FIELD_EXAMPLE_SUFFIX = '；存疑调 validate_dsh_ui'
 const VALIDATE_REFERENCE_RULE = ' Validate complex specs with validate_dsh_ui and fix diagnostics.'
 
 function fieldExamplesFor(validateVisible: boolean): readonly string[] {
@@ -177,6 +175,8 @@ export interface ComposeFenceOptions {
   readonly validateVisible?: boolean
   /** Whether `write_visual_file` is actually callable in the current scope (defaults to `true`). */
   readonly writeVisualVisible?: boolean
+  /** Characters already reserved in SYSTEM_PROMPT_BUDGET by sibling GenUI sections (e.g. `genui:native`). */
+  readonly reservedBudget?: number
 }
 
 /** Return the built-in tier text with unavailable tool guidance removed or adapted. */
@@ -195,9 +195,7 @@ export function baseFenceText(
       : GENUI_SECTION_TEXT
   let text = renderUiTool ? base : base.replace(`${RENDER_UI_TOOL_GUIDANCE}\n`, '')
   if (!validateVisible) {
-    text = text
-      .replace(VALIDATE_RULE_LINE, VALIDATE_FALLBACK_RULE_LINE)
-      .replace(BLOCK_MARKDOWN_WARNING_LINE, '')
+    text = text.replace(VALIDATE_RULE_LINE, VALIDATE_FALLBACK_RULE_LINE)
   }
   // A configured directory that cannot fit beside the fence and the minimum
   // fallback reference silently falls back to inline guidance (never a clipped path).
@@ -219,12 +217,13 @@ export function composeFenceText(cfg: FencePromptConfig, opts: ComposeFenceOptio
   if (cfg.fenceSection === false) return undefined
   const renderUiVisible = opts.renderUiVisible ?? cfg.renderUiTool
   const validateVisible = opts.validateVisible ?? true
+  const reservedBudget = Math.max(0, opts.reservedBudget ?? 0)
   const custom = fitPromptText(cfg.customPrompt.trim(), MAX_CUSTOM_PROMPT_CHARS)
   // Without a skill loader, reserve the minimum fallback reference (vocabulary +
   // top-priority signatures) so custom prompts keep a protected floor, while
   // composeReferenceText fills any remaining budget with extra signatures.
   const referenceSize = opts.skillAvailable ? 0 : MIN_FALLBACK_REFERENCE.length + 2
-  const room = Math.max(0, SYSTEM_PROMPT_BUDGET - referenceSize - 2)
+  const room = Math.max(0, SYSTEM_PROMPT_BUDGET - reservedBudget - referenceSize - 2)
   if (custom.length > 0 && cfg.promptMode === 'override') {
     return fitPromptText(custom, room)
   }
@@ -256,11 +255,17 @@ export function composeFenceText(cfg: FencePromptConfig, opts: ComposeFenceOptio
  * send complete priority-ordered field examples that fit beside the fence. */
 export function composeReferenceText(opts: ComposeFenceOptions, fenceText: string | undefined): string {
   const validateVisible = opts.validateVisible ?? true
+  const reservedBudget = Math.max(0, opts.reservedBudget ?? 0)
   const quickRef = quickReferenceFor(validateVisible)
-  const room = Math.max(0, SYSTEM_PROMPT_BUDGET - (fenceText ? fenceText.length + 2 : 0))
+  const room = Math.max(0, SYSTEM_PROMPT_BUDGET - reservedBudget - (fenceText ? fenceText.length + 2 : 0))
   if (!opts.skillAvailable) {
-    if (quickRef.length <= room) return quickRef
-    let text = VOCABULARY_HEADER.length <= room ? VOCABULARY_HEADER : fitPromptText(VOCABULARY_HEADER, room)
+    // When fenceSection is off (fenceText === undefined) and render_ui is active
+    // without a skill loader, include core LANGUAGE and Secrets ban guardrails.
+    const rulesPrefix = fenceText === undefined ? `${referenceRulesFor(validateVisible)}\n\n` : ''
+    const fullFallback = `${rulesPrefix}${quickRef}`
+    if (fullFallback.length <= room) return fullFallback
+    const header = `${rulesPrefix}${VOCABULARY_HEADER}`
+    let text = header.length <= room ? header : fitPromptText(header, room)
     for (const example of fieldExamplesFor(validateVisible)) {
       const next = text ? `${text}\n${example}` : example
       if (next.length <= room) text = next

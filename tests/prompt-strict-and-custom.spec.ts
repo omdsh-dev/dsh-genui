@@ -22,8 +22,8 @@ import {
   SYSTEM_PROMPT_BUDGET,
 } from '../src/shared/prompt-limits.ts'
 
-const FULL_HASH = '81ff6f49effc864ddaaed6b9cae784820c2cf2f1d80427605ece58de959d85fe'
-const MINIMAL_HASH = 'cea4b97d80b437b6239bf6d2c4b5e4b4e636063a5dc691e04229e479b3c4db2d'
+const FULL_HASH = '6bf5379246773e47989f9f739fc17b6a380ac4b029eb7747cd0fffdf22a0bcda'
+const MINIMAL_HASH = '75ec4c7f435271275a4d0dc1af55b185416ab5c93685be83b14e11fbc1a3033c'
 
 async function assemble(config?: GenUI.GenuiPluginConfig, skillTool = true) {
   const ctx = new Context()
@@ -42,7 +42,7 @@ async function assemble(config?: GenUI.GenuiPluginConfig, skillTool = true) {
 
 describe('strict fence tier and default compatibility', () => {
   it('pins the full and minimal texts against prompt drift', () => {
-    expect(GENUI_SECTION_TEXT.length).toBe(1464)
+    expect(GENUI_SECTION_TEXT.length).toBe(1409)
     expect(createHash('sha256').update(GENUI_SECTION_TEXT).digest('hex')).toBe(FULL_HASH)
     expect(createHash('sha256').update(GENUI_MINIMAL_SECTION_TEXT).digest('hex')).toBe(MINIMAL_HASH)
   })

@@ -52,11 +52,7 @@ const RENDER_UI_PARAMETERS: Record<string, unknown> = {
   properties: {
     spec: {
       type: 'object',
-      description: [
-      'Render a GenUI spec in the tool row. Follow the current usage preference in the system prompt and the user request.',
-      'Use the component vocabulary and fields in the genui skill or system prompt reference.',
-      'Deep-validated and repaired by the renderer. Pass the spec as a JSON OBJECT — never as a serialized JSON string (a string fails argument validation).',
-    ].join(' '),
+      description: 'GenUI spec JSON OBJECT (never a string); validated and repaired by renderer.',
       // Structural hints for the tool-call bridge. A bare `object` here was
       // observed to make some bridge layers stringify the whole spec into an
       // OpenAI-style `{ arguments: "<JSON>" }` wrapper (and to corrupt long
@@ -65,12 +61,12 @@ const RENDER_UI_PARAMETERS: Record<string, unknown> = {
       // deliberately open (unknown keys tolerated, `items` elements are free
       // objects) so the guard — not the schema — remains the repair authority.
       properties: {
-        title: { type: 'string', description: 'Short title shown as the card banner.' },
-        gap: { type: 'number', description: 'Vertical gap between root items in px.' },
-        panel: { type: 'boolean', description: 'Panel-only: renders into the session panel dock instead of the message flow.' },
+        title: { type: 'string', description: 'Card title.' },
+        gap: { type: 'number', description: 'Gap in px.' },
+        panel: { type: 'boolean', description: 'Renders in tool row and updates session panel.' },
         items: {
           type: 'array',
-          description: 'Root component list (white-listed vocabulary).',
+          description: 'Root components.',
           items: { type: 'object' },
         },
       },
@@ -81,7 +77,7 @@ const RENDER_UI_PARAMETERS: Record<string, unknown> = {
 }
 
 /** The tool's canonical value is a short model-facing summary string. */
-const RENDER_UI_OUTPUT_SCHEMA: JsonSchemaNode = { type: 'string', description: 'One-line human-readable render summary for the model.' }
+const RENDER_UI_OUTPUT_SCHEMA: JsonSchemaNode = { type: 'string', description: 'Render summary.' }
 
 type ParsedRenderInput =
   | { readonly kind: 'value'; readonly value: unknown }
@@ -320,10 +316,6 @@ function cardTitle(args: unknown): string | undefined {
   return `渲染 UI：${processed.spec.title ?? '未命名'}`
 }
 
-// A malformed outer arguments object fails in the provider, before either
-// tool runs. Keep the guidance visible without the fence prompt (#482).
-const SPEC_SIZE_GUIDANCE = ' Keep table cells short. Put long explanations in prose and split large independent sections into separate calls. Keep linked controls together.'
-
 /**
  * Build the render_ui tool definition. Registered by the plugin node half;
  * `ctx.tools.register` consumes it exactly like a `defineTool` result.
@@ -332,10 +324,9 @@ export function createRenderUiTool(count?: CountHost): ToolDefinition {
   return {
     name: 'render_ui',
     description:
-      'Render an interactive UI card in the conversation tool row by passing a GenUI spec (a white-listed component tree; see the genui skill or the system prompt reference). '
-      + 'Use it for a standalone UI in the tool result; use a dsh-ui fence for inline reply content, or panel:true for the session panel. Both channels preserve interaction state; choose by placement. Follow the current usage preference and user request. '
-      + 'The card is interactive client-side (tabs, buttons, inputs, switches); components carrying an "action" field send [genui-action] back to you when the user interacts, and you should re-render the updated UI.'
-      + SPEC_SIZE_GUIDANCE,
+      'Render an interactive GenUI card in the tool row (see genui skill/reference). '
+      + 'Follow the current usage preference. Both channels preserve interaction state. "action" sends [genui-action]. '
+      + 'Keep table cells short; split large sections into separate calls. Keep linked controls together.',
     parameters: RENDER_UI_PARAMETERS,
     output: {
       schema: RENDER_UI_OUTPUT_SCHEMA,
@@ -427,21 +418,19 @@ export function createRenderUiTool(count?: CountHost): ToolDefinition {
  * "verify before you send". Purely local: no LLM, no network, no DOM.
  */
 const VALIDATE_DESCRIPTION =
-  'Validate the JSON body of a ```dsh-ui fence BEFORE emitting it — use for non-trivial specs (≥3 nodes or containing a table); skip for trivial ones (≤2 nodes). '
-  + 'Pass the exact JSON text you are about to put inside the fence as the "spec" argument (a string). '
-  + 'Returns a [genui-validation] protocol block with status, diagnostics, next action, and reply_language=conversation. '
-  + 'When invalid JSON is repairable, repaired_json contains the normalized fixed body; emit it only with next=emit_repaired_fence. '
-  + 'With next=emit_fence: if emit=original_spec is returned, emit your original checked JSON directly; if native_fence_json or validated_json is returned, MUST copy it verbatim into the fence without re-authoring. '
-  + 'A warning=unknown_field is non-blocking (the field was stripped from the returned JSON). '
-  + 'A warning=block_markdown requires the indicated replacement node and another validation call. '
-  + 'When native_fence_json is returned, emit that exact JSON: it keeps the web items and adds the existing dsh-go native projection. Native [dsh-ui reply] messages carry visible choices, not hidden action payloads.'
+  'Validate a ```dsh-ui fence (≥3 nodes or table; skip ≤2 nodes without table). '
+  + 'Pass `spec` as JSON string or object. '
+  + 'Returns [genui-validation] with status, diagnostics, next: emit_fence (use original JSON if emit=original_spec, else copy native_fence_json/validated_json verbatim), emit_repaired_fence (copy repaired_json), or fix_and_revalidate (errors, warning=unknown_field, warning=block_markdown).'
 
 const VALIDATE_PARAMETERS: Record<string, unknown> = {
   type: 'object',
   properties: {
     spec: {
-      type: 'string',
-      description: 'The exact JSON text of the dsh-ui fence body to validate.',
+      oneOf: [
+        { type: 'string', description: 'Exact JSON text.' },
+        { type: 'object', description: 'Spec object.' },
+      ],
+      description: 'Fence JSON string or spec object.',
     },
   },
   required: ['spec'],
@@ -452,8 +441,11 @@ const VALIDATE_SPEC_PARAMETERS: Record<string, unknown> = {
   type: 'object',
   properties: {
     spec: {
-      type: 'string',
-      description: 'The exact JSON text of the GenUI spec to validate.',
+      oneOf: [
+        { type: 'string', description: 'Exact JSON text.' },
+        { type: 'object', description: 'Spec object.' },
+      ],
+      description: 'GenUI spec JSON string or object.',
     },
   },
   required: ['spec'],
@@ -559,7 +551,9 @@ export function createValidateDshUiTool(
   }
   return {
     name: 'validate_dsh_ui',
-    description: (fenceEnabled ? VALIDATE_DESCRIPTION : 'Validate a GenUI spec and return diagnostics and repair suggestions. Fix block_markdown warnings and invalid fields, then validate again.') + SPEC_SIZE_GUIDANCE,
+    description: fenceEnabled
+      ? VALIDATE_DESCRIPTION
+      : 'Validate a GenUI spec (JSON string or object) and return diagnostics/repair hints. Fix errors, warning=unknown_field, and warning=block_markdown before re-validating.',
     parameters: fenceEnabled ? VALIDATE_PARAMETERS : VALIDATE_SPEC_PARAMETERS,
     output: {
       schema: { type: 'string', description: 'Validation verdict for the model.' },

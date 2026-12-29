@@ -232,12 +232,23 @@ function effectiveState(spec: GenuiSpec,saved: NativeState = emptyNativeState())
 }
 
 /** Native services are optional, late-bound, and owned by the plugin lifetime. */
-export function installDshGoNative(ctx: Context, fenceEnabled: boolean | (() => boolean) = true, count?: CountHost): void {
+export function installDshGoNative(
+  ctx: Context,
+  fenceEnabled: boolean | (() => boolean) = true,
+  count?: CountHost,
+  active: boolean | (() => boolean) = true,
+): void {
   const fenceOn = (): boolean => (typeof fenceEnabled === 'function' ? fenceEnabled() : fenceEnabled)
+  const isActive = (): boolean => (typeof active === 'function' ? active() : active)
   ctx.inject(['dshGo','systemPrompt'],native => {
     native.effect(() => native.systemPrompt.section({
       name:'genui:native',order:GENUI_PROMPT_ORDER,
-      text:() => fenceOn() ? 'This host can also serve dsh-go; an installed bridge does NOT identify the active client. Preserve the full ordinary GenUI items spec and all web capabilities. When validate_dsh_ui returns native_fence_json, that exact JSON works in both clients; never hand-edit its derived children. If the user is using the native App, validate even small inline fences and use the GenUI native panel for local controls and exact callbacks. A missing native projection must never remove advanced content from the original spec or downgrade a web reply. Native [dsh-ui reply] carries only the visible title and choice; respond to that visible choice in context. Keep the existing [genui-action] payload protocol for panel actions. Explain native limitations only when relevant to the user’s current client.' : 'This host can also serve dsh-go; an installed bridge does NOT identify the active client. Preserve the full GenUI items spec and all web capabilities. Use the GenUI native panel for local controls and exact callbacks. Keep the existing [genui-action] payload protocol for panel actions. Explain native limitations only when relevant to the user’s current client.',
+      text:() => {
+        if (!isActive()) return ''
+        return fenceOn()
+          ? 'Host may also serve dsh-go (active client is not identified). Keep full ordinary GenUI items and web capabilities; never drop advanced content for native limits. Copy native_fence_json verbatim when returned by validate_dsh_ui without hand-editing derived children. Respond to native [dsh-ui reply] visible choices in context; keep [genui-action] for panel actions.'
+          : 'Host may also serve dsh-go (active client is not identified). Keep full ordinary GenUI items and web capabilities; keep [genui-action] for panel actions.'
+      },
     }),'dsh-genui: native guidance')
   })
   ctx.inject(['dshGo','sessions'],native => {

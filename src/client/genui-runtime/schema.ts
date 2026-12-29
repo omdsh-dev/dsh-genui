@@ -31,6 +31,9 @@ export interface ComponentValidatorMetadata {
   readonly [key: string]: unknown
 }
 
+/** Controlled scalar normalization rules applied deterministically before validation. */
+export type ScalarCoercionKind = 'number-to-string' | 'numeric-string-to-number'
+
 /** Runtime schema for an object nested inside a native component field. */
 export interface ComponentRecordSchema {
   readonly required: readonly string[]
@@ -39,6 +42,10 @@ export interface ComponentRecordSchema {
   readonly nested: Readonly<Record<string, ComponentRecordSchema>>
   /** Field-name aliases applied to each record before validation/repair. */
   readonly aliases: Readonly<Record<string, string>>
+  /** Written enum values deterministically mapped to canonical ones (field → value → canonical). */
+  readonly valueAliases: Readonly<Record<string, Readonly<Record<string, string>>>>
+  /** Controlled scalar coercions applied to whitelisted fields before validation/repair. */
+  readonly scalarCoercions: Readonly<Record<string, ScalarCoercionKind>>
 }
 
 export interface ComponentSchema {
@@ -50,6 +57,8 @@ export interface ComponentSchema {
   readonly aliases: Readonly<Record<string, string>>
   /** Written enum values deterministically mapped to canonical ones (field → value → canonical). */
   readonly valueAliases: Readonly<Record<string, Readonly<Record<string, string>>>>
+  /** Controlled scalar coercions applied to whitelisted fields before validation/repair. */
+  readonly scalarCoercions: Readonly<Record<string, ScalarCoercionKind>>
   readonly oneOfRequired: readonly (readonly string[])[]
   readonly conditionalRequired: readonly ComponentConditionalRule[]
   readonly rules: readonly (ComponentOneOfRule | ComponentConditionalRule)[]
@@ -129,6 +138,7 @@ const schema = (
     nested?: Readonly<Record<string, ComponentRecordSchema>>
     enums?: Readonly<Record<string, readonly string[]>>
     valueAliases?: Readonly<Record<string, Readonly<Record<string, string>>>>
+    scalarCoercions?: Readonly<Record<string, ScalarCoercionKind>>
     validator?: ComponentValidatorMetadata
   } = {},
 ): ComponentSchema => {
@@ -147,6 +157,7 @@ const schema = (
     optional,
     aliases,
     valueAliases: options.valueAliases ?? {},
+    scalarCoercions: options.scalarCoercions ?? {},
     oneOfRequired,
     conditionalRequired,
     rules,
@@ -162,7 +173,31 @@ const recordSchema = (
   nested: Readonly<Record<string, ComponentRecordSchema>> = {},
   enums: Readonly<Record<string, readonly string[]>> = {},
   aliases: Readonly<Record<string, string>> = {},
-): ComponentRecordSchema => ({ required, fields, enums, nested, aliases })
+  options: {
+    valueAliases?: Readonly<Record<string, Readonly<Record<string, string>>>>
+    scalarCoercions?: Readonly<Record<string, ScalarCoercionKind>>
+  } = {},
+): ComponentRecordSchema => ({
+  required,
+  fields,
+  enums,
+  nested,
+  aliases,
+  valueAliases: options.valueAliases ?? {},
+  scalarCoercions: options.scalarCoercions ?? {},
+})
+
+/** Shared unambiguous cross-component tone value aliases aligned to each target enum domain. */
+const CALLOUT_TONE_ALIASES = { danger: 'error', warn: 'warning', accent: 'info' } as const
+const BADGE_TONE_ALIASES = { warning: 'warn', error: 'danger', info: 'accent' } as const
+const INFO_TONE_ALIASES = { warn: 'warning', error: 'danger', accent: 'info' } as const
+const ACCENT_TONE_ALIASES = { warn: 'warning', error: 'danger', info: 'accent' } as const
+
+/** Shared symmetric field-name alias groups. */
+const CONTAINER_CHILDREN_ALIASES = { children: 'items' } as const
+const LABEL_TEXT_TITLE_ALIASES = { text: 'label', title: 'label' } as const
+const EDGE_SOURCE_TARGET_ALIASES = { source: 'from', target: 'to' } as const
+const TITLE_DESC_RECORD_ALIASES = { label: 'title', description: 'desc' } as const
 
 const nodeFields = {
   type: 'string', id: 'string', span: 'number', when: 'object', enableWhen: 'object', disabledReason: 'string',
@@ -175,17 +210,19 @@ const scheduleEventFields = {
   ...clockRangeFields, label: 'string', hint: 'string', color: 'string', tone: 'string', action: 'string',
 } as const
 const scheduleEventEnums = { tone: BLOCK_CELL_TONES }
-const scheduleEventSchema = recordSchema(['label', 'start', 'end'], scheduleEventFields, {}, scheduleEventEnums)
+const scheduleEventValueAliases = { valueAliases: { tone: ACCENT_TONE_ALIASES } }
+const scheduleRecordAliases = { title: 'label' } as const
+const scheduleEventSchema = recordSchema(['label', 'start', 'end'], scheduleEventFields, {}, scheduleEventEnums, scheduleRecordAliases, scheduleEventValueAliases)
 const scheduleRowFields = { ...scheduleEventFields, group: 'string', items: 'array' } as const
 const scheduleRowSchema = recordSchema([], scheduleRowFields,
-  { items: scheduleEventSchema }, scheduleEventEnums)
+  { items: scheduleEventSchema }, scheduleEventEnums, scheduleRecordAliases, scheduleEventValueAliases)
 const ganttEventFields = {
   ...scheduleEventFields, progress: 'number', milestone: 'boolean',
 } as const
-const ganttEventSchema = recordSchema(['label', 'start'], ganttEventFields, {}, scheduleEventEnums)
+const ganttEventSchema = recordSchema(['label', 'start'], ganttEventFields, {}, scheduleEventEnums, scheduleRecordAliases, scheduleEventValueAliases)
 const ganttRowSchema = recordSchema([], {
   ...ganttEventFields, group: 'string', items: 'array', axis: 'object', now: 'string', nowLabel: 'string',
-}, { items: ganttEventSchema, axis: clockRangeSchema }, scheduleEventEnums)
+}, { items: ganttEventSchema, axis: clockRangeSchema }, scheduleEventEnums, scheduleRecordAliases, scheduleEventValueAliases)
 
 /** Conditional visibility carried by any node: atomic `{ field, op, value? }` or compound `{ and|or|not|all|any }`. */
 const whenSchema = recordSchema([], {
@@ -196,7 +233,7 @@ const chartDatumSchema = recordSchema(['label', 'value'], {
   label: 'string',
   value: 'unknown',
   color: 'string',
-})
+}, {}, {}, { name: 'label' })
 
 const computedFormatSchema = recordSchema([], {
   locale: 'string',
@@ -216,20 +253,26 @@ const chartSeriesSchema = recordSchema(['label', 'data'], {
   label: 'string',
   color: 'string',
   data: 'array',
-}, { data: chartDatumSchema })
+}, { data: chartDatumSchema }, {}, { name: 'label' })
 
-const stepsRecordSchema = recordSchema(['title'], { title: 'string', desc: 'string' })
-// `label` is what models write for the left-hand column (issue #186); the
-// record otherwise fails "requires key" and the whole keyvalue drops.
-const keyValueRecordSchema = recordSchema(['key', 'value'], { key: 'string', value: 'string' }, {}, {}, { label: 'key' })
-const timelineRecordSchema = recordSchema(['title'], { title: 'string', desc: 'string', time: 'string' })
+const echartLinkSchema = recordSchema(['from', 'to'], {
+  from: 'string',
+  to: 'string',
+  value: 'number',
+}, {}, {}, EDGE_SOURCE_TARGET_ALIASES)
+
+const stepsRecordSchema = recordSchema(['title'], { title: 'string', desc: 'string' }, {}, {}, TITLE_DESC_RECORD_ALIASES)
+// `label`/`name`/`title` are what models write for the left-hand column (issue #186);
+// finite numeric values are safely coerced to strings before validation.
+const keyValueRecordSchema = recordSchema(['key', 'value'], { key: 'string', value: 'string' }, {}, {}, { label: 'key', name: 'key', title: 'key' }, { scalarCoercions: { value: 'number-to-string' } })
+const timelineRecordSchema = recordSchema(['title'], { title: 'string', desc: 'string', time: 'string' }, {}, {}, { ...TITLE_DESC_RECORD_ALIASES, date: 'time' })
 // One `blocks` row. `cells` entries are text-or-null; `null` means "gap".
 // `cells` is a UNION (string | null | record), so it cannot hang off
 // `nested` — that path assumes every array entry is a record and would demand
 // objects for the plain-string cells. The object arm is validated by
 // validateNode's `blocks` case instead; the row schema only declares kinds.
 const blocksRowSchema = recordSchema(['cells'], { label: 'string', cells: 'array', color: 'string', variant: 'string' }, {}, { variant: BLOCKS_VARIANTS }, { title: 'label' })
-const diffRecordSchema = recordSchema(['path', 'newText'], { path: 'string', oldText: 'string-or-null', newText: 'string' })
+const diffRecordSchema = recordSchema(['path', 'newText'], { path: 'string', oldText: 'string-or-null', newText: 'string' }, {}, {}, { file: 'path', old: 'oldText', new: 'newText' })
 const plotParamSchema = recordSchema(['name', 'value'], {
   name: 'string', value: 'unknown', min: 'number', max: 'number', step: 'number', animateTo: 'number', durationMs: 'number', loop: 'boolean',
 })
@@ -246,8 +289,9 @@ function fileTreeRecordSchema(depth: number): ComponentRecordSchema {
     { name: 'string', type: 'string', children: 'array' },
     depth > 0 ? { children: fileTreeRecordSchema(depth - 1) } : {},
     { type: FILE_TYPES },
-    // Tree records read like outline items to models: they reach for `label`
-    // (and `desc`) instead of `name` (issue #186).
+    // Tree records read like outline items to models: map `label` → `name`
+    // (issue #186). `file-tree` renders names only, so `desc` stays outside
+    // the schema boundary rather than being aliased.
     { label: 'name' },
   )
 }
@@ -260,7 +304,7 @@ const imageGroupItemSchema = recordSchema(['src'], {
 
 const qrcodeScanSchema = recordSchema(['message'], { message: 'string', once: 'boolean' })
 
-const entityMetadataSchema = recordSchema(['label', 'value'], { label: 'string', value: 'string' })
+const entityMetadataSchema = recordSchema(['label', 'value'], { label: 'string', value: 'string' }, {}, {}, { key: 'label' })
 const entityActionSchema = recordSchema(['label', 'action'], { label: 'string', action: 'string', tone: 'string' }, {}, { tone: BUTTON_TONES })
 
 /** Author of a social post preview (`x-post` / `linkedin-post`). */
@@ -277,7 +321,7 @@ const xPostItemSchema = recordSchema(['text'], {
 const choiceItemSchema = recordSchema(['label'], {
   label: 'string', hint: 'string', meta: 'string',
   recommended: 'boolean', disabled: 'boolean', reason: 'string',
-}, {}, {}, {})
+}, {}, {}, { title: 'label', desc: 'hint', description: 'hint' })
 
 const comparePanelSchema = recordSchema(['src'], {
   src: 'string', label: 'string', alt: 'string', caption: 'string',
@@ -287,12 +331,12 @@ const tabHolderSchema = recordSchema(['label', 'items'], {
   label: 'string',
   items: 'nodes',
   content: 'nodes',
-})
+}, {}, {}, { title: 'label', children: 'items' })
 
 const accordionHolderSchema = recordSchema(['title', 'items'], {
   title: 'string',
   items: 'nodes',
-})
+}, {}, {}, { label: 'title', content: 'items', children: 'items' })
 
 const diagramNodeSchema = recordSchema(['id', 'label'], {
   id: 'string',
@@ -305,7 +349,7 @@ const diagramNodeSchema = recordSchema(['id', 'label'], {
   w: 'number',
   h: 'number',
   tag: 'string',
-}, {}, { type: DIAGRAM_NODE_TYPES })
+}, {}, { type: DIAGRAM_NODE_TYPES }, { title: 'label', name: 'label', desc: 'description' })
 
 const diagramEdgeSchema = recordSchema(['from', 'to'], {
   from: 'string',
@@ -313,7 +357,7 @@ const diagramEdgeSchema = recordSchema(['from', 'to'], {
   label: 'string',
   kind: 'string',
   route: 'string',
-}, {}, { kind: DIAGRAM_EDGE_KINDS, route: DIAGRAM_ROUTES })
+}, {}, { kind: DIAGRAM_EDGE_KINDS, route: DIAGRAM_ROUTES }, EDGE_SOURCE_TARGET_ALIASES)
 
 const diagramZoneSchema = recordSchema(['label'], {
   label: 'string',
@@ -361,28 +405,28 @@ export const SPEC_SCHEMA = GENUI_SPEC_SCHEMA
 const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
   // Thin connector for figures; the `↓` text glyph was the only option before.
   arrow: schema([], { ...nodeFields, dir: 'string', length: 'number', label: 'string' }, { direction: 'dir' }, { enums: { dir: ARROW_DIRS } }),
-  accordion: schema(['items'], { ...nodeFields, items: 'array', multiple: 'boolean' }, {}, { nested: { items: accordionHolderSchema } }),
+  accordion: schema(['items'], { ...nodeFields, items: 'array', multiple: 'boolean' }, { sections: 'items' }, { nested: { items: accordionHolderSchema } }),
   audio: schema(['src'], { ...nodeFields, src: 'string', alt: 'string', loop: 'boolean' }, { url: 'src', link: 'src' }),
   avatar: schema(['name'], { ...nodeFields, name: 'string', color: 'string' }),
-  badge: schema(['label'], { ...nodeFields, label: 'string', tone: 'string', icon: 'string' }, { text: 'label', value: 'label' }, { enums: { tone: BADGE_TONES } }),
+  badge: schema(['label'], { ...nodeFields, label: 'string', tone: 'string', icon: 'string' }, { text: 'label', value: 'label' }, { enums: { tone: BADGE_TONES }, valueAliases: { tone: BADGE_TONE_ALIASES }, scalarCoercions: { label: 'number-to-string' } }),
   breadcrumb: schema(['items'], { ...nodeFields, items: 'array' }),
-  button: schema(['label'], { ...nodeFields, label: 'string', tone: 'string', full: 'boolean', small: 'boolean', icon: 'string', action: 'string' }, {}, { enums: { tone: BUTTON_TONES } }),
+  button: schema(['label'], { ...nodeFields, label: 'string', tone: 'string', full: 'boolean', small: 'boolean', icon: 'string', action: 'string' }, LABEL_TEXT_TITLE_ALIASES, { enums: { tone: BUTTON_TONES } }),
   // `text`/`body`/`desc` are the model's default names for "the callout's
   // prose": a callout missing `content` is dropped by repair, which takes the
   // WHOLE fence down with it (issue: dsh-ui 围栏字段名). Adopt them as aliases.
   // `tone` value aliases: card/hero/badge/button all accept `danger` (and
   // badge uses `warn`), so models cross-write them onto callout — map them
   // onto the closest canonical tone instead of failing the enum (issue #186).
-  callout: schema(['content'], { ...nodeFields, title: 'string', content: 'string', tone: 'string' }, { kind: 'tone', text: 'content', body: 'content', desc: 'content' }, { enums: { tone: CALLOUT_TONES }, valueAliases: { tone: { danger: 'error', warn: 'warning' } } }),
+  callout: schema(['content'], { ...nodeFields, title: 'string', content: 'string', tone: 'string' }, { kind: 'tone', text: 'content', body: 'content', desc: 'content' }, { enums: { tone: CALLOUT_TONES }, valueAliases: { tone: CALLOUT_TONE_ALIASES } }),
   // `flat` drops the elevation/shadow: figure panels must read as printed
   // blocks, not as floating cards (the reference diagrams are drawn flat).
-  card: schema(['items'], { ...nodeFields, title: 'string', eyebrow: 'string', items: 'nodes', tone: 'string', accent: 'string', flat: 'boolean' }, { label: 'title', content: 'items', body: 'items' }, { enums: { tone: CARD_TONES } }),
-  carousel: schema(['items'], { ...nodeFields, items: 'nodes', title: 'string', itemWidth: 'number', gap: 'number' }, { children: 'items' }),
+  card: schema(['items'], { ...nodeFields, title: 'string', eyebrow: 'string', items: 'nodes', tone: 'string', accent: 'string', flat: 'boolean' }, { label: 'title', content: 'items', body: 'items', ...CONTAINER_CHILDREN_ALIASES }, { enums: { tone: CARD_TONES }, valueAliases: { tone: INFO_TONE_ALIASES } }),
+  carousel: schema(['items'], { ...nodeFields, items: 'nodes', title: 'string', itemWidth: 'number', gap: 'number' }, CONTAINER_CHILDREN_ALIASES),
   'image-group': schema(['items'], { ...nodeFields, items: 'array', title: 'string' }, {}, { nested: { items: imageGroupItemSchema } }),
   editor: schema(['id', 'value'], { ...nodeFields, id: 'string', value: 'string', label: 'string', placeholder: 'string', rows: 'number' }),
   'entity-card': schema(['name'], {
     ...nodeFields, name: 'string', image: 'string', imageAlt: 'string', description: 'string', metadata: 'array', href: 'string', sourceLabel: 'string', actions: 'array',
-  }, {}, { nested: { metadata: entityMetadataSchema, actions: entityActionSchema } }),
+  }, { title: 'name', desc: 'description' }, { nested: { metadata: entityMetadataSchema, actions: entityActionSchema } }),
   // Social post previews: drafts reviewed before publishing. `tweets`/`thread`
   // are what models call the post list; `content`/`body` the LinkedIn text.
   'x-post': schema(['author', 'posts'], {
@@ -393,7 +437,7 @@ const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
   }, { content: 'text', body: 'text', media: 'images', user: 'author' }, { nested: { author: socialAuthorSchema }, enums: { device: LINKEDIN_DEVICES } }),
   popover: schema(['label', 'content'], {
     ...nodeFields, label: 'string', content: 'string', trigger: 'string', placement: 'string',
-  }, {}, { enums: { trigger: POPOVER_TRIGGERS, placement: POPOVER_PLACEMENTS } }),
+  }, { title: 'label', text: 'content' }, { enums: { trigger: POPOVER_TRIGGERS, placement: POPOVER_PLACEMENTS } }),
   // Both sides are required: a "compare" with one side is a single image, and
   // dropping the pair silently would leave a half-labelled figure.
   // A decision list: options carry a cost, so the reader can choose instead of
@@ -411,7 +455,7 @@ const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
     answer: 'unknown',
     explanation: 'string',
     numericValues: 'object',
-  }, {}, { nested: { items: choiceItemSchema }, enums: { mode: CHOICE_MODES } }),
+  }, { options: 'items' }, { nested: { items: choiceItemSchema }, enums: { mode: CHOICE_MODES } }),
   compare: schema(['before', 'after'], {
     ...nodeFields,
     title: 'string',
@@ -419,7 +463,7 @@ const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
     after: 'object',
     mode: 'string',
     height: 'number',
-  }, {}, {
+  }, { left: 'before', right: 'after' }, {
     nested: { before: comparePanelSchema, after: comparePanelSchema },
     enums: { mode: COMPARE_MODES },
   }),
@@ -427,6 +471,7 @@ const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
     ...nodeFields,
     id: 'string',
     kind: 'string',
+    labels: 'array',
     data: 'array',
     series: 'array',
     horizontal: 'boolean',
@@ -444,9 +489,9 @@ const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
     enums: { kind: CHART_KINDS },
     validator: { name: 'chart-renderability' },
   }),
-  checkbox: schema(['label'], { ...nodeFields, label: 'string', checked: 'boolean', action: 'string', group: 'string' }),
-  code: schema(['code'], { ...nodeFields, lang: 'string', code: 'string' }, { content: 'code', text: 'code' }),
-  col: schema(['items'], { ...nodeFields, items: 'nodes', gap: 'number', width: 'number' }),
+  checkbox: schema(['label'], { ...nodeFields, label: 'string', checked: 'boolean', action: 'string', group: 'string' }, LABEL_TEXT_TITLE_ALIASES),
+  code: schema(['code'], { ...nodeFields, lang: 'string', code: 'string' }, { content: 'code', text: 'code', language: 'lang' }),
+  col: schema(['items'], { ...nodeFields, items: 'nodes', gap: 'number', width: 'number' }, CONTAINER_CHILDREN_ALIASES),
   copy: schema(['text'], { ...nodeFields, label: 'string', text: 'string', expandable: 'boolean', previewLines: 'number' }, { content: 'text', code: 'text', value: 'text' }),
   diagram: schema(['nodes'], { ...nodeFields, id: 'string', kind: 'string', variant: 'string', title: 'string', nodes: 'array', edges: 'array', zones: 'array', theme: 'object' }, {}, {
     nested: { nodes: diagramNodeSchema, edges: diagramEdgeSchema, zones: diagramZoneSchema, theme: diagramThemeSchema },
@@ -458,20 +503,21 @@ const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
   // `title`/`text` are what models reach for on a labeled separator; adopt
   // them as aliases so the whole node (and fence) never drops for it.
   divider: schema([], { ...nodeFields, label: 'string' }, { title: 'label', text: 'label' }),
-  echart: schema([], { ...nodeFields, id: 'string', title: 'string', height: 'number', preset: 'string', data: 'array', series: 'array', links: 'array', palette: 'array', filter: 'string', option: 'object' }, {}, {
+  echart: schema([], { ...nodeFields, id: 'string', title: 'string', height: 'number', preset: 'string', labels: 'array', data: 'array', series: 'array', links: 'array', palette: 'array', filter: 'string', option: 'object' }, {}, {
     // `links` alone is valid: the sankey/graph presets are edge-driven.
     oneOfRequired: [['option', 'data', 'series', 'links']],
+    nested: { data: chartDatumSchema, series: chartSeriesSchema, links: echartLinkSchema },
     enums: { preset: ECHART_PRESETS },
   }),
   'file-tree': schema(['items'], { ...nodeFields, items: 'array' }, { nodes: 'items' }, { nested: { items: fileTreeNodeSchema } }),
-  grid: schema(['items'], { ...nodeFields, cols: 'number', items: 'nodes' }, { columns: 'cols' }),
+  grid: schema(['items'], { ...nodeFields, cols: 'number', items: 'nodes' }, { columns: 'cols', ...CONTAINER_CHILDREN_ALIASES }),
   // Figure primitives (v12). `blocks` exists so models stop hand-writing SVG
   // coordinates for block diagrams; `icon` gives them the bundled glyph set
   // instead of reaching for emoji. Both accept the field names models guess
   // (`items`/`data` for rows, `icon` for name) so a near-miss never takes the
   // whole fence down.
   blocks: schema(['rows'], { ...nodeFields, rows: 'array', columns: 'number', caption: 'string', title: 'string' }, { items: 'rows', data: 'rows' }, { nested: { rows: blocksRowSchema } }),
-  icon: schema(['name'], { ...nodeFields, name: 'string', label: 'string', tone: 'string', size: 'number', tile: 'boolean' }, { icon: 'name' }, { enums: { tone: ICON_TONES } }),
+  icon: schema(['name'], { ...nodeFields, name: 'string', label: 'string', tone: 'string', size: 'number', tile: 'boolean' }, { icon: 'name' }, { enums: { tone: ICON_TONES }, valueAliases: { tone: INFO_TONE_ALIASES } }),
   image: schema(['src'], { ...nodeFields, src: 'string', alt: 'string', caption: 'string' }, { url: 'src', link: 'src' }),
   qrcode: schema(['content'], {
     ...nodeFields, content: 'string', size: 'number', caption: 'string', alt: 'string', scan: 'object',
@@ -480,21 +526,21 @@ const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
   'date-picker': schema([], { ...nodeFields, label: 'string', mode: 'string', value: 'string', min: 'string', max: 'string', id: 'string' }, {}, { enums: { mode: DATE_PICKER_MODES } }),
   json: schema(['value'], { ...nodeFields, value: 'unknown' }),
   keyvalue: schema(['pairs'], { ...nodeFields, pairs: 'array' }, { items: 'pairs', rows: 'pairs', entries: 'pairs' }, { nested: { pairs: keyValueRecordSchema } }),
-  link: schema(['label'], { ...nodeFields, label: 'string', href: 'string' }),
+  link: schema(['label'], { ...nodeFields, label: 'string', href: 'string' }, { ...LABEL_TEXT_TITLE_ALIASES, url: 'href' }),
   list: schema(['items'], { ...nodeFields, items: 'array', filter: 'string' }),
-  map: schema(['locations'], { ...nodeFields, id: 'string', title: 'string', locations: 'array', routes: 'array', selected: 'string', center: 'array', zoom: 'number', height: 'number' }, {}, { nested: { locations: recordSchema(['id', 'label', 'coordinates'], { id: 'string', label: 'string', coordinates: 'array', description: 'string' }), routes: recordSchema(['id', 'label', 'coordinates'], { id: 'string', label: 'string', coordinates: 'array' }) } }),
+  map: schema(['locations'], { ...nodeFields, id: 'string', title: 'string', locations: 'array', routes: 'array', selected: 'string', center: 'array', zoom: 'number', height: 'number' }, {}, { nested: { locations: recordSchema(['id', 'label', 'coordinates'], { id: 'string', label: 'string', coordinates: 'array', description: 'string' }, {}, {}, { name: 'label' }), routes: recordSchema(['id', 'label', 'coordinates'], { id: 'string', label: 'string', coordinates: 'array' }) } }),
   mermaid: schema(['code'], { ...nodeFields, code: 'string' }, { content: 'code', text: 'code' }),
   svg: schema(['code'], { ...nodeFields, code: 'string', title: 'string', height: 'number' }, { content: 'code', text: 'code' }),
   // `file` is the preferred form: a flat `.html`/`.htm` name served from the plugin's visual directory.
   visual: schema([], { ...nodeFields, html: 'string', file: 'string', src: 'string', title: 'string', id: 'string', actions: 'array' }, { allowedActions: 'actions' }, { oneOfRequired: [['html', 'file', 'src']] }),
   plot: schema(['series'], { ...nodeFields, series: 'array', xMin: 'number', xMax: 'number', yMin: 'number', yMax: 'number', title: 'string' }, {}, { nested: { series: plotSeriesSchema } }),
-  progress: schema(['value'], { ...nodeFields, value: 'unknown', label: 'string', valueLabel: 'string', variant: 'string', target: 'number' }, {}, { enums: { variant: PROGRESS_VARIANTS } }),
+  progress: schema(['value'], { ...nodeFields, value: 'unknown', label: 'string', valueLabel: 'string', variant: 'string', target: 'number' }, { percent: 'value' }, { enums: { variant: PROGRESS_VARIANTS }, scalarCoercions: { value: 'numeric-string-to-number' } }),
   // `items` joins the §175 aliases: it is the field name models reach for when
   // they enumerate a component's choices, and without it the node (and with it
   // the whole fence) is dropped.
   quiz: schema(['question', 'options'], { ...nodeFields, question: 'string', options: 'array', explanation: 'string', id: 'string', action: 'string' }, { title: 'question', text: 'question', choices: 'options', items: 'options' }),
   radio: schema(['options'], { ...nodeFields, label: 'string', options: 'array', selected: 'number', action: 'string', group: 'string', answer: 'unknown', explanation: 'string', numericValues: 'object' }, { items: 'options' }),
-  row: schema(['items'], { ...nodeFields, items: 'nodes', wrap: 'boolean', spacer: 'boolean', justify: 'string' }, {}, { enums: { justify: ROW_JUSTIFY } }),
+  row: schema(['items'], { ...nodeFields, items: 'nodes', wrap: 'boolean', spacer: 'boolean', justify: 'string' }, CONTAINER_CHILDREN_ALIASES, { enums: { justify: ROW_JUSTIFY } }),
   gantt: schema(['rows'], { ...scheduleFields, now: 'string', nowLabel: 'string' }, {}, {
     nested: { axis: clockRangeSchema, rows: ganttRowSchema },
   }),
@@ -503,8 +549,8 @@ const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
     enums: { view: SCHEDULE_VIEWS },
   }),
   scene3d: schema(['meshes'], { ...nodeFields, title: 'string', meshes: 'array', ambient: 'number', background: 'string' }, {}, { nested: { meshes: sceneMeshSchema } }),
-  select: schema(['options'], { ...nodeFields, label: 'string', options: 'array', action: 'string', selected: 'number', id: 'string' }, { items: 'options' }),
-  'segmented-control': schema(['options'], { ...nodeFields, label: 'string', options: 'array', value: 'string', id: 'string', action: 'string', numericValues: 'object' }),
+  select: schema(['options'], { ...nodeFields, label: 'string', options: 'array', action: 'string', selected: 'number', id: 'string' }, { items: 'options', value: 'selected' }),
+  'segmented-control': schema(['options'], { ...nodeFields, label: 'string', options: 'array', value: 'string', id: 'string', action: 'string', numericValues: 'object' }, { items: 'options' }),
   slider: schema([], { ...nodeFields, label: 'string', min: 'number', max: 'number', step: 'number', value: 'number', action: 'string', id: 'string' }),
   spacer: schema([], nodeFields),
   hero: schema(['title'], {
@@ -516,16 +562,16 @@ const RAW_COMPONENT_SCHEMAS: Readonly<Record<string, ComponentSchema>> = {
     delta: 'string',
     spark: 'array',
     tone: 'string',
-  }, {}, { enums: { tone: HERO_TONES } }),
-  stat: schema(['label', 'value'], { ...nodeFields, label: 'string', value: 'string', delta: 'string', spark: 'array', size: 'string' }, {}, { enums: { size: STAT_SIZES } }),
+  }, {}, { enums: { tone: HERO_TONES }, valueAliases: { tone: ACCENT_TONE_ALIASES }, scalarCoercions: { value: 'number-to-string' } }),
+  stat: schema(['label', 'value'], { ...nodeFields, label: 'string', value: 'string', delta: 'string', spark: 'array', size: 'string' }, { title: 'label', name: 'label' }, { enums: { size: STAT_SIZES }, scalarCoercions: { value: 'number-to-string' } }),
   steps: schema(['steps'], { ...nodeFields, steps: 'array', current: 'number' }, { items: 'steps' }, { nested: { steps: stepsRecordSchema } }),
   submit: schema(['label'], { ...nodeFields, label: 'string', action: 'string', resetAction: 'string', groups: 'array' }),
-  switch: schema(['label'], { ...nodeFields, label: 'string', checked: 'boolean', action: 'string', id: 'string' }),
+  switch: schema(['label'], { ...nodeFields, label: 'string', checked: 'boolean', action: 'string', id: 'string' }, LABEL_TEXT_TITLE_ALIASES),
   table: schema(['columns', 'rows'], { ...nodeFields, id: 'string', columns: 'array', rows: 'array', types: 'array', total: 'boolean', details: 'array', filter: 'string', filterColumn: 'number', selectColumn: 'number', sortField: 'string', export: 'boolean', wrap: 'boolean' }, { headers: 'columns', data: 'rows', items: 'rows' }),
-  tabs: schema(['tabs'], { ...nodeFields, tabs: 'array' }, {}, { nested: { tabs: tabHolderSchema } }),
-  text: schema(['content'], { ...nodeFields, content: 'string', size: 'string', center: 'boolean', align: 'string', tone: 'string', mono: 'boolean' }, { text: 'content' }, { enums: { size: TEXT_SIZES, align: TEXT_ALIGNS, tone: TEXT_TONES } }),
+  tabs: schema(['tabs'], { ...nodeFields, tabs: 'array' }, { items: 'tabs', panels: 'tabs' }, { nested: { tabs: tabHolderSchema } }),
+  text: schema(['content'], { ...nodeFields, content: 'string', size: 'string', center: 'boolean', align: 'string', tone: 'string', mono: 'boolean' }, { text: 'content', value: 'content' }, { enums: { size: TEXT_SIZES, align: TEXT_ALIGNS, tone: TEXT_TONES }, valueAliases: { tone: INFO_TONE_ALIASES } }),
   textarea: schema([], { ...nodeFields, label: 'string', placeholder: 'string', rows: 'number', value: 'string', action: 'string', id: 'string' }),
-  timeline: schema(['items'], { ...nodeFields, items: 'array' }, {}, { nested: { items: timelineRecordSchema } }),
+  timeline: schema(['items'], { ...nodeFields, items: 'array' }, { events: 'items', steps: 'items' }, { nested: { items: timelineRecordSchema } }),
   video: schema(['src'], { ...nodeFields, src: 'string', alt: 'string', poster: 'string', loop: 'boolean', muted: 'boolean', aspectRatio: 'string' }, { url: 'src', link: 'src' }, { enums: { aspectRatio: MEDIA_ASPECT_RATIOS } }),
 } as const
 
