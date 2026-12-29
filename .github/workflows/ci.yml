@@ -202,6 +202,11 @@ jobs:
         env:
           BROWSER_BIN: google-chrome
 
+      - name: Check Mermaid edge label themes in real browser
+        run: node scripts/check-mermaid-edge-label-browser.mjs
+        env:
+          BROWSER_BIN: google-chrome
+
       - name: Check native interaction state in real browser
         run: node scripts/check-interaction-state-browser.mjs
         env:
@@ -223,6 +228,7 @@ jobs:
             .e2e-artifacts/blocks-theme/
             .e2e-artifacts/interaction-state/
             .e2e-artifacts/steps-marker/
+            .e2e-artifacts/mermaid-edge-label/
           if-no-files-found: ignore
 
   windows-pack:
