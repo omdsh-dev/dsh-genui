@@ -65,11 +65,11 @@ function stripIndentCols(line: string, maxCols: number, startCol = 0): string {
 }
 
 /** Strip leading CommonMark blockquote markers (`>` with 0–3 leading spaces and optional trailing space). */
-function stripBlockquotes(line: string): { depth: number; rest: string; col: number } {
+function stripBlockquotes(line: string, limit = Infinity): { depth: number; rest: string; col: number } {
   let rest = line
   let depth = 0
   let col = 0
-  while (true) {
+  while (depth < limit) {
     const indent = leadingIndent(rest, col)
     if (indent.cols > 3 || rest.charCodeAt(indent.index) !== 62 /* '>' */) break
     depth += 1
@@ -198,6 +198,18 @@ function matchListMarker(line: string, startCol: number, inParagraph: boolean): 
   }
 }
 
+/** Raw HTML blocks consume their own lines, including apparent code fences. */
+function htmlBlockEnd(line: string): RegExp | undefined {
+  if (!/^ {0,3}</.test(line)) return undefined
+  const start = line.trimStart()
+  if (start.startsWith('<!--')) return /-->/
+  if (start.startsWith('<?')) return /\?>/
+  if (start.startsWith('<![CDATA[')) return /\]\]>/
+  if (/^<![a-z]/i.test(start)) return />/
+  if (/^<(?:pre|script|style|textarea)(?:[ \t>]|$)/i.test(start)) return /<\/(?:pre|script|style|textarea)>/i
+  return undefined
+}
+
 interface OpenFence {
   readonly markerChar: '`' | '~'
   readonly markerLen: number
@@ -229,6 +241,7 @@ export function sourceFencesOf(markdown: string): SourceFence[] {
   const fences: SourceFence[] = []
   let openFence: OpenFence | null = null
   let openIndented: OpenIndented | null = null
+  let html: { end: RegExp; quoteDepth: number; listIndent: number } | undefined
   let inParagraph = false
   let prevQuoteDepth = 0
   let listIndents: number[] = []
@@ -270,7 +283,16 @@ export function sourceFencesOf(markdown: string): SourceFence[] {
     const rawLine = markdown.slice(pos, lineEnd)
     pos = hasNewline ? nl + 1 : len
 
-    const { depth: quoteDepth, rest: afterQuote, col: quoteCol } = stripBlockquotes(rawLine)
+    // Inside a literal block only the opening container's markers are syntax.
+    // An extra ">" in a code sample must never turn into a closing fence.
+    const { depth: quoteDepth, rest: afterQuote, col: quoteCol } = stripBlockquotes(rawLine, openFence?.quoteDepth ?? html?.quoteDepth)
+    if (html !== undefined) {
+      if (quoteDepth === html.quoteDepth && (isBlank(afterQuote) || leadingIndent(afterQuote, quoteCol).cols >= html.listIndent)) {
+        if (html.end.test(afterQuote)) html = undefined
+        continue
+      }
+      html = undefined
+    }
 
     // 1. Continue or close an open fenced code block.
     if (openFence !== null) {
@@ -367,6 +389,13 @@ export function sourceFencesOf(markdown: string): SourceFence[] {
       if (line.length === 0) break
     }
     if (isBlank(line)) {
+      inParagraph = false
+      continue
+    }
+
+    const end = htmlBlockEnd(line)
+    if (end !== undefined) {
+      if (!end.test(line)) html = { end, quoteDepth, listIndent: activeListIndent }
       inParagraph = false
       continue
     }

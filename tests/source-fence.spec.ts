@@ -219,6 +219,11 @@ describe('sourceFencesOf CommonMark edge cases & mdast differential parity', () 
       'Paragraph without blank\n    not indented code\n\n```js\nok()\n```',
       '```dsh-ui>\n{"items":[]}\n```',
       '```ts\n```',
+      '<!--\n~~~js\nexample()\n~~~\n-->\n\n~~~dsh-ui\n{}\n~~~',
+      '<pre>\n~~~js\nexample()\n~~~\n</pre>\n\n~~~dsh-ui\n{}\n~~~',
+      '> <!--\n> ~~~js\n> -->\n\n~~~dsh-ui\n{}\n~~~',
+      '~~~md\n> ~~~\n~~~\n\n~~~dsh-ui\n{}\n~~~',
+      '> ~~~md\n> > ~~~\n> ~~~\n\n~~~dsh-ui\n{}\n~~~',
       '~~~foo`bar\nok\n~~~',
     ]
     for (const sample of samples) {
