@@ -17,6 +17,7 @@ function validState(value: unknown): boolean {
   if (value.fields !== undefined && (!isRecord(value.fields) || !Object.values(value.fields).every(item => typeof item === 'string'))) return false
   if (value.visualStates !== undefined && (!isRecord(value.visualStates) || !Object.values(value.visualStates).every(item => typeof item === 'string'))) return false
   if (value.quizAnswers !== undefined && (!isRecord(value.quizAnswers) || !Object.values(value.quizAnswers).every(item => typeof item === 'number' && Number.isSafeInteger(item) && item >= 0))) return false
+  if (value.quizVersions !== undefined && (!isRecord(value.quizVersions) || !Object.values(value.quizVersions).every(item => typeof item === 'string'))) return false
   return true
 }
 

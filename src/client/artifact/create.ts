@@ -4,6 +4,7 @@ import type { BlockInteractionState } from '../interaction-store.ts'
 import { resolveVisualState, restoreVisualStates, SENSITIVE_VISUAL_KEY, visualSource, visualStateSlot } from '../blocks/visual-state.ts'
 import { resolveComputedVisibility } from '../computed-visibility.ts'
 import { walkGenuiNodes } from '../walk-spec.ts'
+import { currentQuizAnswer, quizVersion } from '../quiz-state.ts'
 import type { GenuiNode, GenuiSpec } from '../spec.ts'
 import { GenuiExportError, GENUI_ARTIFACT_FORMAT, GENUI_ARTIFACT_VERSION, type CreateGenuiArtifactOptions, type GenuiArtifactTheme, type GenuiArtifactV1 } from './types.ts'
 
@@ -20,6 +21,7 @@ function safeState(spec: GenuiSpec, state: BlockInteractionState | undefined, se
   const visibleFields = visible(fields)
   const visualStates: Record<string, string> = {}
   const quizAnswers: Record<string, number> = Object.create(null)
+  const quizVersions: Record<string, string> = Object.create(null)
   if (state.visualStates || state.quizAnswers) {
     const visuals = restoreVisualStates(state.visualStates)
     const stable = Boolean(spec.stateId?.trim())
@@ -34,9 +36,10 @@ function safeState(spec: GenuiSpec, state: BlockInteractionState | undefined, se
       }
       if (node.type === 'quiz') {
         const key = node.id ?? path
-        const index = state.quizAnswers?.[key]
-        if (!hiddenKeys.has(key) && index !== undefined && Number.isSafeInteger(index) && index >= 0 && index < node.options.length) {
+        const index = currentQuizAnswer(state, key, node)
+        if (!hiddenKeys.has(key) && index !== undefined) {
           quizAnswers[key] = index
+          quizVersions[key] = quizVersion(node)
         }
       }
     })
@@ -47,7 +50,7 @@ function safeState(spec: GenuiSpec, state: BlockInteractionState | undefined, se
     ...(state.locked === undefined ? {} : { locked: state.locked }),
     ...(Object.keys(visibleFields).length === 0 ? {} : { fields: visibleFields }),
     ...(Object.keys(visualStates).length === 0 ? {} : { visualStates }),
-    ...(Object.keys(quizAnswers).length === 0 ? {} : { quizAnswers }),
+    ...(Object.keys(quizAnswers).length === 0 ? {} : { quizAnswers, quizVersions }),
   }
 }
 

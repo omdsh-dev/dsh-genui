@@ -37,6 +37,8 @@ export interface BlockInteractionState {
   visualStates?: Record<string, string>
   /** quiz key → chosen option index. */
   quizAnswers?: Record<string, number>
+  /** Identity of each answered question, including the order of its choices. */
+  quizVersions?: Record<string, string>
   /** Latest sanitized data-point or table-row selection for refine / continue drafts (never part of form submit). */
   viewFocus?: ViewFocusContext
 }

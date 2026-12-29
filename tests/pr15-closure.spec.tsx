@@ -321,6 +321,37 @@ describe('PR-15 Workstream 3: Quiz persistence, FileTree host navigation, Social
     expect(createGenuiArtifact(spec, { fields: { mode: 'show' }, quizAnswers: { q: 5, removed: 0 } }).state?.quizAnswers).toBeUndefined()
   })
 
+  it('invalidates only changed questions when a stable card is edited, reopened, or settles', () => {
+    const key = 's:session:lesson'
+    const first = { type: 'quiz' as const, id: 'sum', question: '1+1?', options: [{ label: 'Two', correct: true }, { label: 'Three' }] }
+    const next = { ...first, options: [...first.options].reverse() }
+    const same = { type: 'quiz' as const, id: 'other', question: 'Capital?', options: [{ label: 'Tokyo', correct: true }, { label: 'Kyoto' }] }
+    const initial = { stateId: 'lesson', items: [first, same] }
+    const reordered = { ...initial, items: [next, same] }
+    const a = render(<GenuiBlock spec={initial} stateKey={key} />)
+    fireEvent.click(a.getByText('Two'))
+    fireEvent.click(a.getByText('Tokyo'))
+    a.unmount()
+    const saved = loadBlockState(key)!
+    expect(createGenuiArtifact(reordered, saved).state?.quizAnswers).toEqual({ other: 0 })
+
+    const snapshot = vi.fn()
+    const b = render(<GenuiBlock spec={reordered} stateKey={key} onStateSnapshot={snapshot} />)
+    expect(snapshot.mock.lastCall?.[0].quizAnswers).toEqual({ other: 0 })
+    fireEvent.click(b.getByText('Two'))
+    expect(snapshot.mock.lastCall?.[0].quizAnswers).toEqual({ sum: 1, other: 0 })
+    const replaced = { ...initial, items: [{ ...next, question: 'New?' }, same] }
+    b.rerender(<GenuiBlock spec={replaced} stateKey={key} onStateSnapshot={snapshot} />)
+    expect(snapshot.mock.lastCall?.[0].quizAnswers).toEqual({ other: 0 })
+    b.unmount()
+
+    saveBlockState(key, saved)
+    const c = render(<GenuiBlock spec={reordered} />)
+    c.rerender(<GenuiBlock spec={reordered} stateKey={key} />)
+    c.unmount()
+    expect(loadBlockState(key)?.quizAnswers).toEqual({ other: 0 })
+  })
+
   it('restores untouched quiz answers and view focus while keeping streaming edits', () => {
     const spec: GenuiSpec = { items: [
       { type: 'quiz', id: 'q1', question: 'A?', options: [{ label: 'A1', correct: true }, { label: 'A2' }] },

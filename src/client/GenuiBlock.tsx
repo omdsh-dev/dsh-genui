@@ -25,7 +25,8 @@ import { collectNodeKeys } from './conditions.ts'
 import { collectPlotParams, normalizePlotParamValue, type PlotParamDescriptor } from './plot-params.ts'
 import { isTableGroupHeaderRow, tableRowsForDetails } from './table-details.ts'
 import { normalizeSlider } from './slider.ts'
-import type { GenuiNode, GenuiSpec, GenuiSlider } from './spec.ts'
+import type { GenuiNode, GenuiQuiz, GenuiSpec, GenuiSlider } from './spec.ts'
+import { quizSnapshot, restoreQuizAnswers } from './quiz-state.ts'
 import { compileSubmissionRegistry, type SubmissionRegistry } from './submission-registry.ts'
 import { hasDynamicSubmissionLabels, resolveComputedSpec } from './computed.ts'
 import { resolveComputedVisibility } from './computed-visibility.ts'
@@ -172,11 +173,6 @@ function pruneVisualStates(rawVisualStates: Record<string, string>, fieldKinds: 
   return Object.fromEntries(Object.entries(rawVisualStates).filter(([slot]) => fieldKinds.visualSlots.has(slot)))
 }
 
-function restoreQuizAnswers(raw: Record<string, number> | undefined): Record<string, number> {
-  if (!raw || typeof raw !== 'object') return {}
-  return Object.fromEntries(Object.entries(raw).filter(([, idx]) => Number.isSafeInteger(idx) && idx >= 0))
-}
-
 /** Stateful implementation. Streaming state adopts its first durable key
  * when the reply settles; switching an existing durable key starts fresh. */
 function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true, initialState, onStateChange, onStateSnapshot, streaming = false, truncated = false }: GenuiBlockProps) {
@@ -213,7 +209,6 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
   const [storedAnswers, setAnswers] = useState<Record<string, string>>(persisted?.answers ?? {})
   const [storedMultiAnswers, setMultiAnswers] = useState<Record<string, string[]>>(persisted?.multiAnswers ?? {})
   const [storedVisualStates, setStoredVisualStates] = useState(() => restoreVisualStates(persisted?.visualStates))
-  const [storedQuizAnswers, setStoredQuizAnswers] = useState(() => restoreQuizAnswers(persisted?.quizAnswers))
   const stableVisualSlot = typeof spec.stateId === 'string' && spec.stateId.trim() !== ''
   const [storedViewFocus, setStoredViewFocus] = useState<ViewFocusContext | null>(() => persisted?.viewFocus ?? null)
   const fieldKinds = useMemo(() => {
@@ -222,6 +217,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     const declared = new Set<string>()
     const allNodeIds = new Set<string>()
     const visualSlots = new Set<string>()
+    const quizzes = new Map<string, GenuiQuiz>()
     const visualIdsBySlot = new Map<string, string>()
     const fieldOptions = new Map<string, Set<string>>()
     const sliders = new Map<string, GenuiSlider>()
@@ -230,6 +226,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     const optionDefaults = new Map<string, string>()
     const datePickers = new Map<string, { mode: 'single' | 'range'; min?: string; max?: string }>()
     walkGenuiNodes(spec, (node, path) => {
+      if (node.type === 'quiz') quizzes.set(node.id ?? path, node)
       if ('id' in node && typeof node.id === 'string' && node.id.trim() !== '') allNodeIds.add(node.id)
       if ((node.type === 'input' || node.type === 'textarea' || node.type === 'editor' || node.type === 'select' || node.type === 'slider' || node.type === 'switch' || node.type === 'map' || node.type === 'date-picker' || node.type === 'segmented-control' || node.type === 'diagram' || node.type === 'echart' || node.type === 'chart' || node.type === 'table') && node.id !== undefined) declared.add(node.id)
       if (node.type === 'plot') {
@@ -308,7 +305,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       if (node.inputType === 'number') numeric.add(node.id)
       if (node.inputType === 'password') secret.add(node.id)
     })
-    return { numeric, secret, declared, allNodeIds, visualSlots, visualIdsBySlot, fieldOptions, datePickers, optionDefaults, sliders, plotParams, unavailable }
+    return { numeric, secret, declared, allNodeIds, quizzes, visualSlots, visualIdsBySlot, fieldOptions, datePickers, optionDefaults, sliders, plotParams, unavailable }
   }, [spec, stableVisualSlot])
   const secretFields = fieldKinds.secret
   // 计算使用最近的有效数字。可编辑草稿保留原文，提交与续聊只接受有效值。
@@ -457,10 +454,21 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     touchedRef.current.visualStates.add(slot)
     setStoredVisualStates(prev => (prev[slot] === serialized ? prev : { ...prev, [slot]: serialized }))
   }, [fieldKinds])
+  const { quizzes } = fieldKinds
+  const [quizState, setQuizState] = useState(() => quizSnapshot(restoreQuizAnswers(persisted, quizzes), quizzes))
+  const storedQuizAnswers = useMemo(() => restoreQuizAnswers(quizState, quizzes), [quizState, quizzes])
+  const editQuiz = useCallback((update: (prev: Record<string, number>) => Record<string, number>) => {
+    setQuizState(prev => {
+      const answers = restoreQuizAnswers(prev, quizzes)
+      const next = update(answers)
+      return next === answers ? prev : quizSnapshot(next, quizzes)
+    })
+  }, [quizzes])
   const setQuizAnswer = useCallback((key: string, index: number | null) => {
+    if (!quizzes.has(key)) return
     dirtyRef.current = true
     touchedRef.current.quizAnswers.add(key)
-    setStoredQuizAnswers(prev => {
+    editQuiz(prev => {
       if (index === null) {
         if (!Object.hasOwn(prev, key)) return prev
         const next = { ...prev }
@@ -470,12 +478,12 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       if (prev[key] === index) return prev
       return { ...prev, [key]: index }
     })
-  }, [])
+  }, [editQuiz, quizzes])
   const clearQuizAnswers = useCallback((keys?: readonly string[]) => {
     dirtyRef.current = true
     if (keys === undefined) touchedRef.current.resetQuizAnswers = true
     else for (const key of keys) touchedRef.current.quizAnswers.add(key)
-    setStoredQuizAnswers(prev => {
+    editQuiz(prev => {
       if (keys === undefined) return Object.keys(prev).length === 0 ? prev : {}
       let changed = false
       const next = { ...prev }
@@ -487,7 +495,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       }
       return changed ? next : prev
     })
-  }, [])
+  }, [editQuiz])
   const viewFocus = useMemo<ViewFocusContext | null>(() => {
     if (storedViewFocus === null) return null
     if (storedViewFocus.label.trim() === '') return null
@@ -537,10 +545,10 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       locked,
       ...(Object.keys(safeFields).length > 0 ? { fields: safeFields } : {}),
       ...(Object.keys(visualStates).length > 0 ? { visualStates } : {}),
-      ...(Object.keys(storedQuizAnswers).length > 0 ? { quizAnswers: storedQuizAnswers } : {}),
+      ...quizSnapshot(storedQuizAnswers, quizzes),
       ...(viewFocus !== null ? { viewFocus } : {}),
     }
-  }, [answers, multiAnswers, locked, fields, secretFields, visualStates, storedQuizAnswers, viewFocus])
+  }, [answers, multiAnswers, locked, fields, secretFields, visualStates, storedQuizAnswers, quizzes, viewFocus])
   useEffect(() => {
     if (!onStateSnapshot) return
     // Exported JSON/HTML must reopen with the exact visible edit in progress.
@@ -560,14 +568,15 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
           return visId === undefined || !hiddenKeys.has(visId)
         }),
       )
-    const { visualStates: _droppedVisuals, quizAnswers, ...restState } = shareableState
+    const { visualStates: _droppedVisuals, quizAnswers, quizVersions, ...restState } = shareableState
     const visibleQuizzes = quizAnswers && visible(quizAnswers)
     onStateSnapshot({
       ...restState, answers: visible(shareableState.answers),
       ...(shareableState.multiAnswers && { multiAnswers: visible(shareableState.multiAnswers) }),
       ...(shareableState.fields && { fields: visible(shareableState.fields) }),
       ...(visibleVisuals && Object.keys(visibleVisuals).length > 0 ? { visualStates: visibleVisuals } : {}),
-      ...(visibleQuizzes && Object.keys(visibleQuizzes).length > 0 ? { quizAnswers: visibleQuizzes } : {}),
+      ...(visibleQuizzes && quizVersions && Object.keys(visibleQuizzes).length > 0
+        ? { quizAnswers: visibleQuizzes, quizVersions: visible(quizVersions) } : {}),
     })
   }, [shareableState, hiddenKeys, fieldKinds, onStateSnapshot])
   const durableState = shareableState
@@ -670,11 +679,12 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     }
     const prunedVisualStates = pruneVisualStates(mergedRawVisualStates, ctx.fieldKinds)
 
-    const priorQuiz = touched.resetQuizAnswers ? {} : restoreQuizAnswers(restored.quizAnswers)
+    const priorQuiz = touched.resetQuizAnswers ? {} : restoreQuizAnswers(restored, ctx.fieldKinds.quizzes)
     for (const key of touched.quizAnswers) delete priorQuiz[key]
     const mergedQuiz = { ...priorQuiz, ...ctx.storedQuizAnswers }
     const mergedFocus = touched.viewFocus ? ctx.storedViewFocus : restored.viewFocus ?? null
-    setStoredQuizAnswers(mergedQuiz)
+    const mergedQuizState = quizSnapshot(mergedQuiz, ctx.fieldKinds.quizzes)
+    setQuizState(mergedQuizState)
     setStoredViewFocus(mergedFocus)
     const mergedLocked = touched.locked ? ctx.locked : restored.locked === true
 
@@ -689,7 +699,7 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
       ...(Object.keys(prunedMultiAnswers).length > 0 ? { multiAnswers: prunedMultiAnswers } : {}),
       locked: mergedLocked,
       ...(Object.keys(prunedFields).length > 0 ? { fields: prunedFields } : {}),
-      ...(Object.keys(mergedQuiz).length > 0 ? { quizAnswers: mergedQuiz } : {}),
+      ...mergedQuizState,
       ...(mergedFocus !== null ? { viewFocus: mergedFocus } : {}),
       ...(Object.keys(prunedVisualStates).length > 0 ? { visualStates: prunedVisualStates } : {}),
     }
