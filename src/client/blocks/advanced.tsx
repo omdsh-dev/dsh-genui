@@ -16,6 +16,7 @@ import { exportSvgElementAsPng, exportSvgElementAsSvg } from './chart-export.ts'
 import { QuizSummaryContext } from '../quiz-summary-context.ts'
 import { GENUI_LIMITS } from '../genui-runtime/index.ts'
 import { renderMermaid } from '../mermaid-lazy.ts'
+import { subscribeGenuiBaseUrl } from '../base-url.ts'
 import { TabStrip } from '../TabStrip.tsx'
 import { PlotBlock } from '../PlotBlock.tsx'
 import { renderNode } from './render-node.tsx'
@@ -336,6 +337,8 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
     let alive = true
     let visible = typeof IntersectionObserver === 'undefined'
     let finished = false
+    let failed = false
+    let baseRevision = 0
     let controller: AbortController | undefined
     setState({ status: 'loading' })
     // 新源码会卸载整棵 ready 子树；先收起弹层并把焦点留在稳定的容器上，
@@ -348,6 +351,8 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
       const target = ref.current
       if (target === null || !alive || !visible || finished || controller !== undefined) return
       const current = new AbortController()
+      const revision = baseRevision
+      failed = false
       controller = current
       void (async () => {
         try {
@@ -359,6 +364,12 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
           }
         } catch {
           if (alive && !current.signal.aborted) {
+            if (revision !== baseRevision) {
+              controller = undefined
+              start()
+              return
+            }
+            failed = true
             finished = true
             track('mermaid.failed')
             setState({ status: 'error' })
@@ -420,10 +431,21 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
     document.head.addEventListener('load', onTheme, true)
     const scheme = window.matchMedia?.('(prefers-color-scheme: dark)')
     scheme?.addEventListener('change', onTheme)
+    const unbindBase = subscribeGenuiBaseUrl(() => {
+      baseRevision++
+      if (!failed) return
+      // A fast root-path 404 may finish before the host's prefix arrives.
+      finished = false
+      failed = false
+      controller = undefined
+      setState({ status: 'loading' })
+      start()
+    })
     onTheme()
     start()
     return () => {
       alive = false
+      unbindBase()
       controller?.abort()
       observer?.disconnect()
       theme.disconnect()

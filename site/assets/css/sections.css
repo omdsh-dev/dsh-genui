@@ -207,6 +207,7 @@
 }
 
 .micro-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -220,6 +221,12 @@
   font-weight: 500;
   white-space: nowrap;
   transition: color var(--dur-quick) var(--ease-out), background-color var(--dur-quick) var(--ease-out);
+}
+.micro-btn::before {
+  content: '';
+  position: absolute;
+  inset: -1px 0;
+  min-height: 24px;
 }
 .micro-btn:hover {
   color: var(--ink);
@@ -371,6 +378,10 @@
   font-size: 11px;
   line-height: 1.5;
   color: var(--ink);
+}
+.specimen__code pre:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
 }
 
 /* --------------------------------- Chapter 06 · Co-Creation & Live Pulse */
@@ -1221,7 +1232,7 @@ body[data-ds-dark-theme] .modal::backdrop {
     padding: 14px 14px 10px;
   }
   .specimen__foot {
-    padding: 2px 14px 12px;
+    padding: 8px 14px 12px;
   }
   .comm-pane--compose {
     padding: 18px 16px 16px;

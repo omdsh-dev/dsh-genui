@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { minVersion, satisfies } from 'semver'
 import { parse, stringify } from 'yaml'
-import { mergeExactVersionExceptions, needsNativeExecutor } from './host-dependency-policy.mjs'
+import { mergeExactVersionExceptions, needsClientInputTrigger, needsNativeExecutor, needsSessionStore } from './host-dependency-policy.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const hostRef = process.argv[2]
@@ -27,13 +27,16 @@ const core = ['@deepseek-ai/cordis', '@deepseek-ai/cordis-plugin-include', '@dee
 const toolExports = JSON.parse(execFileSync('pnpm', ['view', `@deepseek-ai/dsh-tools@${version}`, 'exports', '--json'], { encoding: 'utf8' }))
 const projectionPeers = JSON.parse(execFileSync('pnpm', ['view', `@deepseek-ai/dsh-session-projection@${version}`, 'peerDependencies', '--json'], { encoding: 'utf8' }) || '{}')
 const agentPeers = JSON.parse(execFileSync('pnpm', ['view', `@deepseek-ai/dsh-agent@${version}`, 'peerDependencies', '--json'], { encoding: 'utf8' }) || '{}')
+const agentLoopPeers = JSON.parse(execFileSync('pnpm', ['view', `@deepseek-ai/dsh-agent-loop@${version}`, 'peerDependencies', '--json'], { encoding: 'utf8' }) || '{}')
+const inputTriggerMeta = JSON.parse(execFileSync('pnpm', ['view', `@deepseek-ai/dsh-client-ui-input-trigger@${version}`, '--json'], { encoding: 'utf8' }) || '{}')
 const dshPackages = [...new Set([
   ...Object.keys(pkg.peerDependencies),
   ...Object.keys(pkg.devDependencies),
   ...('@deepseek-ai/dsh-session-data' in projectionPeers ? ['@deepseek-ai/dsh-session-data'] : []),
+  ...(needsClientInputTrigger(inputTriggerMeta) ? ['@deepseek-ai/dsh-client-input-trigger'] : []),
 ])].filter(name => name.startsWith('@deepseek-ai/dsh-'))
   // Older hosts provide plugin records directly from dsh-session.
-  .filter(name => name !== '@deepseek-ai/dsh-session-store' || name in host.dependencies || name in agentPeers)
+  .filter(name => name !== '@deepseek-ai/dsh-session-store' || needsSessionStore(host.dependencies, agentPeers, agentLoopPeers))
 const executor = '@deepseek-ai/dsh-tool-executor-native'
 if (needsNativeExecutor(toolExports, version, () =>
   execFileSync('pnpm', ['view', executor, 'versions', '--json'], { encoding: 'utf8' }),

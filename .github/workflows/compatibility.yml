@@ -112,9 +112,9 @@ jobs:
       - name: Exercise the candidate Desktop only on ordinary PRs changing the native check
         if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/genui-')
         run: |
-          echo "DSH_DESKTOP_VERSION=0.3.0-rc.4" >> "$GITHUB_ENV"
+          echo "DSH_DESKTOP_VERSION=0.4.0-rc.1" >> "$GITHUB_ENV"
           echo "DSH_DESKTOP_CHANNEL=stable" >> "$GITHUB_ENV"
-          echo "DSH_DESKTOP_SHA512=Jv8PsgtnZiYK8AdRPThtv7eBHoZ2ewbrVJAvWgKTM8rfs13jCSgZvlvB4sGpnICOUkJrj0ZrYV0OgdsUYrYOwA==" >> "$GITHUB_ENV"
+          echo "DSH_DESKTOP_SHA512=p9yIGtX8RTqhu/aSatb55ZSbPhNqAr4bCnygUV6g9k7envuYIW+6Tl4peMRiC0dUBZYQ2edYFZ3WturyrBILyw==" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.release.tag_name || github.sha }}
