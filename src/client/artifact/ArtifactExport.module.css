@@ -92,6 +92,12 @@
   box-shadow: 0 8px 24px #0002;
 }
 
+.menuList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+
 .item {
   border-color: transparent;
   text-align: left;

@@ -2852,11 +2852,16 @@ button.ftNameBtn[aria-expanded] { cursor: pointer; }
   white-space: nowrap;
 }
 
-.panelMenuItem:hover,
+.panelMenuItem:hover {
+  background: var(--dsl-g-hover-strong);
+  color: var(--dsw-alias-label-primary);
+}
+
 .panelMenuItem:focus-visible {
   background: var(--dsl-g-hover-strong);
   color: var(--dsw-alias-label-primary);
-  outline: none;
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+  outline-offset: -2px;
 }
 
 .panelMenuItemActive {

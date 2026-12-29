@@ -121,6 +121,17 @@
   transition: opacity var(--dsl-g-dur-fast);
 }
 
+.hit:focus-visible {
+  outline: none;
+}
+
+@supports not selector(:has(*)) {
+  .hit:focus-visible {
+    outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
+    outline-offset: -2px;
+  }
+}
+
 .hit:hover .expand,
 .hit:focus-visible .expand { opacity: 1; }
 
@@ -198,6 +209,7 @@
   touch-action: pan-y;
 }
 
+.frame:has(.hit:focus-visible),
 .slider:has(:focus-visible) {
   outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));
   outline-offset: var(--dsl-g-ring-offset, 2px);

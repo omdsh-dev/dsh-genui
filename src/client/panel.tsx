@@ -129,8 +129,9 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
   const menuRef = useRef<HTMLDivElement | null>(null)
   const menuList = useRef<HTMLDivElement>(null)
   const menuTrigger = useRef<HTMLButtonElement>(null)
+  const closeMenu = useCallback(() => setMenuOpen(false), [])
   const { onMenuKeyDown, onTriggerKeyDown, closeAndRestoreFocus } = useMenuKeyboard({
-    open: menuOpen, menuRef: menuList, triggerRef: menuTrigger, onClose: () => setMenuOpen(false),
+    open: menuOpen, menuRef: menuList, triggerRef: menuTrigger, onClose: closeMenu,
   })
   const [flash, setFlash] = useState<{ text: string; actionLabel?: string; onAction?: () => void } | null>(null)
   const flashTimer = useRef(0)
@@ -256,7 +257,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
       if (event.target instanceof Node && !menuRef.current?.contains(event.target)) setMenuOpen(false)
     }
     const closeEscape = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setMenuOpen(false)
+      if (event.key === 'Escape') closeAndRestoreFocus()
     }
     document.addEventListener('pointerdown', closeOutside)
     document.addEventListener('keydown', closeEscape)
@@ -264,7 +265,7 @@ export function GenuiPanel({ sessionId, sendGenuiAction, insertTemplate, fileLin
       document.removeEventListener('pointerdown', closeOutside)
       document.removeEventListener('keydown', closeEscape)
     }
-  }, [menuOpen])
+  }, [closeAndRestoreFocus, menuOpen])
 
   /** Start a vertical resize drag on the panel's top edge. Dragging UP grows
    * the panel (the edge moves toward the message flow); dragging down shrinks

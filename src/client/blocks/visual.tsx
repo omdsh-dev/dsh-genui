@@ -1,6 +1,7 @@
 import { ErrorNotice } from '../ErrorNotice.tsx'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import { subscribeGenuiBaseUrl } from '../base-url.ts'
+import { StatusAnnouncer, useLiveStatus } from '../a11y/index.ts'
 import { getLocale, t } from '../i18n/index.ts'
 import { renderInline } from '../inline.ts'
 import { GENUI_LIMITS } from '../genui-runtime/limits.ts'
@@ -64,20 +65,27 @@ interface VisualFrameProps {
 
 function VisualFrame({ html, title, maxHeight = 4096, id, actions, onAction, savedState, onSaveState }: VisualFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null)
+  const requestRef = useRef<HTMLDivElement>(null)
+  const cancelBtnRef = useRef<HTMLButtonElement>(null)
   const [height, setHeight] = useState<number>()
   const [error, setError] = useState('')
   const [timedOut, setTimedOut] = useState(false)
   const [request, setRequest] = useState<VisualRequest>()
   const pending = useRef(false)
   const delivery = useActionDelivery({ clearSentAfterMs: 2000 })
+  const { message: liveMessage, announce, clear: clearLiveStatus } = useLiveStatus()
   // The sandbox can request a preview. Only a separate host button can send it.
   // Keep a single immutable request until the user cancels or delivery succeeds.
   useLayoutEffect(() => {
     if (delivery.phase === 'sent') {
+      if (requestRef.current?.contains(document.activeElement)) {
+        frameRef.current?.focus({ preventScroll: true })
+      }
+      announce(t(delivery.legacy ? 'block.triggered' : 'block.action.sentPlain'))
       pending.current = false
       setRequest(undefined)
     }
-  }, [delivery.phase])
+  }, [announce, delivery.legacy, delivery.phase])
   const locale = getLocale()
   const genericLabel = t('block.visualLabel')
   const doc = useMemo(() => buildVisualDocument(html, genericLabel, locale), [html, genericLabel, locale])
@@ -216,6 +224,7 @@ function VisualFrame({ html, title, maxHeight = 4096, id, actions, onAction, sav
         pending.current = true
         reset()
         setRequest({ name: actionName, payload: checkedPayload.parsed })
+        announce(`${actionName} ${t('block.visualConfirm')}`)
       }
     }
     view.addEventListener('message', receive)
@@ -231,17 +240,32 @@ function VisualFrame({ html, title, maxHeight = 4096, id, actions, onAction, sav
       changes.disconnect()
       view.removeEventListener('message', receive)
     }
-  }, [id, reset, maxHeight, sendRestoreState])
+  }, [announce, id, reset, maxHeight, sendRestoreState])
 
   useLayoutEffect(() => {
     if (!frameReadyRef.current || localSavedInMountRef.current || savedState === undefined) return
     sendRestoreState()
   }, [savedState, sendRestoreState])
+  const showRequest = request !== undefined && requestEnabled
+  useEffect(() => {
+    if (showRequest) cancelBtnRef.current?.focus({ preventScroll: true })
+  }, [showRequest])
   const cancel = () => {
     if (delivery.sending) return
+    if (requestRef.current?.contains(document.activeElement)) {
+      frameRef.current?.focus({ preventScroll: true })
+    }
     pending.current = false
     setRequest(undefined)
     reset()
+    clearLiveStatus()
+  }
+  const onRequestKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    cancel()
   }
   const confirm = () => {
     if (!request || !onAction || !actions?.includes(request.name) || delivery.sending) return
@@ -268,12 +292,12 @@ function VisualFrame({ html, title, maxHeight = 4096, id, actions, onAction, sav
       sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={doc} style={{ height }} />
     {alertMessage && <ErrorNotice message={alertMessage} detail={error} />}
     {request && requestEnabled && (
-      <div className={css.request} data-genui-visual-request>
-        <div className={css.heading} role="status"><bdi>{request.name}</bdi> <span>{t('block.visualConfirm')}</span></div>
+      <div ref={requestRef} className={css.request} data-genui-visual-request onKeyDown={onRequestKeyDown}>
+        <div className={css.heading}><bdi>{request.name}</bdi> <span>{t('block.visualConfirm')}</span></div>
         <RequestPreview payload={request.payload} />
         {deliveryError && <ErrorNotice message={deliveryError} detail={delivery.error ?? ''} retry={delivery.canRetry ? delivery.retry : undefined} />}
         <div className={css.actions}>
-          <button className={`${blockCss.button} ${blockCss.small}`} type="button" disabled={delivery.sending} onClick={cancel}>
+          <button ref={cancelBtnRef} className={`${blockCss.button} ${blockCss.small}`} type="button" disabled={delivery.sending} onClick={cancel}>
             {t('block.visualCancel')}
           </button>
           {!deliveryError && (
@@ -284,7 +308,8 @@ function VisualFrame({ html, title, maxHeight = 4096, id, actions, onAction, sav
         </div>
       </div>
     )}
-    {delivery.phase === 'sent' && <span role="status" className={css.receipt}>{t(delivery.legacy ? 'block.triggered' : 'block.action.sentPlain')}</span>}
+    {delivery.phase === 'sent' && <span className={css.receipt}>{t(delivery.legacy ? 'block.triggered' : 'block.action.sentPlain')}</span>}
+    <StatusAnnouncer message={liveMessage} />
   </>
 }
 

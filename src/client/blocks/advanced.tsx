@@ -144,6 +144,7 @@ export function TabsNode({ tabs, onAction, depth = 0, answers, path = '' }: {
   answers?: AnswersState | undefined
   path?: string
 }) {
+  const t = useT()
   const [active, setActive] = useState(0)
   const uid = useId()
   const list = tabs.tabs.slice(0, GENUI_LIMITS.maxTabs)
@@ -154,7 +155,7 @@ export function TabsNode({ tabs, onAction, depth = 0, answers, path = '' }: {
   }, [active, safeActive])
   return (
     <div className={css.tabs}>
-      <TabStrip uid={uid} list={list} active={safeActive} onSelect={setActive} />
+      <TabStrip uid={uid} list={list} active={safeActive} onSelect={setActive} label={t('block.tabs.aria')} />
       {current !== undefined && (
         <div className={css.col} role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-tab-${safeActive}`}>
           {current.items.map((c, i) => renderNode(c, i, onAction, depth + 1, answers, `${path}.tabs[${safeActive}].items[${i}]`))}
@@ -299,20 +300,14 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
   const [state, setState] = useState<MermaidRenderState>({ status: 'loading' })
   const [zoomed, setZoomed] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
-  const openerRef = useRef<HTMLButtonElement | null>(null)
   const zoomedRef = useRef(false)
   const code = node.code.slice(0, GENUI_LIMITS.maxMermaid)
 
   zoomedRef.current = zoomed
-  const restoreFocus = useCallback(() => {
-    const opener = openerRef.current
-    openerRef.current = null
-    if (opener?.isConnected === true) opener.focus({ preventScroll: true })
-  }, [])
-  const closeZoom = useCallback(() => { setZoomed(false); restoreFocus() }, [restoreFocus])
+  const closeZoom = useCallback(() => setZoomed(false), [])
   const openZoom = useCallback((opener: HTMLButtonElement) => {
     track('mermaid.preview')
-    openerRef.current = opener
+    if (document.activeElement !== opener) opener.focus({ preventScroll: true })
     setZoomed(true)
   }, [])
   const exportSvg = useCallback(() => {
@@ -340,7 +335,6 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
     bypassCooldownRef.current = true
     setRetryCount(c => c + 1)
   }, [])
-  useEffect(() => restoreFocus, [restoreFocus])
   useEffect(() => {
     let alive = true
     let visible = typeof IntersectionObserver === 'undefined'

@@ -474,6 +474,7 @@ const messages = {
   'block.action.failed': 'Failed to send.',
   'block.action.failedWithReason': 'Failed to send: {reason}',
   'block.action.unavailable': 'Session unavailable. Not sent.',
+  'block.tabs.aria': 'Tabs',
   'block.tabs.previous': 'Scroll tabs left',
   'block.tabs.next': 'Scroll tabs right',
   'block.action.retry': 'Retry',

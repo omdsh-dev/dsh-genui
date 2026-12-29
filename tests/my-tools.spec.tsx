@@ -147,12 +147,22 @@ describe('My Tools store, drawer, and panel integration', () => {
     expect(onOpenTool).toHaveBeenCalledTimes(1)
     expect(onUse).not.toHaveBeenCalled()
 
-    // Inline rename
-    fireEvent.click(screen.getByRole('button', { name: '重命名' }))
+    // Inline rename: entering edit focuses input, Enter save and Escape cancel return focus to rename button
+    const renameBtn = screen.getByRole('button', { name: '重命名' })
+    renameBtn.focus()
+    fireEvent.click(renameBtn)
     const renameInput = screen.getByDisplayValue('复利计算器')
-    fireEvent.change(renameInput, { target: { value: '新名称' } })
-    fireEvent.keyDown(renameInput, { key: 'Enter' })
+    expect(document.activeElement).toBe(renameInput)
+    fireEvent.keyDown(renameInput, { key: 'Escape' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '重命名' }))
+
+    fireEvent.click(screen.getByRole('button', { name: '重命名' }))
+    const renameInput2 = screen.getByDisplayValue('复利计算器')
+    expect(document.activeElement).toBe(renameInput2)
+    fireEvent.change(renameInput2, { target: { value: '新名称' } })
+    fireEvent.keyDown(renameInput2, { key: 'Enter' })
     expect(screen.getByText('新名称')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '重命名' }))
 
     // Delete
     fireEvent.click(screen.getByRole('button', { name: '删除' }))

@@ -657,8 +657,12 @@ body[data-ds-dark-theme] :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDi
   inset-inline-start: var(--anchor);
   inset-block-start: 50%;
   transform: translateY(-50%);
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-inline-size: var(--a11y-target-min, 24px);
+  min-block-size: var(--a11y-target-min, 24px);
   padding: 2px 8px;
   border: 1px solid color-mix(in srgb, var(--bar-fill) 35%, transparent);
   border-radius: var(--dsl-g-radius-pill);
@@ -671,6 +675,15 @@ body[data-ds-dark-theme] :is(.swatch, .swatchDiamond, .tooltipSwatch, .tooltipDi
   cursor: pointer;
   z-index: 2;
   transition: background var(--dsl-g-dur-fast) var(--dsl-g-ease-out);
+}
+
+.jumpChip::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block: 50%;
+  transform: translateY(-50%);
+  min-block-size: var(--a11y-target-min, 24px);
 }
 
 .jumpChip[data-dir='right'] {
