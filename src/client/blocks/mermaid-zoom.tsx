@@ -399,6 +399,7 @@ export function MermaidZoomDialog({ html, children, title, open, onClose, onExpo
           <div
             ref={stageRef}
             className={css.stage}
+            role="region"
             tabIndex={0}
             aria-label={title ?? t('block.mermaidZoom')}
             data-genui-mermaid-stage

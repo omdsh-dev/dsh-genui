@@ -323,7 +323,8 @@ describe('Computed evaluation', () => {
     expect(chart.series.map(entry => entry.data.map(point => point.label))).toEqual([['X', 'Y', 'Z'], ['X', 'Y']])
     expect(chart.series.map(entry => entry.data.map(point => point.value))).toEqual([[2, null, 2], [3, 4]])
     const out = render(<GenuiBlock spec={spec} />)
-    expect(within(out.container).getByRole('img').querySelectorAll('circle')).toHaveLength(4)
+    // 新规则：原生图表容器使用 role="group"（不再用 role="img" 遮蔽内部可聚焦数据项）。
+    expect(within(out.container).getByRole('group').querySelectorAll('circle')).toHaveLength(4)
   })
 
   it('preserves different multi-series lengths when no Computed fields are declared', () => {
@@ -345,7 +346,7 @@ describe('Computed evaluation', () => {
     }
     expect(chart.series.map(entry => entry.data.map(point => point.value))).toEqual([[1, 2], [4, 5, 6]])
     const out = render(<GenuiBlock spec={spec} />)
-    const charts = within(out.container).getAllByRole('img')
+    const charts = within(out.container).getAllByRole('group')
     expect(charts[0]!.querySelectorAll('circle')).toHaveLength(5)
     expect(charts[0]!.querySelector('svg')?.textContent).toContain('Z')
     expect(within(charts[1]!).getByText('Z')).toBeTruthy()
@@ -365,7 +366,7 @@ describe('Computed evaluation', () => {
       ],
     }
     const out = render(<GenuiBlock spec={spec} />)
-    const [chart, reorderedChart] = within(out.container).getAllByRole('img')
+    const [chart, reorderedChart] = within(out.container).getAllByRole('group')
     const labels = [...chart!.querySelectorAll('svg text')].map(node => node.textContent)
     expect(labels).toEqual(expect.arrayContaining(['North', 'South', 'West']))
     expect(chart!.querySelectorAll('circle')).toHaveLength(4)
@@ -381,7 +382,7 @@ describe('Computed evaluation', () => {
       ] }],
     }
     const out = render(<GenuiBlock spec={spec} />)
-    expect(within(out.container).getByRole('img').querySelectorAll('circle')).toHaveLength(120)
+    expect(within(out.container).getByRole('group').querySelectorAll('circle')).toHaveLength(120)
   })
 
   it('rejects duplicate input IDs and prevents ambiguous formulas from rendering a value', () => {
@@ -467,13 +468,13 @@ describe('Computed rendering', () => {
     expect(out.container.textContent).toContain('36')
     expect(out.container.querySelector('[class*="banner"]')?.textContent).toContain('总计 36')
     expect(within(out.container).getByRole('table').textContent).toContain('36')
-    expect(within(out.container).getByRole('img').textContent).toContain('36')
+    expect(within(out.container).getByRole('group').textContent).toContain('36')
     fireEvent.change(within(out.container).getByLabelText('单价'), { target: { value: '20' } })
     expect(out.container.textContent).toContain('60')
     expect(out.container.textContent).not.toContain('36')
     expect(out.container.querySelector('[class*="banner"]')?.textContent).toContain('总计 60')
     expect(within(out.container).getByRole('table').textContent).toContain('60')
-    expect(within(out.container).getByRole('img').textContent).toContain('60')
+    expect(within(out.container).getByRole('group').textContent).toContain('60')
   })
 
   it('tracks prototype-named input IDs as ordinary fields', () => {

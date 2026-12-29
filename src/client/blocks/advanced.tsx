@@ -206,7 +206,7 @@ export function AccordionNode({ node, onAction, depth = 0, answers, path = '' }:
             <span className={css.accChevron} data-open={visible.includes(i)} aria-hidden>▸</span>
           </button>
           {visible.includes(i) && (
-            <div className={css.accBody} id={`${uid}-body-${i}`} aria-labelledby={`${uid}-head-${i}`}>
+            <div className={css.accBody} id={`${uid}-body-${i}`} role="region" aria-labelledby={`${uid}-head-${i}`}>
               {item.items.map((c, ci) => renderNode(c, ci, onAction, depth + 1, answers, `${path}.items[${i}].items[${ci}]`))}
             </div>
           )}
@@ -617,6 +617,7 @@ export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScen
       <div
         ref={ref}
         className={css.scene3dCanvas}
+        role="region"
         tabIndex={status === 'ready' ? 0 : undefined}
         aria-label={sceneAriaLabel}
         onKeyDown={onViewportKeyDown}

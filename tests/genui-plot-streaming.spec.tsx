@@ -52,9 +52,10 @@ describe('PlotBlock streaming viewport synchronization', () => {
     } as DOMRect)
 
     // User pans the plot manually
+    // 新规则：sin(x) 动态 padL = 42，默认宽度 480 下 plotW = 428，1/10 拖拽为 42.8px。
     fireEvent.pointerDown(svg, { clientX: 150, clientY: 100, pointerId: 1 })
-    fireEvent.pointerMove(svg, { clientX: 193.6, clientY: 100, pointerId: 1 })
-    fireEvent.pointerUp(svg, { clientX: 193.6, clientY: 100, pointerId: 1 })
+    fireEvent.pointerMove(svg, { clientX: 192.8, clientY: 100, pointerId: 1 })
+    fireEvent.pointerUp(svg, { clientX: 192.8, clientY: 100, pointerId: 1 })
     expect(view.container.querySelector('[class*="plotHint"]')?.textContent).toBe('x ∈ [-6, 4]')
 
     // Streaming expands the plot range while user has already panned

@@ -582,6 +582,7 @@ const messages = {
   'block.chart.linePoints': 'Line chart, {count} points, range {min} to {max}',
   'block.chart.donutSummary': 'Donut chart, {count} slices, total {total}',
   'block.chart.node': 'Point',
+  'block.table.sparkSummary': 'Trend of {count} points: {first} to {last}, range {min} to {max}',
 
   // ------------------------------------------------------ action prompt
   'action.inline': '[genui-action] {action}. The user just triggered this action "{action}" in the interface. Carry it out using the component data, then reply with an updated dsh-ui fence.{payload}',

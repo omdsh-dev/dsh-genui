@@ -577,6 +577,7 @@ export const ZH: Record<keyof typeof EN, string> = {
   'block.chart.linePoints': '折线图，{count} 个点，范围 {min} 到 {max}',
   'block.chart.donutSummary': '环形图，{count} 项，合计 {total}',
   'block.chart.node': '节点',
+  'block.table.sparkSummary': '趋势图，{count} 个点，从 {first} 到 {last}，范围 {min} 到 {max}',
 
   // ------------------------------------------------------ action prompt
   'action.inline': '[genui-action] {action}。用户刚刚在界面中触发了动作 "{action}"，请根据组件数据执行相应操作，并用 dsh-ui 输出更新后的界面。{payload}',
