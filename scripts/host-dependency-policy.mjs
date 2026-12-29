@@ -24,3 +24,25 @@ export function needsNativeExecutor(toolExports, version, readVersions) {
   }
   return versions.includes(version)
 }
+
+/** Detect when dsh-client-ui-input-trigger splits its runtime into dsh-client-input-trigger (DSH 0.4.0-alpha.2+). */
+export function needsClientInputTrigger(inputTriggerPkg) {
+  const name = '@deepseek-ai/dsh-client-input-trigger'
+  const inject = inputTriggerPkg?.dsh?.client?.inject
+  if (Array.isArray(inject) && inject.includes(name)) return true
+  return Boolean(
+    inputTriggerPkg?.devDependencies?.[name]
+    || inputTriggerPkg?.peerDependencies?.[name]
+    || inputTriggerPkg?.dependencies?.[name],
+  )
+}
+
+/** Detect whether the selected host ships @deepseek-ai/dsh-session-store (0.3.0+ and 0.4.0+ via dsh-agent-loop). */
+export function needsSessionStore(hostDeps, agentPeers, agentLoopPeers) {
+  const name = '@deepseek-ai/dsh-session-store'
+  return Boolean(
+    (hostDeps && name in hostDeps)
+    || (agentPeers && name in agentPeers)
+    || (agentLoopPeers && name in agentLoopPeers),
+  )
+}

@@ -98,6 +98,15 @@ export interface GenuiPluginConfig {
 
   /** 扫码令牌有效期（毫秒），默认 10 分钟。 */
   qrScanTtlMs?: number
+
+  /**
+   * 本插件根相对地址（`/plugins/.../assets`、`/api/genui/*`）的前缀，留空保持现状。
+   * 相对值（不带前导斜杠，如 `ws-1`）在浏览器按 `document.baseURI` 解析；以 `/` 开头的值会被拒绝，
+   * 因为它会锚到 origin 根并静默丢掉网关前缀。文档基址本身已带前缀时用 `.`，即直接继承文档基址。
+   * 绝对 http(s) 值原样使用，并在宿主生成的扫码链接上优先于 `publicOrigin`。
+   * 浏览器端经宿主 `configForms` 读取，绑定生效前发出的请求仍是根相对路径。
+   */
+  baseUrl?: string
 }
 
 /** Fully resolved configuration in effect for one read. */
@@ -115,6 +124,7 @@ export interface ResolvedGenuiConfig {
   readonly mermaidMaxWidth: number
   readonly publicOrigin: string
   readonly qrScanTtlMs: number
+  readonly baseUrl: string
 }
 
 /** Schemastery schema for the plugin row, exported as `Config` for the host. */
@@ -133,6 +143,7 @@ export const Config = z.object({
   mermaidMaxWidth: z.number().min(MIN_MERMAID_MAX_WIDTH).max(MAX_MERMAID_MAX_WIDTH).default(DEFAULT_MERMAID_MAX_WIDTH).volatile(),
   publicOrigin: z.string().default('').volatile(),
   qrScanTtlMs: z.natural().min(1).default(DEFAULT_QR_SCAN_TTL_MS).volatile(),
+  baseUrl: z.string().default('').volatile(),
 })
 
 interface VolatileRef<T> { get(): T }
@@ -185,6 +196,8 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
   const publicOrigin = typeof rawOrigin === 'string' ? rawOrigin.trim() : ''
   const rawTtl = readField(source.qrScanTtlMs, DEFAULT_QR_SCAN_TTL_MS)
   const qrScanTtlMs = typeof rawTtl === 'number' && Number.isFinite(rawTtl) && rawTtl > 0 ? rawTtl : DEFAULT_QR_SCAN_TTL_MS
+  const rawBase = readField(source.baseUrl, '')
+  const baseUrl = typeof rawBase === 'string' ? rawBase.trim() : ''
   return {
     fenceSection,
     skillMode,
@@ -201,6 +214,7 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
     mermaidMaxWidth: mermaid.maxWidth,
     publicOrigin,
     qrScanTtlMs,
+    baseUrl,
   }
 }
 
@@ -219,4 +233,5 @@ export const DEFAULT_GENUI_CONFIG: ResolvedGenuiConfig = {
   mermaidMaxWidth: DEFAULT_MERMAID_MAX_WIDTH,
   publicOrigin: '',
   qrScanTtlMs: DEFAULT_QR_SCAN_TTL_MS,
+  baseUrl: '',
 }

@@ -2,7 +2,7 @@
 // (XSS filter, tooltip renderMode, array/node budget), and node rejection.
 // Pure node tests — no DOM.
 import { describe, expect, it } from 'vitest'
-import { repairGenuiSpec } from '../src/client/guard.ts'
+import { processGenuiSpec, repairGenuiSpec } from '../src/client/guard.ts'
 import { GENUI_LIMITS } from '../src/client/genui-runtime/index.ts'
 
 const echart = (props: Record<string, unknown> = {}) => ({ type: 'echart', ...props })
@@ -239,6 +239,245 @@ describe('sanitizeEChartOption: XSS prevention (via repairGenuiSpec)', () => {
     const node = spec?.items[0] as { option?: Record<string, unknown> }
     expect(node?.option?.title).toBeDefined()
     expect(node?.option?.formatter).toBeUndefined()
+  })
+
+  it('strips toolbox.feature.dataView across top-level, array, and nested timeline/media paths while preserving valid features', () => {
+    const hostileDataView = {
+      show: true,
+      lang: [
+        '<div data-genui-marker="header">数据视图</div>',
+        '<span data-genui-marker="close">关闭</span>',
+        '<span data-genui-marker="refresh">刷新</span>',
+      ],
+      buttonColor: '#cccccc;outline-width:7px',
+      buttonTextColor: '#111111;letter-spacing:3px',
+    }
+    const processed = processGenuiSpec({
+      items: [echart({
+        option: {
+          toolbox: {
+            show: true,
+            feature: {
+              dataView: hostileDataView,
+              saveAsImage: { show: true },
+              dataZoom: { yAxisIndex: 'none' },
+            },
+          },
+          series: [{ type: 'bar', data: [10, 20] }],
+        },
+      })],
+    })
+    const topOpt = (processed.spec?.items[0] as { option?: Record<string, unknown> })?.option as {
+      toolbox?: { show?: boolean; feature?: Record<string, unknown> }
+      series?: Array<{ type: string; data: number[] }>
+    }
+    expect(topOpt?.toolbox?.feature?.dataView).toBeUndefined()
+    expect(topOpt?.toolbox).toEqual({
+      show: true,
+      feature: {
+        saveAsImage: { show: true },
+        dataZoom: { yAxisIndex: 'none' },
+      },
+    })
+    expect(topOpt?.series).toEqual([{ type: 'bar', data: [10, 20] }])
+
+    const onlyDataView = processGenuiSpec({
+      items: [echart({
+        option: {
+          toolbox: {
+            show: true,
+            feature: { dataView: hostileDataView },
+          },
+          series: [{ type: 'bar', data: [10, 20] }],
+        },
+      })],
+    })
+    const onlyOpt = (onlyDataView.spec?.items[0] as { option?: Record<string, unknown> })?.option as {
+      toolbox?: { show?: boolean; feature?: Record<string, unknown> }
+    }
+    expect(onlyOpt?.toolbox).toEqual({ show: true })
+    expect(onlyOpt?.toolbox?.feature).toBeUndefined()
+
+    const nestedSpec = repairGenuiSpec({
+      items: [echart({
+        option: {
+          toolbox: [
+            { show: true, feature: { dataView: hostileDataView } },
+            { feature: { dataView: hostileDataView, restore: {}, magicType: { type: ['line', 'bar'] } } },
+            null,
+            'ignored',
+          ],
+          baseOption: {
+            toolbox: { show: true, feature: { dataView: hostileDataView, saveAsImage: {} } },
+          },
+          options: [
+            { toolbox: [{ feature: { dataView: hostileDataView, restore: {} } }] },
+          ],
+          media: [
+            {
+              query: { maxWidth: 500 },
+              option: {
+                toolbox: { show: true, feature: { dataView: hostileDataView } },
+              },
+            },
+          ],
+          custom: { feature: { dataView: hostileDataView, keep: true } },
+        },
+      })],
+    })
+    const nestedOpt = (nestedSpec?.items[0] as { option?: Record<string, unknown> })?.option as {
+      toolbox?: Array<unknown>
+      baseOption?: { toolbox?: Record<string, unknown> }
+      options?: Array<{ toolbox?: Array<Record<string, unknown>> }>
+      media?: Array<{ option?: { toolbox?: Record<string, unknown> } }>
+      custom?: { feature?: Record<string, unknown> }
+    }
+    expect(nestedOpt?.toolbox).toEqual([
+      { show: true },
+      { feature: { restore: {}, magicType: { type: ['line', 'bar'] } } },
+      null,
+      'ignored',
+    ])
+    expect(nestedOpt?.baseOption?.toolbox).toEqual({ show: true, feature: { saveAsImage: {} } })
+    expect(nestedOpt?.options?.[0]?.toolbox).toEqual([{ feature: { restore: {} } }])
+    expect(nestedOpt?.media?.[0]?.option?.toolbox).toEqual({ show: true })
+    expect(nestedOpt?.custom?.feature).toEqual({ keep: true })
+  })
+
+  it('safely skips non-object toolbox and feature values without throwing', () => {
+    const spec = repairGenuiSpec({
+      items: [echart({
+        option: {
+          toolbox: 'none',
+          feature: 42,
+          series: [{ type: 'line', data: [1, 2, 3] }],
+        },
+      })],
+    })
+    const opt = (spec?.items[0] as { option?: Record<string, unknown> })?.option
+    expect(opt?.series).toEqual([{ type: 'line', data: [1, 2, 3] }])
+  })
+
+  it('enforces http(s) allowlist on link/sublink across all paths and blocks control-char and data: bypasses', () => {
+    const processed = processGenuiSpec({
+      items: [echart({
+        option: {
+          title: {
+            text: '点击查看指标详情',
+            link: "java\tscript:void('genui-title-link-marker')",
+            target: 'self',
+            subtext: '副标题链接',
+            sublink: 'data:text/plain,genui-sublink-marker',
+            subtarget: 'self',
+          },
+          series: [{
+            type: 'treemap',
+            nodeClick: 'link',
+            data: [
+              { name: '危险节点', value: 10, link: "java\nscript:void('genui-treemap-link-marker')", target: 'self' },
+              { name: '合法节点', value: 20, link: 'https://example.com/metrics', target: 'self' },
+            ],
+          }],
+        },
+      })],
+    })
+    const opt = (processed.spec?.items[0] as { option?: Record<string, unknown> })?.option as {
+      title?: Record<string, unknown>
+      series?: Array<{ data?: Array<Record<string, unknown>> }>
+    }
+    expect(opt?.title?.link).toBeUndefined()
+    expect(opt?.title?.sublink).toBeUndefined()
+    expect(opt?.title?.target).toBe('blank')
+    expect(opt?.title?.subtarget).toBe('blank')
+    expect(opt?.series?.[0]?.data?.[0]?.link).toBeUndefined()
+    expect(opt?.series?.[0]?.data?.[1]).toEqual({
+      name: '合法节点',
+      value: 20,
+      link: 'https://example.com/metrics',
+      target: 'blank',
+    })
+
+    const multiSpec = repairGenuiSpec({
+      items: [echart({
+        option: {
+          title: [
+            { text: 'T1', link: 'vb\rscript:msgbox(1)', sublink: 'https://example.com/sub', subtarget: 'self' },
+            { text: 'T2', link: 'http://example.com/report?a=1#top', target: 'self', sublink: '//evil.example/path' },
+            { text: 'T3', link: '/relative/path', sublink: 'mailto:test@example.com' },
+            { text: 'T4', link: 'https://example.com/a\u0000b' },
+          ],
+          baseOption: {
+            title: { text: 'Base', link: 'data:text/html,<script>alert(1)</script>', target: 'self' },
+          },
+          options: [
+            { title: { text: 'Opt', link: 'https://example.com/ok', target: 'self' } },
+          ],
+          series: [{
+            type: 'sunburst',
+            nodeClick: 'link',
+            link: 'java\r\nscript:alert(1)',
+            data: [{ name: 'Sun', value: 5, link: 'data:text/plain,bad' }],
+          }],
+        },
+      })],
+    })
+    const multiOpt = (multiSpec?.items[0] as { option?: Record<string, unknown> })?.option as {
+      title?: Array<Record<string, unknown>>
+      baseOption?: { title?: Record<string, unknown> }
+      options?: Array<{ title?: Record<string, unknown> }>
+      series?: Array<Record<string, unknown>>
+    }
+    expect(multiOpt?.title?.[0]).toEqual({ text: 'T1', sublink: 'https://example.com/sub', subtarget: 'blank' })
+    expect(multiOpt?.title?.[1]).toEqual({ text: 'T2', link: 'http://example.com/report?a=1#top', target: 'blank' })
+    expect(multiOpt?.title?.[2]).toEqual({ text: 'T3' })
+    expect(multiOpt?.title?.[3]).toEqual({ text: 'T4' })
+    expect(multiOpt?.baseOption?.title).toEqual({ text: 'Base', target: 'blank' })
+    expect(multiOpt?.options?.[0]?.title).toEqual({ text: 'Opt', link: 'https://example.com/ok', target: 'blank' })
+    expect(multiOpt?.series?.[0]?.link).toBeUndefined()
+    expect((multiOpt?.series?.[0]?.data as Array<Record<string, unknown>>)?.[0]?.link).toBeUndefined()
+  })
+
+  it('preserves sankey/graph links edges, axisPointer.link arrays, and normal chart options unchanged', () => {
+    const spec = repairGenuiSpec({
+      items: [echart({
+        option: {
+          title: { text: '流量流向' },
+          axisPointer: { link: [{ xAxisIndex: 'all' }] },
+          series: [{
+            type: 'sankey',
+            data: [{ name: 'A' }, { name: 'B' }],
+            links: [{ source: 'A', target: 'B', value: 12 }],
+          }],
+        },
+      })],
+    })
+    const opt = (spec?.items[0] as { option?: Record<string, unknown> })?.option
+    expect(opt).toEqual({
+      title: { text: '流量流向' },
+      axisPointer: { link: [{ xAxisIndex: 'all' }] },
+      series: [{
+        type: 'sankey',
+        data: [{ name: 'A' }, { name: 'B' }],
+        links: [{ source: 'A', target: 'B', value: 12 }],
+      }],
+    })
+  })
+
+  it('blocks control-character obfuscated javascript:, vbscript:, data:, and url() in arbitrary string fields', () => {
+    const spec = repairGenuiSpec({
+      items: [echart({
+        option: {
+          a: 'java\tscript:alert(1)',
+          b: 'vb\nscript:msgbox(1)',
+          c: 'da\rta:text/plain,hello',
+          d: 'data:text/html,<b>hi</b>',
+          e: 'u\tr\nl(https://evil.example/x)',
+          ok: 'Sales data: 100',
+        },
+      })],
+    })
+    const opt = (spec?.items[0] as { option?: Record<string, unknown> })?.option
+    expect(opt).toEqual({ ok: 'Sales data: 100' })
   })
 })
 

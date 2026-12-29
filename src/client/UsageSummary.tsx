@@ -1,21 +1,30 @@
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { useT } from './i18n/index.ts'
+import { genuiUrl, subscribeGenuiBaseUrl } from './base-url.ts'
 import { flushUsage } from './usage.ts'
 import { RETENTION_DAYS, USAGE_PATH, type UsageRow } from '../shared/usage.ts'
 import styles from './settings.module.css'
 
 /** Read from the owner endpoint so the preview reflects durable counts. */
 export function UsageSummary({ writable }: { writable: boolean }) {
+  const path = useSyncExternalStore(subscribeGenuiBaseUrl, () => genuiUrl(USAGE_PATH))
+  // Switching hosts invalidates both the downloaded data and any pending clear.
+  return <UsageSummaryForHost key={path} path={path} writable={writable} />
+}
+
+function UsageSummaryForHost({ path, writable }: { path: string; writable: boolean }) {
   const t = useT()
   const [data, setData] = useState<{ rows: UsageRow[]; dropped: number }>()
   const [state, setState] = useState<'idle' | 'busy' | 'error' | 'confirm'>('idle')
   const busy = state === 'busy'
 
   async function load(clear = false) {
+    if (path !== genuiUrl(USAGE_PATH)) return
     setState('busy')
     try {
       await flushUsage()
-      const response = await fetch(USAGE_PATH, {
+      if (path !== genuiUrl(USAGE_PATH)) return
+      const response = await fetch(path, {
         method: clear ? 'DELETE' : 'GET', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
         headers: clear ? { 'x-genui-confirm': 'clear' } : {}, signal: AbortSignal.timeout(5000),
       })
@@ -52,8 +61,8 @@ export function UsageSummary({ writable }: { writable: boolean }) {
           {t(data ? 'usage.refresh' : 'usage.view')}
         </button>
         {data && <>
-          <a href={USAGE_PATH + '?format=csv'} download="genui-usage.csv">{t('usage.csv')}</a>
-          <a href={USAGE_PATH} download="genui-usage.json">{t('usage.json')}</a>
+          <a href={path + '?format=csv'} download="genui-usage.csv">{t('usage.csv')}</a>
+          <a href={path} download="genui-usage.json">{t('usage.json')}</a>
         </>}
         {writable && data?.rows.length ? (
           <button className={styles.secondary} type="button" disabled={busy}
