@@ -290,6 +290,7 @@ export function collectNodeKeys(value: GenuiNode, into: Set<string>, basePath = 
     const fullPath = relPath.startsWith('items[0]') ? `${basePath}${relPath.slice('items[0]'.length)}` : relPath
     if ('id' in node && typeof node.id === 'string') into.add(node.id)
     if ('group' in node && typeof node.group === 'string') into.add(node.group)
+    if (node.type === 'quiz' && node.id === undefined) into.add(fullPath)
     if (node.type === 'plot') {
       for (const param of collectPlotParams(node, fullPath)) {
         into.add(param.key)

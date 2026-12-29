@@ -366,6 +366,26 @@ describe('freeform visual', () => {
     expect(view.queryByRole('alert')).toBeNull()
   })
 
+  it('strips sensitive keys recursively and exports only visible, matching visual slots', () => {
+    const card: GenuiSpec = { stateId: 'board', items: [
+      { type: 'visual', id: 'one', html },
+      { type: 'switch', id: 'show', label: 'Show' },
+      { type: 'visual', id: 'hidden', html, when: { field: 'show', op: 'eq', value: 'true' } },
+    ] }
+    const state = { fields: { show: 'false' }, visualStates: {
+      'one@stable': JSON.stringify({ step: 2, token: 'PRIVATE', cards: [{ title: 'ok', api_key: 'PRIVATE' }] }),
+      [visualStateSlot('one', html)]: '{"old":"PRIVATE"}',
+      'unknown@stable': '{"removed":"PRIVATE"}',
+      'hidden@stable': '{"invisible":"PRIVATE"}',
+    } }
+    const snapshot = createGenuiArtifact(card, state)
+    expect(snapshot.state?.visualStates).toEqual({ 'one@stable': '{"step":2,"cards":[{"title":"ok"}]}' })
+    const page = createStandaloneHtmlDocument(snapshot, new Map([['standalone-runtime.js', new Uint8Array()]]))
+    expect(JSON.stringify(artifactFromDocument(parseHtml(page)))).not.toContain('PRIVATE')
+    expect(parseGenuiArtifact({ ...snapshot, state })?.state).toEqual(snapshot.state)
+    expect(state.visualStates['one@stable']).toContain('PRIVATE')
+  })
+
   it('passes validated visualStates through drafts, JSON, and parsed artifacts while scrubbing sensitive keys and unmatched slots', () => {
     const card: GenuiSpec = { items: [{ type: 'visual', id: 'one', title: 'Calc', html }] }
     const slot = visualStateSlot('one', html)

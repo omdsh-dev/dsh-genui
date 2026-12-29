@@ -298,6 +298,29 @@ describe('PR-15 Workstream 2: My Tools commands, overwrite update, HTML export, 
 })
 
 describe('PR-15 Workstream 3: Quiz persistence, FileTree host navigation, SocialPost editor binding', () => {
+  it('keeps hidden answers local while filtering snapshots and direct tool exports', () => {
+    const spec: GenuiSpec = { items: [
+      { type: 'select', id: 'mode', options: ['show', 'hide'], selected: 0 },
+      { type: 'card', when: { field: 'mode', op: 'eq', value: 'show' }, items: [
+        { type: 'quiz', id: 'q', question: 'A?', options: [{ label: 'A1', correct: true }, { label: 'A2' }] },
+        { type: 'quiz', question: 'B?', options: [{ label: 'B1', correct: true }, { label: 'B2' }] },
+      ] },
+    ] }
+    const snapshot = vi.fn()
+    const view = render(<GenuiBlock spec={spec} stateKey="conditional" onStateSnapshot={snapshot} />)
+    fireEvent.click(view.getByText('A1'))
+    fireEvent.click(view.getByText('B2'))
+    const both = { q: 0, 'items[1].items[1]': 1 }
+    expect(snapshot.mock.lastCall?.[0].quizAnswers).toEqual(both)
+    fireEvent.change(view.container.querySelector('select')!, { target: { value: 'hide' } })
+    expect(snapshot.mock.lastCall?.[0].quizAnswers).toBeUndefined()
+    view.unmount()
+    const local = loadBlockState('conditional')!
+    expect(local.quizAnswers).toEqual(both)
+    expect(createGenuiArtifact(spec, local).state?.quizAnswers).toBeUndefined()
+    expect(createGenuiArtifact(spec, { fields: { mode: 'show' }, quizAnswers: { q: 5, removed: 0 } }).state?.quizAnswers).toBeUndefined()
+  })
+
   it('restores untouched quiz answers and view focus while keeping streaming edits', () => {
     const spec: GenuiSpec = { items: [
       { type: 'quiz', id: 'q1', question: 'A?', options: [{ label: 'A1', correct: true }, { label: 'A2' }] },

@@ -10,7 +10,7 @@
  * MAX_SUMMARY_CHARS (600) characters so composer drafts stay compact and readable.
  */
 import { resolveComputedVisibility } from './computed-visibility.ts'
-import { resolveVisualState, restoreVisualStates, visualSource } from './blocks/visual-state.ts'
+import { resolveVisualState, restoreVisualStates, SENSITIVE_VISUAL_KEY, visualSource } from './blocks/visual-state.ts'
 import { evaluateWhen, type ConditionState } from './conditions.ts'
 import { t } from './i18n/index.ts'
 import type { BlockInteractionState, ViewFocusContext } from './interaction-store.ts'
@@ -22,8 +22,6 @@ import { walkGenuiNodes } from './walk-spec.ts'
 
 export const MAX_SUMMARY_ENTRIES = 16
 export const MAX_SUMMARY_CHARS = 600
-
-const SENSITIVE_VISUAL_KEY = /(?:password|passwd|secret|token|api[-_]?key|credential|auth|private[-_]?key)/i
 
 export interface StateSummaryEntry {
   key: string

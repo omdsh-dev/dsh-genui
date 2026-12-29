@@ -560,12 +560,14 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
           return visId === undefined || !hiddenKeys.has(visId)
         }),
       )
-    const { visualStates: _droppedVisuals, ...restState } = shareableState
+    const { visualStates: _droppedVisuals, quizAnswers, ...restState } = shareableState
+    const visibleQuizzes = quizAnswers && visible(quizAnswers)
     onStateSnapshot({
       ...restState, answers: visible(shareableState.answers),
       ...(shareableState.multiAnswers && { multiAnswers: visible(shareableState.multiAnswers) }),
       ...(shareableState.fields && { fields: visible(shareableState.fields) }),
       ...(visibleVisuals && Object.keys(visibleVisuals).length > 0 ? { visualStates: visibleVisuals } : {}),
+      ...(visibleQuizzes && Object.keys(visibleQuizzes).length > 0 ? { quizAnswers: visibleQuizzes } : {}),
     })
   }, [shareableState, hiddenKeys, fieldKinds, onStateSnapshot])
   const durableState = shareableState

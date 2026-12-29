@@ -1,25 +1,51 @@
 import { currentLocale } from '../i18n/index.ts'
 import { processGenuiSpec } from '../guard.ts'
 import type { BlockInteractionState } from '../interaction-store.ts'
-import { restoreVisualStates } from '../blocks/visual-state.ts'
+import { resolveVisualState, restoreVisualStates, SENSITIVE_VISUAL_KEY, visualSource, visualStateSlot } from '../blocks/visual-state.ts'
+import { resolveComputedVisibility } from '../computed-visibility.ts'
+import { walkGenuiNodes } from '../walk-spec.ts'
 import type { GenuiNode, GenuiSpec } from '../spec.ts'
 import { GenuiExportError, GENUI_ARTIFACT_FORMAT, GENUI_ARTIFACT_VERSION, type CreateGenuiArtifactOptions, type GenuiArtifactTheme, type GenuiArtifactV1 } from './types.ts'
 
 /** 复制 durable 状态并移除密码字段，同时过滤超限或畸形的 visualStates 与 quizAnswers。 */
-function safeState(state: BlockInteractionState | undefined, secretIds: Set<string>): BlockInteractionState | undefined {
+function safeState(spec: GenuiSpec, state: BlockInteractionState | undefined, secretIds: Set<string>): BlockInteractionState | undefined {
   if (state === undefined) return undefined
   const fields = Object.fromEntries(Object.entries(state.fields ?? {}).filter(([id]) => !secretIds.has(id)))
-  const visualStates = restoreVisualStates(state.visualStates)
-  const quizAnswers = state.quizAnswers === undefined
-    ? {}
-    : Object.fromEntries(
-      Object.entries(state.quizAnswers).filter(([, idx]) => typeof idx === 'number' && Number.isSafeInteger(idx) && idx >= 0),
-    )
+  // The tool drawer can export a durable draft without mounting a card first.
+  const { hiddenKeys } = resolveComputedVisibility(spec, {
+    fields, answers: state.answers ?? {}, multiAnswers: state.multiAnswers ?? {},
+  })
+  const visible = <T,>(values: Record<string, T>) =>
+    Object.fromEntries(Object.entries(values).filter(([id]) => !hiddenKeys.has(id)))
+  const visibleFields = visible(fields)
+  const visualStates: Record<string, string> = {}
+  const quizAnswers: Record<string, number> = Object.create(null)
+  if (state.visualStates || state.quizAnswers) {
+    const visuals = restoreVisualStates(state.visualStates)
+    const stable = Boolean(spec.stateId?.trim())
+    walkGenuiNodes(spec, (node, path) => {
+      if (node.type === 'visual' && node.id && !hiddenKeys.has(node.id)) {
+        const source = visualSource(node)
+        const raw = resolveVisualState(visuals, node.id, source, stable)
+        if (raw === undefined) return
+        visualStates[visualStateSlot(node.id, source, stable)] = JSON.stringify(
+          JSON.parse(raw), (key, value) => SENSITIVE_VISUAL_KEY.test(key) ? undefined : value,
+        )
+      }
+      if (node.type === 'quiz') {
+        const key = node.id ?? path
+        const index = state.quizAnswers?.[key]
+        if (!hiddenKeys.has(key) && index !== undefined && Number.isSafeInteger(index) && index >= 0 && index < node.options.length) {
+          quizAnswers[key] = index
+        }
+      }
+    })
+  }
   return {
-    ...(state.answers === undefined ? {} : { answers: { ...state.answers } }),
-    ...(state.multiAnswers === undefined ? {} : { multiAnswers: Object.fromEntries(Object.entries(state.multiAnswers).map(([id, values]) => [id, [...values]])) }),
+    ...(state.answers === undefined ? {} : { answers: visible(state.answers) }),
+    ...(state.multiAnswers === undefined ? {} : { multiAnswers: Object.fromEntries(Object.entries(visible(state.multiAnswers)).map(([id, values]) => [id, [...values]])) }),
     ...(state.locked === undefined ? {} : { locked: state.locked }),
-    ...(Object.keys(fields).length === 0 ? {} : { fields }),
+    ...(Object.keys(visibleFields).length === 0 ? {} : { fields: visibleFields }),
     ...(Object.keys(visualStates).length === 0 ? {} : { visualStates }),
     ...(Object.keys(quizAnswers).length === 0 ? {} : { quizAnswers }),
   }
@@ -78,7 +104,7 @@ export function createGenuiArtifact(
   const clonedItems = JSON.parse(JSON.stringify(portableSpec.items)) as GenuiNode[]
   const sanitizedSpec = { ...portableSpec, items: sanitizeNodes(clonedItems, secretIds) }
   const theme: GenuiArtifactTheme = options.theme ?? (typeof document !== 'undefined' && document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light')
-  const sanitizedState = safeState(state, secretIds)
+  const sanitizedState = safeState(sanitizedSpec, state, secretIds)
   return {
     format: GENUI_ARTIFACT_FORMAT,
     version: GENUI_ARTIFACT_VERSION,
