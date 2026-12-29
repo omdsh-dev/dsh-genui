@@ -75,9 +75,15 @@ export interface AnswersState {
   setAnswer: (group: string, choice: string) => void
   setMultiAnswer: (group: string, choice: string, checked: boolean) => void
   setField: (id: string, value: string) => void
-  /** Bounded local visual state snapshots keyed by `visualId@htmlFingerprint`. */
+  /** Bounded local visual state snapshots keyed by `visualId@htmlFingerprint` or `visualId@stable`. */
   visualStates?: Readonly<Record<string, string>>
+  /** True when the owning spec declares an explicit `stateId` (enabling stable visual slots). */
+  stableVisualSlot?: boolean
   setVisualState?: (slot: string, serialized: string) => void
+  /** Durable quiz selections keyed by `node.id ?? path`. */
+  quizAnswers?: Readonly<Record<string, number>>
+  setQuizAnswer?: (key: string, index: number | null) => void
+  clearQuizAnswers?: (keys?: readonly string[]) => void
   clear: () => void
   setLocked: (locked: boolean) => void
 }

@@ -13,6 +13,7 @@ import { extractDshUiFences } from './fence-feedback.ts'
 import { GENUI_PROMPT_ORDER } from './prompt-order.ts'
 import { nativeSubmission } from './dsh-go-submission.ts'
 import { compileDshGo, fitsNativeView } from './dsh-go-compiler.ts'
+import { countNativeDegradations } from './dsh-go-view.ts'
 import { emptyNativeState } from './dsh-go-types.ts'
 import type { NativeEffect, NativeEvent, NativeScope, NativeState, NativeView } from './dsh-go-types.ts'
 
@@ -150,6 +151,7 @@ export function installDshGoNative(ctx: Context, fenceEnabled: boolean | (() => 
         if (!document.valid) return info(en ? 'This document is incomplete or exceeds the native limits.':'此内容结构尚未完整，或已超过原生容量。')
         const state = saved(session,document)
         const compiled = compileDshGo(document.spec,'panel',state,locale,hash([document.generation,state]))
+        countNativeDegradations(compiled.degradations, count)
         return fitsNativeView(compiled.view,'panel') ? compiled.view:info(en ? 'This document exceeds the native panel limits. Its full content remains in the conversation.':'此内容超过原生面板容量，完整内容仍保留在对话中。')
       }
       const notify = (session: Session): void => {

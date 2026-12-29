@@ -171,12 +171,27 @@ function SocialCopyButton({ text, label, copiedLabel, className }: {
   )
 }
 
+import type { AnswersState } from './state.ts'
+
+function resolvePostText(
+  fallback: string,
+  fieldId: string | undefined,
+  answers: AnswersState | undefined,
+): string {
+  if (fieldId === undefined || answers === undefined) return fallback
+  if (answers.secretFields.has(fieldId)) return fallback
+  return Object.hasOwn(answers.fields, fieldId) ? answers.fields[fieldId]! : fallback
+}
+
 /** One card per post, joined by X's thread line, each with its own counter. */
-export function XPostNode({ node }: { node: GenuiXPost }): ReactElement {
+export function XPostNode({ node, answers }: { node: GenuiXPost; answers?: AnswersState | undefined }): ReactElement {
   const t = useT()
   const handle = handleOf(node.author)
   const limit = node.limit ?? X_POST_LIMIT
-  const posts = node.posts.slice(0, GENUI_LIMITS.maxXThreadPosts)
+  const posts = node.posts.slice(0, GENUI_LIMITS.maxXThreadPosts).map(post => ({
+    ...post,
+    text: resolvePostText(post.text, post.fieldId, answers),
+  }))
   const rejectedCount = posts.filter(post => { const level = xCharStatus(post.text, limit).level; return level === 'over' || level === 'invalid' }).length
   const label = posts.length > 1 ? t('social.xThread', { count: posts.length }) : t('social.xPost')
   const threadText = posts.map(post => post.text).join('\n\n')
@@ -254,13 +269,14 @@ function GlobeIcon(): ReactElement {
 }
 
 /** LinkedIn feed card with the "…see more" fold, expandable locally, and a device switch. */
-export function LinkedInPostNode({ node }: { node: GenuiLinkedInPost }): ReactElement {
+export function LinkedInPostNode({ node, answers }: { node: GenuiLinkedInPost; answers?: AnswersState | undefined }): ReactElement {
   const t = useT()
   const id = useId()
   const [device, setDevice] = useState<LinkedInDevice>(node.device ?? 'desktop')
   const [expanded, setExpanded] = useState(false)
-  const fold = linkedInFold(node.text, device)
-  const total = countLinkedInChars(node.text)
+  const liveText = resolvePostText(node.text, node.fieldId, answers)
+  const fold = linkedInFold(liveText, device)
+  const total = countLinkedInChars(liveText)
   const deviceName = t(device === 'mobile' ? 'social.mobile' : 'social.desktop').toLowerCase()
   const note = fold.truncated
     ? t('social.foldCut', {
@@ -287,7 +303,7 @@ export function LinkedInPostNode({ node }: { node: GenuiLinkedInPost }): ReactEl
                 <button type="button" className={css.seeMore} aria-expanded={false} aria-controls={textId} onClick={() => setExpanded(true)}>{t('social.seeMore')}</button>
               </>
             : <>
-                <PostText text={node.text} className={css.liInline} />
+                <PostText text={liveText} className={css.liInline} />
                 {fold.truncated && <>{' '}<button type="button" className={css.seeMore} aria-expanded aria-controls={textId} onClick={() => setExpanded(false)}>{t('social.seeLess')}</button></>}
               </>}
         </div>
@@ -299,7 +315,7 @@ export function LinkedInPostNode({ node }: { node: GenuiLinkedInPost }): ReactEl
       <div className={css.foldBar}>
         <span className={css.foldNote} data-truncated={fold.truncated ? 'true' : undefined}>{note}</span>
         <SocialCopyButton
-          text={node.text}
+          text={liveText}
           label={t('social.copyPost')}
           copiedLabel={t('label.copiedShort')}
         />

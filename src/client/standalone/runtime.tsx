@@ -5,7 +5,7 @@ import { GenuiActionContext } from '../action-context.ts'
 import { ErrorBoundary } from '../ErrorBoundary.tsx'
 import { fingerprint } from '../interaction-store.ts'
 import { parseGenuiArtifact } from '../artifact/parse.ts'
-import { setGenuiMediaOverrides } from '../media-overrides.ts'
+import { setGenuiMediaOverrides, setGenuiVisualOverrides } from '../media-overrides.ts'
 import { setLocale } from '../i18n/runtime.ts'
 import './bootstrap-types.ts'
 
@@ -31,9 +31,25 @@ function readMediaOverrides(): Map<string, string> | undefined {
   }
 }
 
+function readVisualOverrides(): Map<string, string> | undefined {
+  const element = document.querySelector<HTMLScriptElement>('#genui-visuals')
+  const encoded = element?.textContent?.trim()
+  if (encoded === undefined || encoded === '') return undefined
+  try {
+    const parsed: unknown = JSON.parse(encoded)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    const entries = Object.entries(parsed as Record<string, unknown>)
+      .filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+    return entries.length === 0 ? undefined : new Map(entries)
+  } catch {
+    return undefined
+  }
+}
+
 /** 挂载独立 artifact，并返回卸载该界面的函数。 */
 function mount(root: HTMLElement, rawArtifact: unknown): () => void {
   setGenuiMediaOverrides(readMediaOverrides())
+  setGenuiVisualOverrides(readVisualOverrides(), true)
   const artifact = parseGenuiArtifact(rawArtifact)
   if (artifact === null) throw new Error('invalid GenUI artifact')
   setLocale(artifact.presentation.locale)

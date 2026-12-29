@@ -30,7 +30,7 @@ import { normalizeGenuiSpec } from './genui-runtime/normalize.ts'
 import { diagnoseUnknownGenuiFields } from './genui-runtime/diagnostics.ts'
 import type { GenuiDiagnostic } from './genui-runtime/diagnostics.ts'
 import { GENUI_LIMITS } from './genui-runtime/limits.ts'
-import { isVisualFileName } from '../shared/visual.ts'
+import { isVisualFileName, isVisualSrc } from '../shared/visual.ts'
 import { analyzeSubmissionRegistry } from './submission-registry.ts'
 import { isTableRowDetailReachable, prepareTableRows, tableRowsForDetails } from './table-details.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
@@ -588,7 +588,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
           ...opt('name', str(quoteRecord.name, 120)),
           ...opt('handle', str(quoteRecord.handle, 60)),
         }
-        return [{ text, ...opt('images', images), ...opt('quote', quote) }]
+        return [{ text, ...opt('fieldId', str(record.fieldId, 64)), ...opt('images', images), ...opt('quote', quote) }]
       })
       if (posts.length === 0) return null
       return {
@@ -603,6 +603,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
       if (author === undefined || text === undefined) return null
       return {
         type: 'linkedin-post', author, text,
+        ...opt('fieldId', str(v.fieldId, 64)),
         ...opt('images', repairSocialImages(v.images ?? v.media)),
         ...opt('device', enu(v.device, LINKEDIN_DEVICES)),
         ...opt('timestamp', str(v.timestamp, 80)),
@@ -1082,6 +1083,10 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
         ...title,
         ...opt('id', id),
         ...(actions !== undefined && actions.length > 0 ? { actions } : {}),
+      }
+      if (v.src !== undefined) {
+        if (v.file !== undefined || v.html !== undefined || !isVisualSrc(v.src) || v.src.length > GENUI_LIMITS.maxString) return null
+        return { type: 'visual', src: v.src, ...metadata }
       }
       if (v.file !== undefined) {
         if (!isVisualFileName(v.file)) return null
@@ -3049,10 +3054,15 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
       }
       isNum('height')
       break
-    case 'visual':
+    case 'visual': {
+      if (v.src !== undefined && (v.file !== undefined || v.html !== undefined)) {
+        errors.push(`${at}: type 'visual' accepts only one of html, file, src`)
+      }
       if (v.file !== undefined) {
         if (!isVisualFileName(v.file)) errors.push(`${at}.file must be a flat ASCII .html or .htm file name (no folders or spaces)`)
         else if (v.html !== undefined) errors.push(`${at}: type 'visual' accepts either html or file, not both`)
+      } else if (v.src !== undefined) {
+        if (!isVisualSrc(v.src) || v.src.length > GENUI_LIMITS.maxString) errors.push(`${at}.src must be a same-origin /api/file URL`)
       } else if (typeof v.html !== 'string' || !v.html.trim()) errors.push(`${at}.html must be a non-empty HTML fragment`)
       else if (v.html.length > GENUI_LIMITS.maxCode) errors.push(`${at}.html length ${v.html.length} exceeds code limit ${GENUI_LIMITS.maxCode}; simplify the visual or write it to a file`)
       if (v.id !== undefined && !isVisualName(v.id)) errors.push(`${at}.id must be a trimmed string of 1–64 characters`)
@@ -3060,6 +3070,7 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
         errors.push(`${at}.actions must contain at most 16 trimmed action names of 1–64 characters each`)
       }
       break
+    }
     case 'mermaid':
       if (typeof v.code !== 'string') errors.push(`${at}: type 'mermaid' requires code (string)`)
       break

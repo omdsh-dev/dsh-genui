@@ -41,19 +41,42 @@ function UsageSummaryForHost({ path, writable }: { path: string; writable: boole
   const totals = new Map<string, number>()
   for (const row of data?.rows ?? []) totals.set(row.metric, (totals.get(row.metric) ?? 0) + row.count)
   const count = (...keys: string[]) => keys.reduce((n, k) => n + (totals.get(k) ?? 0), 0)
+  const ratio = (numerator: number, denominator: number): string => (
+    denominator > 0 ? `${Math.round((numerator / denominator) * 100)}%` : t('usage.noData')
+  )
   const top = [...totals].filter(([k]) => k.startsWith('component.')).sort((a, b) => b[1] - a[1]).slice(0, 5)
-  const values = [
-    [t('usage.cards'), count('card.inline', 'card.tool', 'card.sidechat')],
-    [t('usage.viewed'), count('card.viewed')],
-    [t('usage.actionable'), count('effect.actionable')],
-    [t('usage.used'), count('effect.used')],
-    [t('usage.copySuccess'), count('outcome.copy', 'outcome.table_copy')],
-    [t('usage.finished'), count('outcome.quiz', 'outcome.graded')],
-    [t('usage.formSent'), count('outcome.form_sent')],
-    [t('usage.fallback'), count('fence.invalid_json', 'fence.invalid_spec', 'fence.trailing')],
-    [t('usage.sent'), count('action.sent')],
-    [t('usage.failures'), count('action.failed', 'action.unavailable')],
-  ] as const
+  const fallbackCount = count('fence.invalid_json', 'fence.invalid_spec', 'fence.trailing')
+  const totalFences = count('fence.inline', 'fence.panel') + fallbackCount
+  const sentCount = count('action.sent')
+  const failureCount = count('action.failed', 'action.unavailable')
+  const actionableCount = count('effect.actionable')
+  const usedCount = count('effect.used')
+  const localInteractions = count(
+    'panel.tools_open', 'panel.continue_with_state', 'card.refine',
+    'tool.save', 'tool.update', 'tool.open', 'tool.delete', 'tool.undo', 'tool.reset', 'tool.import',
+    'visual.state_save', 'export.svg', 'export.png',
+  )
+  const nativeFallbacks = count(
+    'native.degrade_unmapped', 'native.degrade_unsupported', 'native.degrade_panel_only',
+  )
+  const values: ReadonlyArray<readonly [string, string]> = [
+    [t('usage.cards'), count('card.inline', 'card.tool', 'card.sidechat').toLocaleString()],
+    [t('usage.viewed'), count('card.viewed').toLocaleString()],
+    [t('usage.actionable'), actionableCount.toLocaleString()],
+    [t('usage.used'), usedCount.toLocaleString()],
+    [t('usage.actionableRate'), ratio(usedCount, actionableCount)],
+    [t('usage.resultCount'), count('effect.result').toLocaleString()],
+    [t('usage.copySuccess'), count('outcome.copy', 'outcome.table_copy').toLocaleString()],
+    [t('usage.finished'), count('outcome.quiz', 'outcome.graded').toLocaleString()],
+    [t('usage.formSent'), count('outcome.form_sent').toLocaleString()],
+    [t('usage.fallback'), fallbackCount.toLocaleString()],
+    [t('usage.fallbackRate'), ratio(fallbackCount, totalFences)],
+    [t('usage.sent'), sentCount.toLocaleString()],
+    [t('usage.deliveryRate'), ratio(sentCount, sentCount + failureCount)],
+    [t('usage.failures'), failureCount.toLocaleString()],
+    [t('usage.localInteractions'), localInteractions.toLocaleString()],
+    [t('usage.nativeFallbacks'), nativeFallbacks.toLocaleString()],
+  ]
   return (
     <>
       <div className={styles.footer}>
@@ -76,9 +99,10 @@ function UsageSummaryForHost({ path, writable }: { path: string; writable: boole
       {data && state !== 'error' && <>
         <p className={styles.hint}>{t('usage.period', { days: RETENTION_DAYS })}</p>
         <dl className={styles.counts}>
-          {values.map(([title, value]) => <div key={title}><dt>{title}</dt><dd>{value.toLocaleString()}</dd></div>)}
+          {values.map(([title, value]) => <div key={title}><dt>{title}</dt><dd>{value}</dd></div>)}
         </dl>
         {top.length > 0 && <p className={styles.hint}>{t('usage.top')} · {top.map(([k, n]) => k.slice(10) + ' ' + n).join(' · ')}</p>}
+        <p className={styles.hint}>{t('usage.methodology')}</p>
         {(data.dropped > 0 || count('client.dropped') > 0) && <p className={styles.error}>{t('usage.dropped')}</p>}
       </>}
     </>

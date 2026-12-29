@@ -34,3 +34,10 @@ export function isVisualMode(value: unknown): value is VisualMode {
 export function isVisualFileName(value: unknown): value is string {
   return typeof value === 'string' && VISUAL_FILE_RE.test(value)
 }
+
+/** Only the host's file endpoint can supply a workspace HTML visual. */
+export function isVisualSrc(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.startsWith('/api/file?') || value !== value.trim()) return false
+  const path = new URL(value, 'https://host.invalid').searchParams.get('path')
+  return path !== null && /\.html?$/i.test(path)
+}

@@ -435,8 +435,8 @@ function renderNodeBody(
     case 'editor': return <EditorNode key={JSON.stringify([path, node.id])} node={node} answers={answers} />
     case 'entity-card': return <EntityCardNode key={key} node={node} onAction={onAction} />
     case 'popover': return <PopoverNode key={key} node={node} />
-    case 'x-post': return <XPostNode key={key} node={node} />
-    case 'linkedin-post': return <LinkedInPostNode key={JSON.stringify([path, node.device ?? 'desktop'])} node={node} />
+    case 'x-post': return <XPostNode key={key} node={node} answers={answers} />
+    case 'linkedin-post': return <LinkedInPostNode key={JSON.stringify([path, node.device ?? 'desktop'])} node={node} answers={answers} />
     case 'compare': return <CompareNode key={key} node={node} />
     case 'choices': return <ChoicesNode key={JSON.stringify([path, node.group, answers?.round ?? 0])} node={node} onAction={onAction} answers={answers} />
     case 'image': return <ImageNode key={`${key}:${node.src}`} node={node} />
@@ -660,7 +660,7 @@ function renderNodeBody(
     case 'gantt': return <GanttNode key={key} node={node} onAction={onAction} />
     case 'file-tree': return <FileTreeNode key={key} node={node} />
     case 'breadcrumb': return <BreadcrumbNode key={key} node={node} />
-    case 'quiz': return <QuizNode key={key} node={node} onAction={onAction} />
+    case 'quiz': return <QuizNode key={key} node={node} onAction={onAction} answers={answers} path={path} />
     case 'diagram': return <DiagramNode key={key} node={node} answers={answers} />
 
     case 'echart': return <EChartNode key={key} node={node} />

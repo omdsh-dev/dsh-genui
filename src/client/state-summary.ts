@@ -10,6 +10,7 @@
  * MAX_SUMMARY_CHARS (600) characters so composer drafts stay compact and readable.
  */
 import { resolveComputedVisibility } from './computed-visibility.ts'
+import { resolveVisualState, restoreVisualStates, visualSource } from './blocks/visual-state.ts'
 import { t } from './i18n/index.ts'
 import type { BlockInteractionState } from './interaction-store.ts'
 import { parseDecimalNumber } from './safe-math.ts'
@@ -19,6 +20,8 @@ import { walkGenuiNodes } from './walk-spec.ts'
 
 export const MAX_SUMMARY_ENTRIES = 16
 export const MAX_SUMMARY_CHARS = 600
+
+const SENSITIVE_VISUAL_KEY = /(?:password|passwd|secret|token|api[-_]?key|credential|auth|private[-_]?key)/i
 
 export interface StateSummaryEntry {
   key: string
@@ -49,6 +52,43 @@ function compactValue(raw: string, maxLen = 80): string {
   const normalized = raw.replace(/\s+/g, ' ').trim()
   if (normalized.length <= maxLen) return normalized
   return `${normalized.slice(0, maxLen - 1)}…`
+}
+
+function flattenVisualJson(
+  prefix: string,
+  value: unknown,
+  out: StateSummaryEntry[],
+  depth = 0,
+): void {
+  if (out.length >= MAX_SUMMARY_ENTRIES * 2 || depth > 3) return
+  if (value === null || value === undefined) return
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed !== '') out.push({ key: prefix, value: compactValue(trimmed) })
+    return
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    out.push({ key: prefix, value: String(value) })
+    return
+  }
+  if (Array.isArray(value)) {
+    const primitives = value
+      .filter((item): item is string | number | boolean =>
+        typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean')
+      .map(item => String(item).trim())
+      .filter(Boolean)
+    if (primitives.length > 0) {
+      out.push({ key: prefix, value: compactValue(primitives.join(', ')) })
+    }
+    return
+  }
+  if (typeof value === 'object') {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      const cleanKey = k.trim()
+      if (cleanKey === '' || SENSITIVE_VISUAL_KEY.test(cleanKey)) continue
+      flattenVisualJson(`${prefix}.${cleanKey}`, v, out, depth + 1)
+    }
+  }
 }
 
 /** Extract a deterministic, secret-free, visibility-aware state summary from a spec + snapshot. */
@@ -98,6 +138,26 @@ export function extractSanitizedStateSummary(
     const nonEmpty = choices.map(c => c.trim()).filter(Boolean)
     if (nonEmpty.length === 0) continue
     rawEntries.push({ key: group, value: compactValue(nonEmpty.join(', ')) })
+  }
+
+  const safeVisualStates = restoreVisualStates(state.visualStates)
+  if (Object.keys(safeVisualStates).length > 0) {
+    const stable = typeof spec.stateId === 'string' && spec.stateId.trim() !== ''
+    const seenVisualIds = new Set<string>()
+    walkGenuiNodes(spec, node => {
+      if (node.type !== 'visual' || typeof node.id !== 'string' || node.id.trim() === '') return
+      if (hiddenKeys.has(node.id) || seenVisualIds.has(node.id)) return
+      seenVisualIds.add(node.id)
+      const source = visualSource(node)
+      const raw = resolveVisualState(safeVisualStates, node.id, source, stable)
+      if (raw === undefined) return
+      try {
+        const parsed = JSON.parse(raw) as unknown
+        flattenVisualJson(node.id, parsed, rawEntries)
+      } catch {
+        // Ignore unparseable snapshots.
+      }
+    })
   }
 
   if (rawEntries.length === 0) return { entries: [], text: '', count: 0, truncated: false }

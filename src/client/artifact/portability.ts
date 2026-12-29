@@ -86,6 +86,12 @@ function scan(items: unknown[], report: GenuiPortabilityReport, assets: Set<Genu
       if (typeof node.file === 'string') {
         const title = typeof node.title === 'string' && node.title.trim() ? node.title.trim() : undefined
         ;(report.fileVisuals ??= []).push({ file: node.file, ...(title === undefined ? {} : { title }) })
+      } else if (typeof node.src === 'string' && node.src.trim() !== '') {
+        const src = safeMediaSrc(node.src.trim())
+        if (src !== undefined) {
+          report.externalVisuals ??= []
+          if (!report.externalVisuals.includes(src)) report.externalVisuals.push(src)
+        }
       }
     }
     if (node.type === 'scene3d') assets.add('three')

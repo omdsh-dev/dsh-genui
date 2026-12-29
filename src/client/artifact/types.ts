@@ -23,8 +23,10 @@ export interface GenuiPortabilityReport {
   hasModelActions: boolean
   /** The exported document needs to embed a local srcdoc. */
   hasVisual?: true
-  /** File-backed visuals cannot be read by an offline standalone document. */
+  /** Plugin visual files eligible for embedding in the standalone document. */
   fileVisuals?: Array<{ file: string; title?: string }>
+  /** File-backed visual URLs (`visual.src`) referenced by the spec. */
+  externalVisuals?: string[]
 }
 
 export type GenuiExportErrorCode =

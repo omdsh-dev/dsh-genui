@@ -1,13 +1,13 @@
 import { CardResult, useCardResult, type LocalResult } from '../card-result.ts'
 import { cardResult, interactCard, observeCard, track, trackCard } from '../usage.ts'
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useGenuiDraft } from '../action-context.ts'
 import type { BlockInteractionState } from '../interaction-store.ts'
 import { useT } from '../i18n/index.ts'
 import { GenuiBlock } from '../GenuiBlock.tsx'
 import type { GenuiBlockProps } from '../blocks/state.ts'
 import { buildCardRefineDraft } from '../state-summary.ts'
-import { MAX_SAVED_TOOLS, saveToolFromArtifact } from '../tool-store.ts'
+import { getSavedTool, MAX_SAVED_TOOLS, saveToolFromArtifact, subscribeSavedTools, updateSavedTool } from '../tool-store.ts'
 import { useMenuKeyboard } from '../a11y/index.ts'
 import { analyzeGenuiPortability } from './portability.ts'
 import { collectGenuiMediaRefs, hasSameOriginMedia, isDefaultAllowedMediaPath } from './media.ts'
@@ -19,6 +19,7 @@ import css from './ArtifactExport.module.css'
 interface ArtifactExportMenuProps {
   getArtifact: () => ReturnType<typeof createGenuiArtifact>
   getRefineDraft: () => string
+  activeToolId?: string | null
 }
 
 /** 导出入口的图标字形：托盘 + 下箭头（“导出为文件”），14px 描边、随文字取色。 */
@@ -62,7 +63,7 @@ async function copyFallback(text: string): Promise<boolean> {
 }
 
 /** 提供卡片微调入口、收藏为工具，以及 JSON 和 HTML 的本地化导出菜单。 */
-const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRefineDraft }: ArtifactExportMenuProps) {
+const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRefineDraft, activeToolId }: ArtifactExportMenuProps) {
   const t = useT()
   const insertDraft = useGenuiDraft()
   const rootRef = useRef<HTMLDivElement>(null)
@@ -73,6 +74,10 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRe
   const [statusMessage, setStatusMessage] = useState('')
   const statusTimerRef = useRef<number>(0)
   const result = useCardResult()
+  const activeTool = useSyncExternalStore(
+    subscribeSavedTools,
+    () => (activeToolId ? getSavedTool(activeToolId) : undefined),
+  )
   const spec = useMemo(() => getArtifact().spec, [getArtifact])
   const report = useMemo(() => analyzeGenuiPortability(spec), [spec])
   const fileVisuals = report.fileVisuals ?? []
@@ -128,6 +133,7 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRe
   const refineCard = async (): Promise<void> => {
     setOpen(false)
     setErrorMessage('')
+    track('card.refine')
     const draft = getRefineDraft()
     if (insertDraft !== undefined) {
       const accepted = insertDraft(draft)
@@ -138,6 +144,26 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRe
     else setErrorMessage(t('artifact.refineCopyFailed'))
   }
 
+  const updateCurrentTool = (): void => {
+    setOpen(false)
+    setErrorMessage('')
+    setStatusMessage('')
+    if (activeTool === undefined) return
+    try {
+      const outcome = updateSavedTool(activeTool.id, getArtifact())
+      if (outcome.ok) {
+        track('tool.update')
+        showStatus(t('artifact.updatedTool'))
+        return
+      }
+      if (outcome.code === 'too-large') setErrorMessage(t('artifact.saveToolTooLarge'))
+      else if (outcome.code === 'quota') setErrorMessage(t('artifact.saveToolQuota'))
+      else setErrorMessage(t('artifact.saveToolFailed'))
+    } catch {
+      setErrorMessage(t('artifact.saveToolFailed'))
+    }
+  }
+
   const saveAsTool = (): void => {
     setOpen(false)
     setErrorMessage('')
@@ -145,6 +171,7 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRe
     try {
       const outcome = saveToolFromArtifact(getArtifact())
       if (outcome.ok) {
+        track('tool.save')
         showStatus(t('artifact.savedAsTool'))
         return
       }
@@ -215,13 +242,19 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({ getArtifact, getRe
       </button>
       {open && (
         <div ref={menuRef} className={css.menu} role="menu" onKeyDown={onMenuKeyDown}>
-          <button type="button" role="menuitem" tabIndex={-1} className={css.item} onClick={saveAsTool}>{t('artifact.saveTool')}</button>
+          {activeTool !== undefined && (
+            <button type="button" role="menuitem" tabIndex={-1} className={css.item} onClick={updateCurrentTool}>{t('artifact.updateTool')}</button>
+          )}
+          <button type="button" role="menuitem" tabIndex={-1} className={css.item} onClick={saveAsTool}>
+            {t(activeTool !== undefined ? 'artifact.saveAsNewTool' : 'artifact.saveTool')}
+          </button>
           {fileVisuals.length > 0 && (
             <span className={css.menuNotice}>{t('artifact.fileVisualNotice', { count: fileVisuals.length, names: fileVisualNames })}</span>
           )}
           <button type="button" role="menuitem" tabIndex={-1} className={css.item} disabled={report.customTypes.length > 0} onClick={() => void exportAs('html')}>{t('artifact.exportHtml')}</button>
           {mediaNotice?.inline && <span className={css.menuNotice}>{t('artifact.inlineMediaNotice')}</span>}
           {mediaNotice?.external && <span className={css.menuNotice}>{t('artifact.externalMediaNotice')}</span>}
+          {(report.externalVisuals?.length ?? 0) > 0 && <span className={css.menuNotice}>{t('artifact.inlineVisualNotice')}</span>}
           {report.customTypes.length > 0 && <span className={css.menuNotice}>{t('artifact.unsupportedCustom', { types: report.customTypes.join(', ') })}</span>}
           <button type="button" role="menuitem" tabIndex={-1} className={css.item} onClick={() => void exportAs('json')}>{t('artifact.exportJson')}</button>
         </div>
@@ -234,12 +267,13 @@ export interface ExportableGenuiBlockProps extends GenuiBlockProps {
   usageSurface?: 'inline' | 'tool' | 'sidechat'
   streamed?: boolean
   exportEnabled?: boolean
+  activeToolId?: string | null
 }
 
 /** 在完成态 GenUI 外层显示卡片微调与 artifact 导出菜单。 */
 export function ExportableGenuiBlock(props: ExportableGenuiBlockProps) {
   const stateRef = useRef<BlockInteractionState | undefined>(undefined)
-  const { exportEnabled = true, usageSurface, streamed = false, onStateSnapshot, ...blockProps } = props
+  const { exportEnabled = true, usageSurface, streamed = false, activeToolId, onStateSnapshot, ...blockProps } = props
   const onStateSnapshotRef = useRef(onStateSnapshot)
   onStateSnapshotRef.current = onStateSnapshot
   const captureState = useCallback((state: BlockInteractionState) => {
@@ -267,7 +301,13 @@ export function ExportableGenuiBlock(props: ExportableGenuiBlockProps) {
     <div ref={card} data-genui-artifact onClickCapture={interact} onChangeCapture={interact}>
       <CardResult.Provider value={result}>
         <GenuiBlock {...blockProps} onStateSnapshot={captureState} />
-        {exportEnabled && <ArtifactExportMenu getArtifact={getArtifact} getRefineDraft={getRefineDraft} />}
+        {exportEnabled && (
+          <ArtifactExportMenu
+            getArtifact={getArtifact}
+            getRefineDraft={getRefineDraft}
+            {...(activeToolId !== undefined ? { activeToolId } : {})}
+          />
+        )}
       </CardResult.Provider>
     </div>
   )

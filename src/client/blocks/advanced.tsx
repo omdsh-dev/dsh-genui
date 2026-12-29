@@ -14,6 +14,7 @@ import zoomCss from './mermaid-zoom.module.css'
 import { MermaidZoomDialog } from './mermaid-zoom.tsx'
 import { exportSvgElementAsPng, exportSvgElementAsSvg } from './chart-export.ts'
 import { QuizSummaryContext } from '../quiz-summary-context.ts'
+import { useFileLinkOpen } from '../file-link-context.tsx'
 import { GENUI_LIMITS } from '../genui-runtime/index.ts'
 import { renderMermaid } from '../mermaid-lazy.ts'
 import { ErrorNotice } from '../ErrorNotice.tsx'
@@ -682,7 +683,24 @@ function FileGlyph() {
   )
 }
 
+function safeTreeRelPath(segments: readonly string[]): string | undefined {
+  const parts: string[] = []
+  for (const raw of segments) {
+    const trimmed = raw.trim()
+    if (trimmed === '') return undefined
+    if (trimmed.startsWith('/') || trimmed.startsWith('\\') || /^[a-zA-Z]:/.test(trimmed)) return undefined
+    const cleaned = trimmed.replace(/\/+$/, '')
+    if (cleaned === '') return undefined
+    for (const piece of cleaned.split('/')) {
+      if (piece === '' || piece === '.' || piece === '..' || piece.includes('\\')) return undefined
+      parts.push(piece)
+    }
+  }
+  return parts.length > 0 ? parts.join('/') : undefined
+}
+
 export const FileTreeNode = memo(function FileTreeNode({ node }: { node: GenuiFileTree }) {
+  const openFile = useFileLinkOpen()
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const toggle = (k: string): void => {
     setCollapsed(prev => {
@@ -695,12 +713,14 @@ export const FileTreeNode = memo(function FileTreeNode({ node }: { node: GenuiFi
   // Children live in their OWN container under the row. They used to be
   // appended inside `.ftRow` (display: flex), so a nested tree rendered
   // side-by-side on one line instead of stacking.
-  const renderNode = (n: GenuiFileTreeNode, depth: number, path: string): ReactNode => {
+  const renderNode = (n: GenuiFileTreeNode, depth: number, collapseKey: string, segments: readonly string[]): ReactNode => {
     if (depth > GENUI_LIMITS.maxTreeDepth) return null
     const isDir = n.type === 'dir' || (n.children !== undefined && n.children.length > 0)
-    const folded = isDir && collapsed.has(path)
+    const folded = isDir && collapsed.has(collapseKey)
+    const nextSegments = [...segments, n.name]
+    const relPath = isDir ? undefined : safeTreeRelPath(nextSegments)
     return (
-      <div key={path}>
+      <div key={collapseKey}>
         <div className={css.ftRow} style={{ paddingLeft: `${depth * 14 + 4}px` }}>
           {Array.from({ length: depth }, (_v, i) => (
             <span key={i} className={css.ftGuide} style={{ left: `${4 + i * 14 + 6}px` }} aria-hidden />
@@ -710,7 +730,7 @@ export const FileTreeNode = memo(function FileTreeNode({ node }: { node: GenuiFi
               type="button"
               className={css.ftNameBtn}
               aria-expanded={!folded}
-              onClick={() => toggle(path)}
+              onClick={() => toggle(collapseKey)}
             >
               <span
                 className={css.ftChevron}
@@ -724,8 +744,25 @@ export const FileTreeNode = memo(function FileTreeNode({ node }: { node: GenuiFi
               </span>
               <span className={`${css.ftName} ${css.ftDir}`}>{n.name}</span>
             </button>
+          ) : openFile !== undefined && relPath !== undefined ? (
+            <button
+              type="button"
+              className={`${css.ftNameBtn} ${css.ftNameLeaf}`}
+              title={relPath}
+              aria-label={`${n.name} (${relPath})`}
+              onClick={event => {
+                event.stopPropagation()
+                openFile(relPath)
+              }}
+            >
+              <span className={css.ftChevron} aria-hidden />
+              <span className={css.ftGlyph} aria-hidden>
+                <FileGlyph />
+              </span>
+              <span className={`${css.ftName} ${css.inlineFileLink}`}>{n.name}</span>
+            </button>
           ) : (
-            <span className={`${css.ftNameBtn} ${css.ftNameLeaf}`}>
+            <span className={`${css.ftNameBtn} ${css.ftNameLeaf}`} title={relPath}>
               <span className={css.ftChevron} aria-hidden />
               <span className={css.ftGlyph} aria-hidden>
                 <FileGlyph />
@@ -736,13 +773,13 @@ export const FileTreeNode = memo(function FileTreeNode({ node }: { node: GenuiFi
         </div>
         {isDir && !folded && (
           <div className={css.ftChildren}>
-            {(n.children ?? []).map((c, ci) => renderNode(c, depth + 1, `${path}/${ci}`))}
+            {(n.children ?? []).map((c, ci) => renderNode(c, depth + 1, `${collapseKey}/${ci}`, nextSegments))}
           </div>
         )}
       </div>
     )
   }
-  return <div className={css.fileTree}>{node.items.slice(0, GENUI_LIMITS.maxListItems).map((n, i) => renderNode(n, 0, String(i)))}</div>
+  return <div className={css.fileTree}>{node.items.slice(0, GENUI_LIMITS.maxListItems).map((n, i) => renderNode(n, 0, String(i), []))}</div>
 })
 
 /** Quiz: a self-contained teaching question. Selecting an option marks it
@@ -750,25 +787,40 @@ export const FileTreeNode = memo(function FileTreeNode({ node }: { node: GenuiFi
  * `action`, the chosen answer is ALSO sent back to the model
  * (`{type:'quiz', question, answer, correct}`) so the model can collect or
  * grade it — the in-place judging stays local (no round trip needed). */
-export const QuizNode = memo(function QuizNode({ node, onAction }: {
+export const QuizNode = memo(function QuizNode({ node, onAction, answers, path }: {
   node: GenuiQuiz
   onAction?: GenuiBlockProps['onAction']
+  answers?: AnswersState | undefined
+  path?: string | undefined
 }) {
   const t = useT()
   const outcome = useCardResult()
   const quizSummary = useContext(QuizSummaryContext)
   const fallbackKey = useId()
-  const quizKey = node.id ?? fallbackKey
-  const [selected, setSelected] = useState<number | null>(null)
+  const quizKey = node.id ?? path ?? fallbackKey
+  const [localSelected, setLocalSelected] = useState<number | null>(null)
   // `id` is the documented reset signal: when the model swaps the quiz in
   // place (same tree position, new question), the component instance is
   // reused, so the answered state must not leak onto the new question.
   const [prevId, setPrevId] = useState(node.id)
   if (node.id !== prevId) {
     setPrevId(node.id)
-    setSelected(null)
+    setLocalSelected(null)
   }
   const options = node.options.slice(0, GENUI_LIMITS.maxQuizOptions)
+  const durableMode = answers?.setQuizAnswer !== undefined
+  const persistedChoice = durableMode && answers?.quizAnswers !== undefined && Object.hasOwn(answers.quizAnswers, quizKey)
+    ? answers.quizAnswers[quizKey]!
+    : null
+  const rawSelected = durableMode ? persistedChoice : localSelected
+  const selected = rawSelected !== null && rawSelected >= 0 && rawSelected < options.length ? rawSelected : null
+  const setSelected = useCallback((next: number | null) => {
+    if (durableMode) {
+      answers?.setQuizAnswer?.(quizKey, next)
+    } else {
+      setLocalSelected(next)
+    }
+  }, [durableMode, answers, quizKey])
   const answered = selected !== null
   const chosen = selected === null ? undefined : options[selected]
   const correct = chosen?.correct === true

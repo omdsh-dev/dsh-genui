@@ -131,14 +131,14 @@ describe('artifact export entry points', () => {
     expect(screen.getByText(/外部媒体/)).toBeTruthy()
   })
 
-  it('warns before export which file-backed visuals stay out of the offline HTML', () => {
+  it('lists file-backed visuals eligible for offline embedding', () => {
     render(<ExportableGenuiBlock spec={{ items: [
       { type: 'visual', title: 'Poster', file: 'poster.html' },
       { type: 'visual', html: '<p>Inline stays portable</p>' },
     ] }} />)
     expect(screen.queryByText(/文件型图/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '导出' }))
-    expect(screen.getByText(/离线 HTML 导出不会包含以下 1 张文件型图：Poster \(poster\.html\)/)).toBeTruthy()
+    expect(screen.getByText(/离线 HTML 将尝试内嵌以下 1 张文件型图（Poster \(poster\.html\)/)).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: 'HTML' })).toBeTruthy()
   })
 

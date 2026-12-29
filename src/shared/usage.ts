@@ -1,9 +1,16 @@
-/** v1 is a closed counter vocabulary. Neither side accepts arbitrary dimensions. */
+/**
+ * Closed counter vocabulary, split into two layers:
+ * - `REMOTE_V1_*`: frozen v1 allowlist accepted by the remote Worker. Never add
+ *   new keys here without a coordinated Worker schema bump.
+ * - `LOCAL_*`: local-only counters stored in the owner's SQLite and shown in
+ *   UsageSummary / CSV / JSON exports, never uploaded to the v1 Worker.
+ */
 import { GENUI_NATIVE_TYPES } from '../client/genui-runtime/schema.ts'
 
 export const USAGE_PATH = '/api/genui/usage'
 export const RETENTION_DAYS = 30
-export const CLIENT_METRICS = new Set([
+
+export const REMOTE_V1_CLIENT_METRICS = new Set([
   'effect.visible', 'effect.streamed', 'effect.actionable', 'effect.used', 'effect.result',
   'outcome.copy', 'outcome.table_copy', 'outcome.copy_failed', 'outcome.quiz', 'outcome.graded',
   'outcome.form_sent', 'outcome.form_failed', 'outcome.form_unavailable',
@@ -21,7 +28,22 @@ export const CLIENT_METRICS = new Set([
   ...Array.from(GENUI_NATIVE_TYPES, type => 'component.' + type),
   ...Array.from(GENUI_NATIVE_TYPES, type => 'control.' + type),
 ])
-export const HOST_METRICS = [
+
+export const LOCAL_CLIENT_METRICS = new Set([
+  'control.quiz-explain',
+  'panel.tools_open', 'panel.continue_with_state', 'card.refine',
+  'tool.save', 'tool.update', 'tool.open', 'tool.delete', 'tool.undo', 'tool.reset', 'tool.import',
+  'visual.state_save', 'visual.action_blocked', 'visual.timeout',
+  'export.svg', 'export.png', 'export.svg_failed', 'export.png_failed',
+  'settings.skill_compact', 'settings.skill_full',
+])
+
+export const CLIENT_METRICS = new Set([
+  ...REMOTE_V1_CLIENT_METRICS,
+  ...LOCAL_CLIENT_METRICS,
+])
+
+export const REMOTE_V1_HOST_METRICS = [
   'distribution.registry', 'distribution.github', 'distribution.git', 'distribution.archive',
   'distribution.local', 'distribution.unknown', 'entry.script', 'version.upgrade',
   'onboarding.first_seen', 'onboarding.upgrade',
@@ -29,6 +51,16 @@ export const HOST_METRICS = [
   'validate.valid', 'validate.warning', 'validate.repaired', 'validate.invalid',
   'render_ui.valid', 'render_ui.invalid', 'feedback.repair', 'feedback.delivery', 'feedback.failed',
   'qr.delivered', 'qr.failed', 'native.action', 'native.followup',
+] as const
+
+export const LOCAL_HOST_METRICS = [
+  'settings.skill_compact', 'settings.skill_full',
+  'native.degrade_unmapped', 'native.degrade_unsupported', 'native.degrade_panel_only',
+] as const
+
+export const HOST_METRICS = [
+  ...REMOTE_V1_HOST_METRICS,
+  ...LOCAL_HOST_METRICS,
 ] as const
 export interface UsageStatus {
   enabled: boolean

@@ -9,7 +9,7 @@
  * @module @changfenhuang/dsh-genui
  */
 
-import { USAGE_PATH } from '../shared/usage.ts'
+import { USAGE_PATH, type CountHost } from '../shared/usage.ts'
 import { distribution } from './usage-source.ts'
 import { createUsage } from './usage.ts'
 import { Context } from '@deepseek-ai/cordis'
@@ -502,7 +502,10 @@ function isSkillLoader(tool: ToolDefinition | undefined): boolean {
  * Resolve the variant per read: the registry caches list() results, while get()
  * still runs for each loaded skill, so changing skillMode takes effect without a remount.
  */
-function bundledSkillProvider(skillMode: () => SkillMode = () => DEFAULT_SKILL_MODE): SkillProvider {
+function bundledSkillProvider(
+  skillMode: () => SkillMode = () => DEFAULT_SKILL_MODE,
+  count?: CountHost,
+): SkillProvider {
   return {
     name: BUNDLED_SKILL_PROVIDER,
     list: async () => {
@@ -520,7 +523,9 @@ function bundledSkillProvider(skillMode: () => SkillMode = () => DEFAULT_SKILL_M
       }]
     },
     get: async () => {
-      const { path, content, description } = await readBundledSkill(skillMode())
+      const mode = skillMode()
+      const { path, content, description } = await readBundledSkill(mode)
+      count?.(mode === 'compact' ? 'settings.skill_compact' : 'settings.skill_full')
       return {
         name: 'genui',
         description,
@@ -687,7 +692,7 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   })
 
   ctx.inject(['skills'], (skillCtx) => {
-    skillCtx.skills.registerProvider(() => bundledSkillProvider(() => live().skillMode))
+    skillCtx.skills.registerProvider(() => bundledSkillProvider(() => live().skillMode, usage.count))
   })
 
   // GenUI provides its own custom settings page (`settings.section`). Tell the

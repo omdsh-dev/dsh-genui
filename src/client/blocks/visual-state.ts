@@ -7,22 +7,30 @@ export const VISUAL_MAX_ACTION_PAYLOAD_BYTES = 4 * 1024
 export const VISUAL_ACTION_MIN_INTERVAL_MS = 1500
 export const VISUAL_ACTION_MAX_PER_MINUTE = 10
 
-/** Stable state slot for a visual node: changing html starts from a clean slate. */
-export function visualStateSlot(id: string, html: string): string {
-  return `${id}@${fingerprint(html)}`
+/** Stable state slot for a visual node: explicit `stateId` uses `id@stable`, otherwise `id@fingerprint(source)`. */
+export function visualStateSlot(id: string, source: string, stable = false): string {
+  return stable ? `${id}@stable` : `${id}@${fingerprint(source)}`
 }
 
-/**
- * Stable local state slot for a visual node. Inline nodes hash their HTML;
- * file-backed nodes hash the immutable versioned file reference so GenuiBlock
- * can register the slot before the fragment is fetched, and a new version gets
- * a fresh slot.
- */
-export function visualNodeSlot(node: Pick<GenuiVisual, 'id' | 'html' | 'file'>): string | undefined {
-  if (typeof node.id !== 'string' || node.id.trim() === '') return undefined
-  if (typeof node.file === 'string') return visualStateSlot(node.id, `file:${node.file}`)
-  if (typeof node.html === 'string') return visualStateSlot(node.id, node.html)
-  return undefined
+/** Resolve saved visual state, falling back from `id@stable` to `id@fingerprint(source)` for cross-version continuity. */
+export function resolveVisualState(
+  visualStates: Readonly<Record<string, string>> | undefined,
+  id: string,
+  source: string,
+  stable = false,
+): string | undefined {
+  if (visualStates === undefined) return undefined
+  if (stable) {
+    const stableKey = visualStateSlot(id, source, true)
+    if (Object.hasOwn(visualStates, stableKey)) return visualStates[stableKey]
+  }
+  const fpKey = visualStateSlot(id, source, false)
+  return Object.hasOwn(visualStates, fpKey) ? visualStates[fpKey] : undefined
+}
+
+// Use the immutable file reference before fetching so hydration and export agree.
+export function visualSource(node: GenuiVisual): string {
+  return typeof node.file === 'string' ? `file:${node.file}` : node.html ?? node.src ?? ''
 }
 
 function utf8ByteLength(text: string): number {

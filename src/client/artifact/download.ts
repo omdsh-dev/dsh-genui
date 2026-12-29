@@ -22,19 +22,25 @@ export function downloadBlob(blob: Blob, filename: string): void {
 }
 
 /** 下载规范化 GenUI JSON artifact。 */
-export function downloadGenuiArtifactJson(artifact: GenuiArtifactV1): void {
+export function downloadGenuiArtifactJson(artifact: GenuiArtifactV1, filenameTitle?: string): void {
   try {
-    downloadBlob(new Blob([serializeGenuiArtifact(artifact)], { type: 'application/json;charset=utf-8' }), sanitizeArtifactFilename(artifact.spec.title, '.genui.json'))
+    downloadBlob(
+      new Blob([serializeGenuiArtifact(artifact)], { type: 'application/json;charset=utf-8' }),
+      sanitizeArtifactFilename(filenameTitle ?? artifact.spec.title, '.genui.json'),
+    )
   } catch (error) {
     throw new GenuiExportError('download-failed', error instanceof Error ? error.message : 'artifact download failed')
   }
 }
 
 /** 生成并下载独立 HTML。 */
-export async function downloadGenuiArtifactHtml(artifact: GenuiArtifactV1): Promise<void> {
+export async function downloadGenuiArtifactHtml(artifact: GenuiArtifactV1, filenameTitle?: string): Promise<void> {
   try {
     const html = await buildStandaloneHtml(artifact)
-    downloadBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), sanitizeArtifactFilename(artifact.spec.title, '.html'))
+    downloadBlob(
+      new Blob([html], { type: 'text/html;charset=utf-8' }),
+      sanitizeArtifactFilename(filenameTitle ?? artifact.spec.title, '.html'),
+    )
   } catch (error) {
     if (error instanceof GenuiExportError) throw error
     throw new GenuiExportError('download-failed', error instanceof Error ? error.message : 'artifact download failed')

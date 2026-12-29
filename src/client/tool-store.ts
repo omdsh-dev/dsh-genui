@@ -9,7 +9,7 @@
 import { createGenuiArtifact } from './artifact/create.ts'
 import { parseGenuiArtifact } from './artifact/parse.ts'
 import type { GenuiArtifactV1 } from './artifact/types.ts'
-import { clearBlockState, saveBlockState, savedToolStateKey } from './interaction-store.ts'
+import { clearBlockState, saveBlockState, savedToolStateKey, type BlockInteractionState } from './interaction-store.ts'
 import { t } from './i18n/index.ts'
 
 export const SAVED_TOOLS_STORAGE_KEY = 'dsh.genui.tools'
@@ -24,7 +24,7 @@ export interface SavedGenuiTool {
   artifact: GenuiArtifactV1
 }
 
-export type SaveToolErrorCode = 'parse' | 'invalid' | 'limit' | 'too-large' | 'quota'
+export type SaveToolErrorCode = 'parse' | 'invalid' | 'limit' | 'too-large' | 'quota' | 'not-found'
 
 export type SaveToolResult =
   | { ok: true; tool: SavedGenuiTool }
@@ -194,6 +194,80 @@ export function renameSavedTool(id: string, nextName: string): boolean {
     tool.id === id ? { ...tool, name: trimmed, updatedAt: Date.now() } : tool,
   )
   return writeStorage(next).ok
+}
+
+/** Overwrite an existing saved tool in place (preserving id and createdAt, bypassing MAX_SAVED_TOOLS). */
+export function updateSavedTool(
+  id: string,
+  artifact: GenuiArtifactV1,
+  options?: { name?: string },
+): SaveToolResult {
+  const existing = readStorage()
+  const idx = existing.findIndex(tool => tool.id === id)
+  if (idx === -1) return { ok: false, code: 'not-found' }
+  let canonical: GenuiArtifactV1 | null = null
+  try {
+    canonical = parseGenuiArtifact(artifact)
+  } catch {
+    canonical = null
+  }
+  if (canonical === null) {
+    try {
+      canonical = createGenuiArtifact(artifact.spec, artifact.state, artifact.presentation)
+    } catch {
+      return { ok: false, code: 'invalid' }
+    }
+  }
+  if (utf8Bytes(JSON.stringify(canonical)) > MAX_TOOL_JSON_BYTES) {
+    return { ok: false, code: 'too-large' }
+  }
+  const current = existing[idx]!
+  const nextName = options?.name?.trim()
+  const updated: SavedGenuiTool = {
+    id: current.id,
+    name: (nextName && nextName !== '' ? nextName : current.name).slice(0, 80),
+    createdAt: current.createdAt,
+    updatedAt: Date.now(),
+    artifact: canonical,
+  }
+  const next = existing.map(tool => (tool.id === id ? updated : tool))
+  const writeResult = writeStorage(next)
+  if (!writeResult.ok) return writeResult
+  if (canonical.state !== undefined) {
+    saveBlockState(savedToolStateKey(updated.id), canonical.state)
+  }
+  return { ok: true, tool: updated }
+}
+
+/** Restore a previously deleted tool (with optional interaction state and original list index). */
+export function restoreSavedTool(
+  tool: SavedGenuiTool,
+  state?: BlockInteractionState,
+  index?: number,
+): SaveToolResult {
+  const existing = readStorage()
+  if (existing.some(item => item.id === tool.id)) {
+    return { ok: true, tool }
+  }
+  if (existing.length >= MAX_SAVED_TOOLS) {
+    return { ok: false, code: 'limit' }
+  }
+  const canonical = parseGenuiArtifact(tool.artifact)
+  if (canonical === null) return { ok: false, code: 'invalid' }
+  const restored: SavedGenuiTool = { ...tool, artifact: canonical }
+  const next = [...existing]
+  const insertAt = index !== undefined && Number.isInteger(index)
+    ? Math.max(0, Math.min(index, next.length))
+    : 0
+  next.splice(insertAt, 0, restored)
+  const writeResult = writeStorage(next)
+  if (!writeResult.ok) return writeResult
+  if (state !== undefined) {
+    saveBlockState(savedToolStateKey(restored.id), state)
+  } else if (canonical.state !== undefined) {
+    saveBlockState(savedToolStateKey(restored.id), canonical.state)
+  }
+  return { ok: true, tool: restored }
 }
 
 /** Delete a saved tool and clear its isolated `tool:<toolId>` interaction state. */

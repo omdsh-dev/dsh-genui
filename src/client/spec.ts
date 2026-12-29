@@ -289,6 +289,8 @@ export interface GenuiXQuote {
 /** One post of an X thread. */
 export interface GenuiXPostItem {
   text: string
+  /** Optional form/editor field id in the same block whose live draft drives this post. */
+  fieldId?: string
   /** Up to four attached images (same URL rules as `image`). */
   images?: string[]
   quote?: GenuiXQuote
@@ -310,6 +312,8 @@ export interface GenuiLinkedInPost {
   type: 'linkedin-post'
   author: GenuiSocialAuthor
   text: string
+  /** Optional form/editor field id in the same block whose live draft drives this post. */
+  fieldId?: string
   images?: string[]
   device?: 'desktop' | 'mobile'
   timestamp?: string
@@ -1071,13 +1075,15 @@ export interface GenuiSvg {
   height?: number
 }
 
-/** A freeform, self-contained HTML fragment in its own browsing context. */
+/** A freeform, self-contained HTML fragment or file-backed HTML document in its own browsing context. */
 export interface GenuiVisual {
   type: 'visual'
   /** Inline fragment (≤ GENUI_LIMITS.maxCode characters). */
   html?: string
   /** File name of a fragment in the plugin's visual directory (`.html`/`.htm`, flat). */
   file?: string
+  /** Optional same-origin file URL (e.g. `/api/file?path=...`) for oversized visuals. */
+  src?: string
   title?: string
   /** Optional stable id enabling bounded local state persistence (saveState / restoreState). */
   id?: string
