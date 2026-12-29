@@ -1,6 +1,6 @@
 /** Pure fence-aware inline markup and TeX math detection (no React/CSS dependencies). */
 
-export const INLINE = /(?<!`)`[^`\n]+`(?!`)|\\\\|\\\$|(?<![\\$])\$\$(?:\\.|[^\\])*?\$\$|\\\[(?:\\(?!\])[^]|[^\\])*?\\\]|\\\((?:\\(?!\))[^]|[^\\])*?\\\)|(?<![\\$])\$(?!\s|\$)(?:\\.|[^$\\\n])+(?<!\s)\$(?!\d|\$)|\*\*[\s\S]+?\*\*|==[\s\S]+?==|\[[^\]\n]+\]\([^)\s]+\)|\r?\n/g
+export const INLINE = /(?<!`)`[^`\n]+`(?!`)|\\\\|\\\$|(?<![\\$])\$\$(?:\\.|[^\\])*?\$\$|\\\[(?:\\(?!\])[^]|[^\\])*?\\\]|\\\((?:\\(?!\))[^]|[^\\])*?\\\)|(?<![\\$])\$(?!\s|\$)(?:\\.|[^$\\\n])+(?<!\s)\$(?!\d|\$)|\*\*[\s\S]+?\*\*|==[\s\S]+?==|\[[^\]\n]+\]\((?:<[^<>\r\n]+>|[^)\s<>]+)\)|\r?\n/g
 export const FENCE_MARKER = /`{3,}|~{3,}/g
 
 export function hasInlineMarkup(text: string): boolean {
@@ -40,7 +40,7 @@ export function hasInlineMath(text: string, depth = 0): boolean {
     if (token.startsWith('**') || token.startsWith('==')) {
       if (hasInlineMath(token.slice(2, -2), depth + 1)) return true
     } else {
-      const parts = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/.exec(token)
+      const parts = /^\[([^\]\n]+)\]\((<[^<>\r\n]+>|[^)\s<>]+)\)$/.exec(token)
       if (parts !== null && hasInlineMath(parts[1]!, depth + 1)) return true
     }
   }

@@ -101,7 +101,7 @@ export function renderInline(text: string, allowLinks: boolean | 'file' = true, 
         key: key++, className: bold ? css.inlineStrong : css.inlineMark,
       }, renderInline(token.slice(2, -2), allowLinks, depth + 1)))
     } else {
-      const parts = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/.exec(token)
+      const parts = /^\[([^\]\n]+)\]\((<[^<>\r\n]+>|[^)\s<>]+)\)$/.exec(token)
       if (parts === null) {
         out.push(token)
       } else {
