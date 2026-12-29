@@ -72,9 +72,9 @@ export interface AnswersState {
   locked: boolean
   /** Bumped by every reset; radios use it as their remount key. */
   round: number
-  setAnswer: (group: string, choice: string) => void
-  setMultiAnswer: (group: string, choice: string, checked: boolean) => void
-  setField: (id: string, value: string) => void
+  setAnswer: (group: string, choice: string, options?: { implicit?: boolean }) => void
+  setMultiAnswer: (group: string, choice: string, checked: boolean, options?: { implicit?: boolean }) => void
+  setField: (id: string, value: string, options?: { implicit?: boolean }) => void
   /** Bounded local visual state snapshots keyed by `visualId@htmlFingerprint` or `visualId@stable`. */
   visualStates?: Readonly<Record<string, string>>
   /** True when the owning spec declares an explicit `stateId` (enabling stable visual slots). */

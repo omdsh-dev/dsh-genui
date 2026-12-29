@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { GenuiDatePicker } from '../spec.ts'
 import { useT } from '../i18n/index.ts'
 import { isDatePickerValueValid } from '../date-picker.ts'
@@ -30,17 +30,29 @@ export function DatePickerNode({ node, answers }: {
   const hasError = invalidRange || invalidDate
   const errorMessage = invalidRange ? t('block.datePicker.invalidRange') : invalidDate ? t('block.datePicker.invalidDate') : ''
 
+  const prevRestoredRef = useRef(restored)
+  useEffect(() => {
+    if (prevRestoredRef.current === restored) return
+    prevRestoredRef.current = restored
+    if (restored === undefined || restored === '') return
+    const valid = isDatePickerValueValid(restored, range ? 'range' : 'single', node.min, node.max) ? restored : ''
+    if (valid === '') return
+    const parts = range ? valid.split('/') : [valid]
+    setStart(parts[0] ?? '')
+    setEnd(range ? parts[1] ?? '' : '')
+  }, [restored, range, node.min, node.max])
+
   useEffect(() => {
     if (id === undefined) return
     if (restored !== undefined) {
       if (!isDatePickerValueValid(restored, range ? 'range' : 'single', node.min, node.max)) {
-        answers?.setField(id, '')
+        answers?.setField(id, '', { implicit: true })
         setStart('')
         setEnd('')
       }
       return
     }
-    if (validInitial !== '') answers?.setField(id, validInitial)
+    if (validInitial !== '') answers?.setField(id, validInitial, { implicit: true })
   }, [])
 
   useEffect(() => {
@@ -48,11 +60,11 @@ export function DatePickerNode({ node, answers }: {
     if (current !== '' && !isDatePickerValueValid(current, range ? 'range' : 'single', node.min, node.max)) {
       setStart('')
       setEnd('')
-      if (id !== undefined) answers?.setField(id, '')
+      if (id !== undefined) answers?.setField(id, '', { implicit: true })
     } else if (id !== undefined && current !== '') {
       // A constraint update can make a previously invalid draft valid. Keep
       // the submitted value aligned with the date now displayed as valid.
-      answers?.setField(id, current)
+      answers?.setField(id, current, { implicit: true })
     }
   }, [node.mode, node.min, node.max])
 

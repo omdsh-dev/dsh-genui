@@ -280,3 +280,95 @@ describe('Explicit clear preservation and quiz reset cleanup', () => {
     clearBlockState(key)
   })
 })
+
+describe('Interaction-store memory cache and exponential batch eviction', () => {
+  it('serves repeated loadBlockState reads from memory cache without re-parsing JSON', () => {
+    for (let i = 0; i < 20; i++) {
+      saveBlockState(`k-${i}`, { fields: { note: `draft-${i}` } })
+    }
+    // Clear cache by simulating external write, then verify 200 reads only parse once.
+    const snapshot = localStorage.getItem(INTERACTION_KEY)!
+    localStorage.setItem(INTERACTION_KEY, snapshot)
+    window.dispatchEvent(new StorageEvent('storage', { key: INTERACTION_KEY }))
+
+    const parseSpy = vi.spyOn(JSON, 'parse')
+    for (let i = 0; i < 200; i++) {
+      expect(loadBlockState(`k-${i % 20}`)).toEqual({ fields: { note: `draft-${i % 20}` } })
+    }
+    expect(parseSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('invalidates memory cache on external localStorage mutation, clear, and storage events', () => {
+    saveBlockState('cached-key', { fields: { a: 'v1' } })
+    expect(loadBlockState('cached-key')).toEqual({ fields: { a: 'v1' } })
+
+    // External direct write without going through saveBlockState.
+    localStorage.setItem(INTERACTION_KEY, JSON.stringify({
+      order: ['cached-key'],
+      blocks: { 'cached-key': { fields: { a: 'v2-external' } } },
+    }))
+    expect(loadBlockState('cached-key')).toEqual({ fields: { a: 'v2-external' } })
+
+    // Storage event with matching key or null (clear) forces re-read.
+    window.dispatchEvent(new StorageEvent('storage', { key: INTERACTION_KEY }))
+    expect(loadBlockState('cached-key')).toEqual({ fields: { a: 'v2-external' } })
+
+    localStorage.clear()
+    window.dispatchEvent(new StorageEvent('storage', { key: null }))
+    expect(loadBlockState('cached-key')).toBeNull()
+  })
+
+  it('does not pollute memory cache when persistence fails in privacy mode or unrecoverable quota', () => {
+    saveBlockState('persisted-ok', { fields: { a: 'saved' } })
+    expect(loadBlockState('persisted-ok')).toEqual({ fields: { a: 'saved' } })
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const setSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError')
+    })
+
+    saveBlockState('unpersisted-private', { fields: { a: 'should-not-cache' } })
+    expect(loadBlockState('unpersisted-private')).toBeNull()
+    expect(loadBlockState('persisted-ok')).toEqual({ fields: { a: 'saved' } })
+
+    setSpy.mockImplementation(() => {
+      throw makeQuotaError()
+    })
+    saveBlockState('unpersisted-quota', { fields: { a: 'x'.repeat(1000) } })
+    expect(loadBlockState('unpersisted-quota')).toBeNull()
+    expect(loadBlockState('persisted-ok')).toEqual({ fields: { a: 'saved' } })
+    expect(warnSpy.mock.calls.length).toBeLessThanOrEqual(1)
+  })
+
+  it('evicts in exponential batches on large-scale QuotaExceededError while preserving protectedKey and LRU order', () => {
+    const originalSetItem = Storage.prototype.setItem
+    let maxBytes = Number.POSITIVE_INFINITY
+    let writeAttempts = 0
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+      if (key === INTERACTION_KEY) {
+        writeAttempts += 1
+        if (value.length > maxBytes) throw makeQuotaError()
+      }
+      return originalSetItem.call(this, key, value)
+    })
+
+    const payload = 'X'.repeat(800)
+    for (let i = 0; i < 200; i++) {
+      saveBlockState(`entry-${i}`, { fields: { body: `${i}:${payload}` } })
+    }
+    const fullSize = localStorage.getItem(INTERACTION_KEY)!.length
+
+    // Compress quota to 50% and save a new protected draft.
+    maxBytes = Math.floor(fullSize * 0.5)
+    writeAttempts = 0
+    const protectedDraft = { fields: { body: `protected:${payload}` } }
+    saveBlockState('protected-new', protectedDraft)
+
+    expect(loadBlockState('protected-new')).toEqual(protectedDraft)
+    // Exponential batching must complete in far fewer than linear (~100) retries.
+    expect(writeAttempts).toBeLessThanOrEqual(12)
+    // Oldest entries were evicted first; newest entries survived.
+    expect(loadBlockState('entry-0')).toBeNull()
+    expect(loadBlockState('entry-199')).not.toBeNull()
+  })
+})

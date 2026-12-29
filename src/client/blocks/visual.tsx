@@ -1,5 +1,5 @@
 import { ErrorNotice } from '../ErrorNotice.tsx'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { subscribeGenuiBaseUrl } from '../base-url.ts'
 import { getLocale, t } from '../i18n/index.ts'
 import { renderInline } from '../inline.ts'
@@ -86,6 +86,9 @@ function VisualFrame({ html, title, maxHeight = 4096, id, actions, onAction, sav
   savedStateRef.current = savedState
   const onSaveStateRef = useRef(onSaveState)
   onSaveStateRef.current = onSaveState
+  const frameReadyRef = useRef(false)
+  const localSavedInMountRef = useRef(false)
+  const lastRestoredStateRef = useRef<string | undefined>(undefined)
   const actionTimestampsRef = useRef<number[]>([])
   const { reset } = delivery
   // A parent render can recreate the same list. Keep the load timer tied to
@@ -103,10 +106,27 @@ function VisualFrame({ html, title, maxHeight = 4096, id, actions, onAction, sav
     }
   }, [requestEnabled, reset])
 
+  const sendRestoreState = useCallback(() => {
+    const frame = frameRef.current
+    const raw = savedStateRef.current
+    if (!frame || !id || raw === undefined) return
+    if (lastRestoredStateRef.current === raw) return
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      frame.contentWindow?.postMessage({ bridge: VISUAL_BRIDGE, type: 'restoreState', value: parsed }, '*')
+      lastRestoredStateRef.current = raw
+    } catch {
+      // Corrupt stored snapshot is ignored; visual starts fresh.
+    }
+  }, [id])
+
   useLayoutEffect(() => {
     const frame = frameRef.current!
     const owner = frame.ownerDocument
     const view = owner.defaultView!
+    frameReadyRef.current = false
+    localSavedInMountRef.current = false
+    lastRestoredStateRef.current = undefined
     let loadTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
       loadTimer = undefined
       setTimedOut(true)
@@ -132,23 +152,14 @@ function VisualFrame({ html, title, maxHeight = 4096, id, actions, onAction, sav
       }
       frame.contentWindow?.postMessage({ bridge: VISUAL_BRIDGE, type: 'theme', value }, '*')
     }
-    function sendRestoreState() {
-      const raw = savedStateRef.current
-      if (!id || raw === undefined) return
-      try {
-        const parsed = JSON.parse(raw) as unknown
-        frame.contentWindow?.postMessage({ bridge: VISUAL_BRIDGE, type: 'restoreState', value: parsed }, '*')
-      } catch {
-        // Corrupt stored snapshot is ignored; visual starts fresh.
-      }
-    }
     function receive(event: MessageEvent) {
       const data = event.data
       if (event.source !== frame.contentWindow || event.origin !== 'null' || data?.bridge !== VISUAL_BRIDGE) return
       if (data.type === 'ready') {
+        frameReadyRef.current = true
         clearLoadTimer()
         sendTheme()
-        sendRestoreState()
+        if (!localSavedInMountRef.current) sendRestoreState()
       } else if (data.type === 'height' && typeof data.value === 'number' && Number.isFinite(data.value) && data.value >= 0) {
         clearLoadTimer()
         // Use the live HTML bridge's scrollable frame ceiling for oversized content.
@@ -163,6 +174,7 @@ function VisualFrame({ html, title, maxHeight = 4096, id, actions, onAction, sav
           setError(t('block.visualStateRejected'))
           return
         }
+        localSavedInMountRef.current = true
         onSaveStateRef.current(checked.serialized)
         track('visual.state_save')
       } else if (data.type === 'emitAction') {
@@ -213,10 +225,18 @@ function VisualFrame({ html, title, maxHeight = 4096, id, actions, onAction, sav
     changes.observe(owner.documentElement, themeAttributes)
     return () => {
       if (loadTimer !== undefined) clearTimeout(loadTimer)
+      frameReadyRef.current = false
+      localSavedInMountRef.current = false
+      lastRestoredStateRef.current = undefined
       changes.disconnect()
       view.removeEventListener('message', receive)
     }
-  }, [id, reset, maxHeight])
+  }, [id, reset, maxHeight, sendRestoreState])
+
+  useLayoutEffect(() => {
+    if (!frameReadyRef.current || localSavedInMountRef.current || savedState === undefined) return
+    sendRestoreState()
+  }, [savedState, sendRestoreState])
   const cancel = () => {
     if (delivery.sending) return
     pending.current = false

@@ -47,20 +47,54 @@ function saveStore(): void {
   }
 }
 
-function readSeen(): string[] {
+let cachedSeenRaw: string | null | undefined = undefined
+let cachedSeenList: string[] = []
+let cachedSeenSet = new Set<string>()
+
+function invalidateSeenCache(): void {
+  cachedSeenRaw = undefined
+  cachedSeenList = []
+  cachedSeenSet = new Set()
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event: StorageEvent) => {
+    if (event.key === SEEN_KEY || event.key === null) invalidateSeenCache()
+  })
+}
+
+function readSeenCache(): { list: string[]; set: Set<string> } {
   try {
     const raw = localStorage.getItem(SEEN_KEY)
-    if (raw === null) return []
+    if (raw === cachedSeenRaw) return { list: cachedSeenList, set: cachedSeenSet }
+    if (raw === null) {
+      cachedSeenRaw = null
+      cachedSeenList = []
+      cachedSeenSet = new Set()
+      return { list: cachedSeenList, set: cachedSeenSet }
+    }
     const parsed = JSON.parse(raw) as unknown
-    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
+    const list = Array.isArray(parsed)
+      ? parsed.filter((v): v is string => typeof v === 'string').slice(0, SEEN_MAX)
+      : []
+    cachedSeenRaw = raw
+    cachedSeenList = list
+    cachedSeenSet = new Set(list)
+    return { list: cachedSeenList, set: cachedSeenSet }
   } catch {
-    return []
+    invalidateSeenCache()
+    return { list: [], set: new Set() }
   }
 }
 
 function writeSeen(list: string[]): void {
+  const bounded = list.slice(0, SEEN_MAX)
+  const serialized = JSON.stringify(bounded)
   try {
-    localStorage.setItem(SEEN_KEY, JSON.stringify(list.slice(0, SEEN_MAX)))
+    localStorage.setItem(SEEN_KEY, serialized)
+    cachedSeenRaw = serialized
+    cachedSeenList = bounded
+    cachedSeenSet = new Set(bounded)
   } catch {
     // non-fatal
   }
@@ -98,9 +132,9 @@ function fingerprintOf(spec: GenuiSpec): string {
 /** 记录一次「内容不重复」的 fence 渲染。 */
 export function recordFence(spec: GenuiSpec): void {
   const fingerprint = fingerprintOf(spec)
-  const seen = readSeen()
-  if (seen.includes(fingerprint)) return
-  writeSeen([fingerprint, ...seen])
+  const seen = readSeenCache()
+  if (seen.set.has(fingerprint)) return
+  writeSeen([fingerprint, ...seen.list])
   const kinds = countSpecKinds(spec)
   applyDelta({
     fences: store.state.fences + 1,
