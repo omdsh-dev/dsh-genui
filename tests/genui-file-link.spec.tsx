@@ -90,6 +90,8 @@ describe('parseFileLink', () => {
     expect(parseFileLink('src/main/Foo.java')).toEqual({ path: 'src/main/Foo.java' })
     expect(parseFileLink('/workspace/src/Foo.java')).toEqual({ path: '/workspace/src/Foo.java' })
     expect(parseFileLink('C:\\work\\Foo.java')).toEqual({ path: 'C:\\work\\Foo.java' })
+    expect(parseFileLink('</E:/workspace/project/report.md>')).toEqual({ path: 'E:/workspace/project/report.md' })
+    expect(parseFileLink('<E:/workspace/my project/report.md>')).toEqual({ path: 'E:/workspace/my project/report.md' })
   })
 
   it('decodes path escapes and uses the first line of an accepted range', () => {
@@ -111,6 +113,7 @@ describe('parseFileLink', () => {
     expect(classifyLinkTarget('https://example.com')).toEqual({ type: 'external', href: 'https://example.com' })
     expect(classifyLinkTarget('mailto:a@example.com')).toEqual({ type: 'external', href: 'mailto:a@example.com' })
     expect(classifyLinkTarget('src/File.ts#L3')).toEqual({ type: 'file', file: { path: 'src/File.ts', line: 3 } })
+    expect(classifyLinkTarget('<E:/workspace/my project/report.md>')).toEqual({ type: 'file', file: { path: 'E:/workspace/my project/report.md' } })
     expect(classifyLinkTarget('javascript:alert(1)')).toEqual({ type: 'invalid' })
   })
 })

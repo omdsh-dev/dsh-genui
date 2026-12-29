@@ -13,8 +13,9 @@ export type LinkTarget =
 /** Decode a local file destination and its optional first line fragment. */
 export function parseFileLink(value: string): ParsedFileLink | undefined {
   if (value.length > 2048) return undefined
-  const hash = value.indexOf('#')
-  const destination = hash < 0 ? value : value.slice(0, hash)
+  const target = value.startsWith('<') && value.endsWith('>') ? value.slice(1, -1) : value
+  const hash = target.indexOf('#')
+  const destination = hash < 0 ? target : target.slice(0, hash)
   if (destination.includes('?')) return undefined
 
   let path: string
@@ -23,12 +24,13 @@ export function parseFileLink(value: string): ParsedFileLink | undefined {
   } catch {
     return undefined
   }
+  path = path.replace(/^\/([a-z]:\/)/i, '$1')
 
   if (path === '' || /[\u0000-\u001f\u007f]/.test(path) || /^[\\/]{2}/.test(path)
     || (/^[a-z][a-z\d+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path))) return undefined
   if (hash < 0) return { path }
 
-  const match = /^L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(value.slice(hash + 1))
+  const match = /^L([1-9]\d*)(?:-L([1-9]\d*))?$/.exec(target.slice(hash + 1))
   if (match === null) return undefined
   const line = Number(match[1])
   const end = match[2] === undefined ? line : Number(match[2])
