@@ -213,62 +213,53 @@ export function collectHiddenKeys(items: unknown, state: ConditionState): Readon
     const found = new Set<string>()
     const passState = { ...state, conditionHidden }
     const walk = (nodes: GenuiNode[], basePath: string, depth: number): void => {
+      nodes.forEach((node, index) => visit(node, `${basePath}[${index}]`, depth))
+    }
+    const visit = (node: GenuiNode, nodePath: string, depth: number): void => {
       if (depth > GENUI_LIMITS.maxDepth) return
-      nodes.forEach((node, index) => {
-        const nodePath = `${basePath}[${index}]`
-        const visible = node.when === undefined || evaluateWhen(node.when, passState)
-        if (!visible) {
-          const key = ownKey(node)
-          if (key !== undefined) found.add(key)
-          // A found container hides every real GenUI field beneath it.
-          collectKeys(node, found, nodePath)
-          return
-        }
-        if (depth >= GENUI_LIMITS.maxDepth) return
-        switch (node.type) {
-          case 'row':
-          case 'col':
-          case 'grid':
-          case 'card':
-            walk(node.items, `${nodePath}.items`, depth + 1)
-            break
-          case 'carousel':
-            walk(node.items.slice(0, GENUI_LIMITS.maxCarouselItems), `${nodePath}.items`, depth + 1)
-            break
-          case 'tabs':
-            node.tabs.forEach((tab, tabIndex) => walk(tab.items, `${nodePath}.tabs[${tabIndex}].items`, depth + 1))
-            break
-          case 'accordion':
-            node.items.forEach((item, itemIndex) => walk(item.items, `${nodePath}.items[${itemIndex}].items`, depth + 1))
-            break
-          case 'list':
-            node.items.forEach((item, itemIndex) => {
-              if (item !== null && typeof item === 'object' && 'type' in item) {
-                const itemNode = item as GenuiNode
-                const itemPath = `${nodePath}.items[${itemIndex}]`
-                const itemVisible = itemNode.when === undefined || evaluateWhen(itemNode.when, passState)
-                if (!itemVisible) {
-                  const key = ownKey(itemNode)
-                  if (key !== undefined) found.add(key)
-                  collectKeys(itemNode, found, itemPath)
-                } else {
-                  walk([itemNode], `${nodePath}.items`, depth + 1)
-                }
+      const visible = node.when === undefined || evaluateWhen(node.when, passState)
+      if (!visible) {
+        const key = ownKey(node)
+        if (key !== undefined) found.add(key)
+        // A found container hides every real GenUI field beneath it.
+        collectKeys(node, found, nodePath)
+        return
+      }
+      if (depth >= GENUI_LIMITS.maxDepth) return
+      switch (node.type) {
+        case 'row':
+        case 'col':
+        case 'grid':
+        case 'card':
+          walk(node.items, `${nodePath}.items`, depth + 1)
+          break
+        case 'carousel':
+          walk(node.items.slice(0, GENUI_LIMITS.maxCarouselItems), `${nodePath}.items`, depth + 1)
+          break
+        case 'tabs':
+          node.tabs.forEach((tab, tabIndex) => walk(tab.items, `${nodePath}.tabs[${tabIndex}].items`, depth + 1))
+          break
+        case 'accordion':
+          node.items.forEach((item, itemIndex) => walk(item.items, `${nodePath}.items[${itemIndex}].items`, depth + 1))
+          break
+        case 'list':
+          node.items.forEach((item, itemIndex) => {
+            if (item !== null && typeof item === 'object' && 'type' in item) {
+              visit(item as GenuiNode, `${nodePath}.items[${itemIndex}]`, depth + 1)
+            }
+          })
+          break
+        case 'table':
+          if (Array.isArray(node.details)) {
+            const rows = tableRowsForDetails(node)
+            node.details.slice(0, rows.length).forEach((detail, rowIndex) => {
+              if (detail !== null && isTableRowDetailReachable(rows, rowIndex, node.types)) {
+                walk(detail, `${nodePath}.details[${rowIndex}]`, depth + 1)
               }
             })
-            break
-          case 'table':
-            if (Array.isArray(node.details)) {
-              const rows = tableRowsForDetails(node)
-              node.details.slice(0, rows.length).forEach((detail, rowIndex) => {
-                if (detail !== null && isTableRowDetailReachable(rows, rowIndex, node.types)) {
-                  walk(detail, `${nodePath}.details[${rowIndex}]`, depth + 1)
-                }
-              })
-            }
-            break
-        }
-      })
+          }
+          break
+      }
     }
 
     walk(items as GenuiNode[], 'items', 0)

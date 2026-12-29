@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render } from '@testing-library/react'
+import { GenuiActionContext } from '../src/client/action-context.ts'
 import { GenuiBlock } from '../src/client/GenuiBlock.tsx'
 import {
   collectPlotParams,
@@ -165,6 +166,34 @@ describe('PlotBlock parameter slider persistence, reset, and summary', () => {
 
     const hiddenSummary = extractSanitizedStateSummary(spec, latestState)
     expect(hiddenSummary.text).not.toContain('直线 · k')
+  })
+
+  it('excludes a hidden nested plot by its original list index from summary and submit', () => {
+    const spec: GenuiSpec = {
+      items: [
+        { type: 'select', id: 'mode', options: ['show', 'hide'], selected: 0 },
+        { type: 'list', items: ['Overview', { type: 'card', items: [{
+          type: 'plot', when: { field: 'mode', op: 'eq', value: 'show' },
+          series: [{ expr: 'k*x', params: [{ name: 'k', value: 1, min: 0, max: 5, step: 1 }] }],
+        }] }] },
+        { type: 'submit', label: 'Send', action: 'send' },
+      ],
+    }
+    let state: BlockInteractionState | undefined
+    let submitted: unknown
+    const view = render(
+      <GenuiActionContext.Provider value={(_name, payload) => { submitted = payload }}>
+        <GenuiBlock spec={spec} onStateSnapshot={snapshot => { state = snapshot }} />
+      </GenuiActionContext.Provider>,
+    )
+    fireEvent.change(view.getByRole('slider'), { target: { value: '4' } })
+    expect(extractSanitizedStateSummary(spec, state).text).toContain('k=4')
+    fireEvent.change(view.getByRole('combobox'), { target: { value: 'hide' } })
+    expect(view.queryByRole('slider')).toBeNull()
+    expect(state?.fields).toEqual({ mode: 'hide' })
+    expect(extractSanitizedStateSummary(spec, state).text).not.toContain('k=4')
+    fireEvent.click(view.getByRole('button', { name: 'Send' }))
+    expect(submitted).toEqual({ type: 'submit', answers: {}, fields: { mode: 'hide' }, total: 1, answered: 1 })
   })
 
   it('clears persisted override when external $computed parameter updates via sibling slider', () => {
