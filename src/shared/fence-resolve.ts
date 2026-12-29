@@ -87,23 +87,27 @@ export function resolveFence(raw: string, options: FenceResolveOptions): FenceRe
     return { ...unresolvedFence(), unconsumedText: completed.unconsumedText }
   }
   const parsed = parsePartialGenuiSpecWithMeta(raw)
-  const partialTruncated = parsed.isPartialPrefix && completed !== null
+  const partialTruncated = parsed.isPartialPrefix
   let resolution = parsed.spec === null ? unresolvedFence() : resolveParsedFence(parsed.spec, partialTruncated)
-  // A settled body can have a renderable prefix before an invalid escape.
-  // Prefer a whole syntax repair so the later components are not lost.
+  // A settled body can have a renderable prefix before an invalid escape or
+  // a repairable later component. Prefer a whole repair so later components are
+  // not lost; valid JSON (completed === null) still takes the fast path.
   if (resolution.spec !== null && completed === null) return resolution
 
   const repaired = repairFenceJson(raw)
   if (repaired !== null) {
     const reparsed = parsePartialGenuiSpec(repaired.text)
     const candidate = reparsed === null ? unresolvedFence() : resolveParsedFence(reparsed, false)
-    if (candidate.spec !== null || resolution.spec === null) resolution = candidate
+    if (candidate.spec !== null) return candidate
+    if (resolution.spec === null) resolution = candidate
   }
-  if (resolution.spec !== null) return resolution
 
-  if (completed === null) return resolution
-  const reparsed = parsePartialGenuiSpec(completed.text)
-  return reparsed === null ? unresolvedFence() : resolveParsedFence(reparsed, !parsed.rootClosed)
+  if (completed !== null) {
+    const reparsed = parsePartialGenuiSpec(completed.text)
+    const candidate = reparsed === null ? unresolvedFence() : resolveParsedFence(reparsed, Boolean(completed.completedTail))
+    if (candidate.spec !== null || resolution.spec === null) return candidate
+  }
+  return resolution
 }
 
 /**

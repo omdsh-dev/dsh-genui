@@ -11,6 +11,7 @@
 // guessed at.
 import { describe, expect, it } from 'vitest'
 import { completeFenceJson, repairFenceJson } from '../src/shared/fence-repair.ts'
+import { resolveFence } from '../src/shared/fence-resolve.ts'
 import { processGenuiSpec, partialRepairGenuiSpec } from '../src/client/guard.ts'
 import { parsePartialGenuiSpec } from '../src/client/parse-partial.ts'
 
@@ -115,8 +116,67 @@ describe('wrapped member key (tier-3)', () => {
     const raw = '{"items":[{"type":"table",["columns"]:["a"],"rows":[["1"]}'
     const completed = completeFenceJson(raw)
     expect(completed).not.toBeNull()
+    expect(completed!.completedTail).toBe(true)
     expect(JSON.parse(completed!.text)).toEqual({
       items: [{ type: 'table', columns: ['a'], rows: [['1']] }],
     })
+  })
+})
+
+describe('settled multi-component resolveFence repair priority & truncation flag', () => {
+  it('recovers stat + truncated callout with truncated: true instead of dropping the callout', () => {
+    const raw = '{"items":[{"type":"stat","label":"总计","value":"12"},{"type":"callout","content":"结论未写完'
+    const res = resolveFence(raw, { settled: true })
+    expect(res.spec?.items).toHaveLength(2)
+    expect(res.spec?.items[1]).toMatchObject({ type: 'callout', content: '结论未写完' })
+    expect(res.truncated).toBe(true)
+  })
+
+  it('recovers text + truncated code block with truncated: true', () => {
+    const raw = '{"items":[{"type":"text","content":"概览"},{"type":"code","lang":"ts","code":"const x = 1'
+    const res = resolveFence(raw, { settled: true })
+    expect(res.spec?.items).toHaveLength(2)
+    expect(res.spec?.items[1]).toMatchObject({ type: 'code', code: 'const x = 1' })
+    expect(res.truncated).toBe(true)
+  })
+
+  it('recovers text + bracket-balanced Tetris table with truncated: false', () => {
+    const raw = '{"items":[{"type":"text","content":"概览"},{"type":"table","columns":["项","值"],["rows":[["A","1"]]]}]}'
+    const res = resolveFence(raw, { settled: true })
+    expect(res.spec?.items).toHaveLength(2)
+    expect(res.spec?.items[1]).toMatchObject({ type: 'table', columns: ['项', '值'], rows: [['A', '1']] })
+    expect(res.truncated).toBe(false)
+  })
+
+  it('recovers text + bracket-balanced wrapped member key with truncated: false', () => {
+    const raw = '{"items":[{"type":"text","content":"概览"},{"type":"table",["columns"]:["项","值"],"rows":[["A","1"]]}]}'
+    const res = resolveFence(raw, { settled: true })
+    expect(res.spec?.items).toHaveLength(2)
+    expect(res.spec?.items[1]).toMatchObject({ type: 'table', columns: ['项', '值'], rows: [['A', '1']] })
+    expect(res.truncated).toBe(false)
+  })
+
+  it('recovers text + stray-closer callout + 3rd text item with truncated: false', () => {
+    const raw = '{"items":[{"type":"text","content":"第一项"},{"type":"callout","content":"第二项"}},{"type":"text","content":"第三项"}]}'
+    const res = resolveFence(raw, { settled: true })
+    expect(res.spec?.items).toHaveLength(3)
+    expect(res.spec?.items[2]).toMatchObject({ type: 'text', content: '第三项' })
+    expect(res.truncated).toBe(false)
+  })
+
+  it('propagates completedTail: true on mixed wrapped key + truncated tail', () => {
+    const raw = '{"items":[{"type":"text","content":"概览"},{"type":"table",["columns"]:["项","值"],"rows":[["A","1"]'
+    const res = resolveFence(raw, { settled: true })
+    expect(res.spec?.items).toHaveLength(2)
+    expect(res.truncated).toBe(true)
+  })
+
+  it('falls back to renderable prefix with truncated: true when whole-body completion fails schema guard', () => {
+    // 整份补全后变成合法 JSON，但 items 被覆盖为非法顶层结构或整份无法通过守卫时，回退至前序前缀。
+    const raw = '{"items":[{"type":"text","content":"前序有效"},{"type":"unknown_type","bad":1'
+    const res = resolveFence(raw, { settled: true })
+    expect(res.spec?.items).toHaveLength(1)
+    expect(res.spec?.items[0]).toMatchObject({ type: 'text', content: '前序有效' })
+    expect(res.truncated).toBe(true)
   })
 })

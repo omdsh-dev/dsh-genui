@@ -643,6 +643,25 @@ describe('installDomFenceRenderer', () => {
     } finally { dispose() }
   })
 
+  it.each([
+    ['<!--\n~~~js\nexample()\n~~~\n-->', false],
+    ['~~~md\n> ~~~\n~~~', true],
+  ] as const)('keeps the next generic host block aligned after %s', async (prefix, visibleSample) => {
+    const row = assistantRow('literal-container')
+    if (visibleSample) row.append(stockCodeBlock('> ~~~', 'md'))
+    const block = genericCodeBlock(VALID_SPEC)
+    row.append(block)
+    document.body.append(row)
+    const text = prefix + '\n\n~~~dsh-ui\n' + VALID_SPEC + '\n~~~'
+    const chat = { nodes: { get: () => ({ kind: 'assistant-step', data: { blocks: [{ kind: 'text', text }] } }) } }
+    const ctx = makeSourceCtx('source-session', () => chat, () => () => {})
+    expect(sourceLanguageOf(ctx, block)).toBe('dsh-ui')
+    const dispose = installDomFenceRenderer(ctx, () => {})
+    try {
+      expect(await waitFor(() => block.hasAttribute('data-genui-rendered'))).toBe(true)
+    } finally { dispose() }
+  })
+
   it('restores dsh-ui from ChatSnapshot when DSH shows a generic Code banner', async () => {
     const row = assistantRow('source-genui')
     const block = genericCodeBlock(VALID_SPEC)

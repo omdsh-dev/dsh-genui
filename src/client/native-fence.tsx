@@ -17,6 +17,7 @@ import { GenuiSkeleton } from './blocks/skeleton.tsx'
 import { StreamingPartialScanner } from './parse-partial.ts'
 import { hostMessageSeq } from './dom-fence.tsx'
 import { GenuiActionContext, GenuiDraftContext, type GenuiDraftHandler, type GenuiActionHandler } from './action-context.ts'
+import { detectPrefetchEnginesFromRaw, prefetchGenuiAsset, type PrefetchableEngine } from './asset-prefetch.ts'
 import { SvgNode } from './blocks/svg.tsx'
 import { FenceDiagnostic, renderResolvedFence, type GenuiFenceContext, type GenuiFenceSource } from './fence-render.tsx'
 import { withFileLinkContext, type FileLinkAvailability, type FileLinkCordisContext } from './file-link-context.tsx'
@@ -136,6 +137,23 @@ function resolveNativeIdentity(root: HTMLElement, messageSeq: NativeFenceInjecte
   }
 }
 
+const nativeScopeListeners = new WeakMap<ParentNode, Set<() => void>>()
+
+function nativeScopeOf(root: HTMLElement): ParentNode {
+  return root.closest('[data-chat-anchor-key]')
+    ?? root.closest('[data-chat-flow-key], [data-chat-flow-kind]')
+    ?? root.ownerDocument
+    ?? document
+}
+
+function notifyNativeScope(scope: ParentNode, exclude?: () => void): void {
+  const listeners = nativeScopeListeners.get(scope)
+  if (listeners === undefined) return
+  for (const listener of listeners) {
+    if (listener !== exclude) listener()
+  }
+}
+
 function sameIdentity(left: ResolvedNativeIdentity | null, right: ResolvedNativeIdentity): boolean {
   return left !== null
     && left.key === right.key
@@ -170,19 +188,74 @@ export function NativeGenuiFence({
   const streamedRef = useRef(streaming)
   if (streaming) streamedRef.current = true
   const mountedDispatchedRef = useRef(false)
+  const messageSeqRef = useRef(messageSeq)
+  messageSeqRef.current = messageSeq
+  const scopeRef = useRef<ParentNode | null>(null)
   const [identity, setIdentity] = useState<ResolvedNativeIdentity | null>(null)
+
+  const refreshIdentityRef = useRef<() => void>(() => {})
+  refreshIdentityRef.current = () => {
+    const root = rootRef.current
+    if (root === null) return
+    const next = resolveNativeIdentity(root, messageSeqRef.current)
+    setIdentity(prev => (sameIdentity(prev, next) ? prev : next))
+  }
+  const scopeListenerRef = useRef<() => void>(() => {
+    refreshIdentityRef.current()
+  })
 
   useLayoutEffect(() => {
     const root = rootRef.current
     if (root === null) return
-    const next = resolveNativeIdentity(root, messageSeq)
-    setIdentity(prev => (sameIdentity(prev, next) ? prev : next))
-  }, [code, sessionId, streaming, messageSeq])
+    const nextScope = nativeScopeOf(root)
+    if (scopeRef.current !== nextScope) {
+      const prevScope = scopeRef.current
+      if (prevScope !== null) {
+        const prevSet = nativeScopeListeners.get(prevScope)
+        prevSet?.delete(scopeListenerRef.current)
+        notifyNativeScope(prevScope, scopeListenerRef.current)
+      }
+      let nextSet = nativeScopeListeners.get(nextScope)
+      if (nextSet === undefined) {
+        nextSet = new Set()
+        nativeScopeListeners.set(nextScope, nextSet)
+      }
+      nextSet.add(scopeListenerRef.current)
+      scopeRef.current = nextScope
+      notifyNativeScope(nextScope, scopeListenerRef.current)
+    }
+    refreshIdentityRef.current()
+  }, [sessionId, streaming])
+
+  useLayoutEffect(() => () => {
+    const scope = scopeRef.current
+    if (scope === null) return
+    scopeRef.current = null
+    const listeners = nativeScopeListeners.get(scope)
+    listeners?.delete(scopeListenerRef.current)
+    notifyNativeScope(scope)
+  }, [])
 
   const effectiveSidechat = isSidechat || identity?.domSidechat === true
   const trimmed = code.trim()
   const settledReady = !streaming && identity !== null
   const fenceKey: Key = identity?.key ?? 'native:streaming'
+
+  const prefetchedRef = useRef<{ sessionId: SessionId; engines: Set<PrefetchableEngine> }>({
+    sessionId,
+    engines: new Set(),
+  })
+  useEffect(() => {
+    if (prefetchedRef.current.sessionId !== sessionId) {
+      prefetchedRef.current = { sessionId, engines: new Set() }
+    }
+    if (trimmed === '' || prefetchedRef.current.engines.size >= 2) return
+    for (const engine of detectPrefetchEnginesFromRaw(code)) {
+      if (prefetchedRef.current.engines.has(engine)) continue
+      prefetchedRef.current.engines.add(engine)
+      prefetchGenuiAsset(engine)
+    }
+  }, [code, sessionId, trimmed])
 
   // Compute the durable fallback directly from the settled text. A temporary
   // streaming hash would upgrade to two different keys and reset the form.

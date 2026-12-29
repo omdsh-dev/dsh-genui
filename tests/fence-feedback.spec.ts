@@ -1390,4 +1390,20 @@ describe('AST fence extraction, unvalidated misplaced fences, JSON diagnostics, 
     })
     expect(fenceFailures(reply(warningOnly))).toEqual([])
   })
+
+  it('keeps server fenceFailures aligned with client settled resolveFence on multi-component repairs', () => {
+    // 多组件包裹键名表格与 Tetris table 在稳定态完整修复为 2 项且无丢弃，不误触发无意义重试
+    const wrappedMulti = '{"items":[{"type":"text","content":"概览"},{"type":"table",["columns"]:["项","值"],"rows":[["A","1"]]}]}'
+    expect(fenceFailures(reply(wrappedMulti))).toEqual([])
+
+    const tetrisMulti = '{"items":[{"type":"text","content":"概览"},{"type":"table","columns":["项","值"],["rows":[["A","1"]]]}]}'
+    expect(fenceFailures(reply(tetrisMulti))).toEqual([])
+
+    // 整份补全后若第 2 项本身违反 schema 守卫（例如 table 缺 rows），服务端仍能准确检出丢弃项
+    const brokenTableMulti = '{"items":[{"type":"text","content":"概览"},{"type":"table","columns":["项","值"'
+    const failures = fenceFailures(reply(brokenTableMulti))
+    expect(failures).toHaveLength(1)
+    expect(failures[0]!.detail).toContain('dropped=1')
+    expect(failures[0]!.detail).toContain('type=table')
+  })
 })
