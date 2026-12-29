@@ -10,7 +10,7 @@
 ## `visual` 持久化与受控桥接
 - 文件模式用 `write_visual_file` 写入 ≤1 MiB 自包含 HTML 片段，用返回值填写 `file`，改图写新文件。已有工作区 HTML 可用同源 `src`（`/api/file?path=...`）。`html`、`file`、`src` 三选一。导出独立 HTML 会尝试内嵌同源文件，详情见 `docs/visual-guide.md`。
 - 基础：`{"type":"visual","title":"无障碍名","html":"自包含 HTML+CSS+内联 SVG+script","id":"..."?,"actions":["..."]?}`；源码上限 12,000 字符，用 `var(--foreground)` / `var(--background)` / `var(--primary)` / `var(--muted-foreground)` / `var(--border)` 适配暗浅主题。
-- `id`（≤64 字符，同卡唯一稳定）：开启本机恢复。通过 `window.dshVisual.saveState(obj)` 保存非敏感显示参数、`window.dshVisual.onRestoreState(fn)` 接收恢复值（纯 JSON，深度 ≤4，≤16 KiB；随可见状态导出。改 `id` 会重置。无显式 `stateId` 时更换内容或文件版本也会重置）。
+- `id`（≤64 字符，同卡唯一稳定）：开启本机恢复。通过 `window.dshVisual.saveState(obj)` 保存非敏感显示参数、`window.dshVisual.onRestoreState(fn)` 接收恢复值（纯 JSON，深度 ≤4，≤16 KiB；下载文件时须勾选「附带自定义图表状态」才包含可见状态。改 `id` 会重置。无显式 `stateId` 时更换内容或文件版本也会重置）。
 - `actions`（最多 16 项，每项 ≤64 字符）：点击后调用 `window.dshVisual.emitAction(action, payload)` 请求动作（payload ≤4 KiB 纯 JSON），需用户在图外确认后发回对话（独立 HTML 不可发）。
 
 ## 编辑器与旧版单选

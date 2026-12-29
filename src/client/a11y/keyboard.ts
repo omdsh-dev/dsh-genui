@@ -77,7 +77,7 @@ export interface UseMenuKeyboardOptions {
 
 function enabledMenuItems(menu: HTMLElement | null): HTMLElement[] {
   if (menu === null) return []
-  return Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]')).filter(
+  return Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')).filter(
     item => !(item as HTMLButtonElement).disabled && item.getAttribute('aria-disabled') !== 'true',
   )
 }
