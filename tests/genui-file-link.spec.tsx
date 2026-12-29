@@ -89,13 +89,18 @@ describe('parseFileLink', () => {
   it('accepts relative, POSIX absolute, and Windows drive paths', () => {
     expect(parseFileLink('src/main/Foo.java')).toEqual({ path: 'src/main/Foo.java' })
     expect(parseFileLink('/workspace/src/Foo.java')).toEqual({ path: '/workspace/src/Foo.java' })
+    expect(parseFileLink('/E:/posix/report.md')).toEqual({ path: '/E:/posix/report.md' })
     expect(parseFileLink('C:\\work\\Foo.java')).toEqual({ path: 'C:\\work\\Foo.java' })
+    expect(parseFileLink('</E:/workspace/project/report.md>')).toEqual({ path: 'E:/workspace/project/report.md' })
+    expect(parseFileLink('<E:/workspace/my project/report.md>')).toEqual({ path: 'E:/workspace/my project/report.md' })
   })
 
   it('decodes path escapes and uses the first line of an accepted range', () => {
     expect(parseFileLink('src/My%20File%23part%3Fname.ts#L108')).toEqual({ path: 'src/My File#part?name.ts', line: 108 })
     expect(parseFileLink('src/File.ts#L108-L110')).toEqual({ path: 'src/File.ts', line: 108 })
     expect(parseFileLink('C%3A%5Cwork%5CFoo.java#L24')).toEqual({ path: 'C:\\work\\Foo.java', line: 24 })
+    expect(parseFileLink('</E:/workspace/my project/report.md#L24-L26>')).toEqual({ path: 'E:/workspace/my project/report.md', line: 24 })
+    expect(parseFileLink('</workspace/my%20project/report.md#L2>')).toEqual({ path: '/workspace/my project/report.md', line: 2 })
   })
 
   it.each([
@@ -103,6 +108,9 @@ describe('parseFileLink', () => {
     '//server/share/a', '\\\\server\\share\\a', 'src/File.ts?raw=1', 'src/%ZZ.ts',
     'src/Bad\nName.ts', '#L12', 'src/File.ts#L0', 'src/File.ts#L9007199254740992',
     'src/File.ts#L12-L11', 'src/File.ts#L12-Lx', 'src/File.ts#L12?raw=1', 'x'.repeat(2049),
+    '<javascript:alert(1)>', '< https://example.com>', '<file:///tmp/a>', '<//server/share/a>',
+    '<%2F%2Fserver/share/a>', '<src/Bad%0AName.ts>', '<E:/work/a.ts?raw=1>', '<E:/work/a.ts',
+    '<E:/work/a.ts>>', '<<E:/work/a.ts>>', '<E:/work/a.ts#L0>', '<https://example.com>',
   ])('rejects invalid destination %s', (value) => {
     expect(parseFileLink(value)).toBeUndefined()
   })
@@ -111,7 +119,13 @@ describe('parseFileLink', () => {
     expect(classifyLinkTarget('https://example.com')).toEqual({ type: 'external', href: 'https://example.com' })
     expect(classifyLinkTarget('mailto:a@example.com')).toEqual({ type: 'external', href: 'mailto:a@example.com' })
     expect(classifyLinkTarget('src/File.ts#L3')).toEqual({ type: 'file', file: { path: 'src/File.ts', line: 3 } })
+    expect(classifyLinkTarget('<E:/workspace/my project/report.md>')).toEqual({ type: 'file', file: { path: 'E:/workspace/my project/report.md' } })
     expect(classifyLinkTarget('javascript:alert(1)')).toEqual({ type: 'invalid' })
+    expect(classifyLinkTarget('<https://example.com/report>')).toEqual({ type: 'external', href: 'https://example.com/report' })
+    expect(classifyLinkTarget('<mailto:a@example.com>')).toEqual({ type: 'external', href: 'mailto:a@example.com' })
+    expect(classifyLinkTarget('<javascript:alert(1)>')).toEqual({ type: 'invalid' })
+    expect(classifyLinkTarget('< javascript:alert(1)>')).toEqual({ type: 'invalid' })
+    expect(classifyLinkTarget('<https://example.com\nfoo>')).toEqual({ type: 'invalid' })
   })
 })
 
@@ -125,6 +139,45 @@ describe('file resource addresses', () => {
 })
 
 describe('file links in GenUI rendering', () => {
+  it('opens angle-bracket Windows links with literal or encoded spaces and line fragments', () => {
+    const host = sessionContext('session-1', 'E:/workspace/project')
+    const openResource = host.provide()
+    const view = renderSpec([
+      { type: 'text', content: '[Report](</E:/workspace/project/report.md>)' },
+      { type: 'callout', content: '[Spaced](</E:/workspace/project/my project/report.md#L8-L9>)' },
+      { type: 'table', columns: ['Path'], types: ['text'], rows: [
+        ['[Encoded](</E:/workspace/project/my%20project/report.md#L12>)'],
+        ['[Outside](<D:/outside/my project (draft)/report.md>)'],
+      ] },
+    ], host)
+    fireEvent.click(view.getByRole('button', { name: 'Report (E:/workspace/project/report.md)' }))
+    fireEvent.click(view.getByRole('button', { name: 'Spaced (E:/workspace/project/my project/report.md)' }))
+    fireEvent.click(view.getByRole('button', { name: 'Encoded (E:/workspace/project/my project/report.md)' }))
+    fireEvent.click(view.getByRole('button', { name: 'Outside (D:/outside/my project (draft)/report.md)' }))
+    expect(openResource.mock.calls).toEqual([
+      ['dsh-resource://file/session/session-1/report.md'],
+      ['dsh-resource://file/session/session-1/my%20project/report.md', { params: { line: 8 } }],
+      ['dsh-resource://file/session/session-1/my%20project/report.md', { params: { line: 12 } }],
+      ['dsh-resource://file/session/session-1/D:/outside/my%20project%20(draft)/report.md'],
+    ])
+    expect(view.action).not.toHaveBeenCalled()
+  })
+
+  it('retains POSIX file navigation and HTTP(S) anchors and rejects invalid angle destinations', () => {
+    const host = sessionContext()
+    const openResource = host.provide()
+    const view = renderSpec([{
+      type: 'callout',
+      content: '[POSIX](</workspace/app/my project/a.ts#L3>) [External](<https://example.com/report>) [Bad](<javascript:alert(1)>) [UNC](<//server/share/a>) [Query](<src/a.ts?raw=1>) [Malformed](<src/a.ts)',
+    }], host)
+    expect(view.getAllByRole('button')).toHaveLength(1)
+    fireEvent.click(view.getByRole('button', { name: 'POSIX (/workspace/app/my project/a.ts)' }))
+    expect(openResource).toHaveBeenCalledExactlyOnceWith('dsh-resource://file/session/session-1/my%20project/a.ts', { params: { line: 3 } })
+    expect(view.getAllByRole('link')).toHaveLength(1)
+    expect(view.getByRole('link', { name: 'External' }).getAttribute('href')).toBe('https://example.com/report')
+    expect(view.container.textContent).toContain('Bad UNC Query')
+  })
+
   it('renders links from text, list, and callout content through the shared button', () => {
     const host = sessionContext()
     host.provide()
