@@ -176,6 +176,8 @@ dsh-genui Capabilities
 
 ### 5. 📌 Persistent Session Workspace & Templates
 - **Session Dock Panel**: Open a persistent dock above the composer via `/panel` or `panel: true`; resize by dragging its border; append tabs incrementally with `append: true`.
+- **My Tools** reads your existing library. The first successful edit saves a separate copy for this version. A downgrade sees the older copy. Later edits in the two versions stay separate.
+- Downloads omit saved custom visual state by default. To include it once, open the card and select **Include custom visual state** in its export menu. Review the file before sharing. Keep the visual directory with your backups. Old messages may still use earlier files.
 - **Template Center & Badges**:
   - **Templates**: Browse 11 pre-built scenario templates directly from the dock to kickstart prompts;
   - **Achievements**: Unlock 12 built-in local exploration badges as you interact with various components.

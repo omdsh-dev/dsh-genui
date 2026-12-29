@@ -6,6 +6,8 @@ export const VISUAL_MAX_STATE_DEPTH = 4
 export const VISUAL_MAX_ACTION_PAYLOAD_BYTES = 4 * 1024
 export const VISUAL_ACTION_MIN_INTERVAL_MS = 1500
 export const VISUAL_ACTION_MAX_PER_MINUTE = 10
+/** Apply the same key policy to composer summaries and portable visual data. */
+export const SENSITIVE_VISUAL_KEY = /(?:password|passwd|secret|token|api[-_]?key|credential|auth|private[-_]?key)/i
 
 /** Stable state slot for a visual node: explicit `stateId` uses `id@stable`, otherwise `id@fingerprint(source)`. */
 export function visualStateSlot(id: string, source: string, stable = false): string {

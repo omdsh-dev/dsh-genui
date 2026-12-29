@@ -6,7 +6,7 @@ import { ExportableGenuiBlock } from '../src/client/artifact/ExportableGenuiBloc
 import { TemplateDrawer } from '../src/client/TemplateDrawer.tsx'
 import { GenuiPanel } from '../src/client/panel.tsx'
 import { clearSessionPanel, getPanelStateKey, getPanelToolId, requestPanelExpand, setLocalPanel } from '../src/client/panel-store.ts'
-import { loadBlockState, savedToolStateKey } from '../src/client/interaction-store.ts'
+import { loadBlockState, saveBlockState, savedToolStateKey } from '../src/client/interaction-store.ts'
 import {
   deleteSavedTool,
   getSavedTool,
@@ -48,6 +48,45 @@ afterEach(() => {
 })
 
 describe('My Tools store, drawer, and panel integration', () => {
+  it('isolates the first new write from v0.22 rewrites and never resurrects a deleted library', () => {
+    const legacyKey = 'dsh.genui.tools'
+    const legacy = { id: 'old', name: 'Old', createdAt: 1, updatedAt: 1, artifact: createGenuiArtifact(sampleSpec) }
+    const original = JSON.stringify([legacy])
+    localStorage.setItem(legacyKey, original)
+    expect(listSavedTools().map(t => t.id)).toEqual(['old'])
+
+    const file = saveToolFromArtifact(createGenuiArtifact({
+      items: [{ type: 'visual', file: 'board-0123456789.html' }],
+    }), 'Board')
+    expect(file.ok).toBe(true)
+    if (!file.ok) return
+    expect(localStorage.getItem(legacyKey)).toBe(original)
+    // The downgraded client only writes the tools it understands.
+    localStorage.setItem(legacyKey, JSON.stringify([{ ...legacy, name: 'Renamed' }]))
+    invalidateSavedToolsCache()
+    expect(listSavedTools().map(t => t.name)).toEqual(['Board', 'Old'])
+    expect(getSavedTool(file.tool.id)?.artifact.spec.items[0]).toMatchObject({ file: 'board-0123456789.html' })
+    expect(deleteSavedTool(file.tool.id)).toBe(true)
+    expect(deleteSavedTool('old')).toBe(true)
+    invalidateSavedToolsCache()
+    expect(listSavedTools()).toEqual([])
+  })
+
+  it('keeps the legacy library and live draft intact if the first write exceeds quota', () => {
+    const saved = { id: 'old', name: 'Old', artifact: createGenuiArtifact(sampleSpec) }
+    localStorage.setItem('dsh.genui.tools', JSON.stringify([saved]))
+    const key = savedToolStateKey(saved.id)
+    saveBlockState(key, { fields: { amount: '321' } })
+    const write = Storage.prototype.setItem
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k, v) {
+      if (k === SAVED_TOOLS_STORAGE_KEY) throw new DOMException('Full', 'QuotaExceededError')
+      write.call(this, k, v)
+    })
+    expect(deleteSavedTool(saved.id)).toBe(false)
+    expect(getSavedTool(saved.id)?.name).toBe('Old')
+    expect(loadBlockState(key)?.fields?.amount).toBe('321')
+  })
+
   it('supports save, list, rename, delete, import, and strips password fields', () => {
     const artifact = createGenuiArtifact(sampleSpec, {
       fields: { amount: '250', secret: 'must-strip' },

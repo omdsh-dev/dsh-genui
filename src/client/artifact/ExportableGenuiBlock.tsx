@@ -29,6 +29,7 @@ interface ArtifactExportMenuProps {
   getContinueDraft: () => string
   refinableNodes: readonly RefinableNodeInfo[]
   hasContinueContext: boolean
+  hasVisualState: boolean
   activeToolId?: string | null
 }
 
@@ -80,6 +81,7 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({
   getContinueDraft,
   refinableNodes,
   hasContinueContext,
+  hasVisualState,
 }: ArtifactExportMenuProps) {
   const t = useT()
   const menuId = useId()
@@ -100,6 +102,8 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({
     () => (activeToolId ? getSavedTool(activeToolId) : undefined),
   )
   const spec = useMemo(() => getArtifact().spec, [getArtifact])
+  const [includeVisualState, setIncludeVisualState] = useState(false)
+  useEffect(() => { setIncludeVisualState(false) }, [open, spec, hasVisualState])
   const report = useMemo(() => analyzeGenuiPortability(spec), [spec])
   const fileVisuals = report.fileVisuals ?? []
   const fileVisualNames = fileVisuals.map(item => item.title ? `${item.title} (${item.file})` : item.file).join(', ')
@@ -247,8 +251,9 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({
     setStatusMessage('')
     try {
       const artifact = getArtifact()
-      if (format === 'html') await downloadGenuiArtifactHtml(artifact)
-      else downloadGenuiArtifactJson(artifact)
+      const options = { includeVisualState: hasVisualState && includeVisualState }
+      if (format === 'html') await downloadGenuiArtifactHtml(artifact, undefined, options)
+      else downloadGenuiArtifactJson(artifact, undefined, options)
       track('export.' + format)
       result('export')
     } catch (error) {
@@ -355,6 +360,12 @@ const ArtifactExportMenu = memo(function ArtifactExportMenu({
             <button type="button" role="menuitem" tabIndex={-1} className={css.item} onClick={saveAsTool}>
               {t(activeTool !== undefined ? 'artifact.saveAsNewTool' : 'artifact.saveTool')}
             </button>
+            {hasVisualState && (
+              <button type="button" role="menuitemcheckbox" aria-checked={includeVisualState} tabIndex={-1} className={css.item}
+                onClick={() => setIncludeVisualState(value => !value)}>
+                <span aria-hidden="true">{includeVisualState ? '☑' : '☐'}</span> {t('artifact.includeVisualState')}
+              </button>
+            )}
             <button type="button" role="menuitem" tabIndex={-1} className={css.item} disabled={report.customTypes.length > 0} aria-describedby={htmlDescribedBy} onClick={() => void exportAs('html')}>{t('artifact.exportHtml')}</button>
             <button type="button" role="menuitem" tabIndex={-1} className={css.item} onClick={() => void exportAs('json')}>{t('artifact.exportJson')}</button>
           </div>
@@ -438,6 +449,7 @@ export function ExportableGenuiBlock(props: ExportableGenuiBlockProps) {
             getContinueDraft={getContinueDraft}
             refinableNodes={refinableNodes}
             hasContinueContext={hasContinueContext}
+            hasVisualState={liveState?.visualStates !== undefined}
           />
         )}
       </CardResult.Provider>

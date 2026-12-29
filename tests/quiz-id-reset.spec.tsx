@@ -49,18 +49,17 @@ describe('quiz id reset', () => {
     expect(fresh.every(b => b.getAttribute('aria-disabled') !== 'true')).toBe(true)
   })
 
-  it('the same id keeps the answered state across re-renders', () => {
+  it('a presentation change keeps an answer, but replacing the question under the same id resets it', () => {
     const stateKey = 'quiz-id-reset-same'
     const { rerender } = renderBlock(quizSpec('q1', '1+1=?'), stateKey)
     const options = screen.getAllByRole('button')
     fireEvent.click(options[0])
     expect(options.every(b => b.getAttribute('aria-disabled') === 'true')).toBe(true)
 
-    // Change a non-id field so the re-render is real: an identical spec
-    // would be dropped by GenuiBlock's specEquivalent() memo comparator
-    // and the assertion would pass without QuizNode ever re-rendering.
-    rerender(<GenuiBlock spec={quizSpec('q1', '3+3=?') as never} stateKey={stateKey} />)
-    // Still answered: only the retry button remains active (not aria-disabled).
+    rerender(<GenuiBlock spec={{ ...quizSpec('q1', '1+1=?'), title: 'Updated' } as never} stateKey={stateKey} />)
     expect(screen.getAllByRole('button').filter(b => b.getAttribute('aria-disabled') !== 'true').length).toBe(1)
+    rerender(<GenuiBlock spec={quizSpec('q1', '3+3=?') as never} stateKey={stateKey} />)
+    expect(screen.getAllByRole('button')).toHaveLength(2)
+    expect(screen.getAllByRole('button').every(b => b.getAttribute('aria-disabled') !== 'true')).toBe(true)
   })
 })

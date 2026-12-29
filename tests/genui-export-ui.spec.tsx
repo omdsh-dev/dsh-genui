@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as artifactCreate from '../src/client/artifact/create.ts'
 import * as artifactPortability from '../src/client/artifact/portability.ts'
 import { ExportableGenuiBlock } from '../src/client/artifact/ExportableGenuiBlock.tsx'
+import { visualStateSlot } from '../src/client/blocks/visual-state.ts'
 import { ErrorBoundary } from '../src/client/ErrorBoundary.tsx'
 import { renderGenuiFence } from '../src/client/fence-render.tsx'
 import { GenuiPanel } from '../src/client/panel.tsx'
@@ -90,6 +91,43 @@ describe('artifact export entry points', () => {
     render(<ErrorBoundary><ExportableGenuiBlock spec={{ items: [{ type: 'weather', temp: 20 }] } as never} /></ErrorBoundary>)
     expect(screen.getByRole('alert').textContent).toContain('invalid GenUI spec')
     expect(screen.queryByRole('button', { name: '导出' })).toBeNull()
+  })
+
+  it('requires fresh keyboard-accessible consent for each visual state download', async () => {
+    const blobs: NodeBlob[] = []
+    vi.stubGlobal('Blob', NodeBlob)
+    vi.stubGlobal('URL', NodeURL)
+    const capture = vi.spyOn(NodeURL, 'createObjectURL').mockImplementation(blob => {
+      blobs.push(blob)
+      return 'blob:test'
+    })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      const html = '<p>Chart</p>'
+      const slot = visualStateSlot('chart', html)
+      const state = { visualStates: { [slot]: '{"note":"local","token":"PRIVATE"}' } }
+      render(<ExportableGenuiBlock spec={{ items: [{ type: 'visual', id: 'chart', html }] }} initialState={state} />)
+      for (const optIn of [false, true, false]) {
+        fireEvent.click(screen.getByRole('button', { name: '导出' }))
+        const toggle = screen.getByRole('menuitemcheckbox', { name: '附带自定义图表状态' })
+        expect(toggle.getAttribute('aria-checked')).toBe('false')
+        const htmlItem = screen.getByRole('menuitem', { name: 'HTML' })
+        htmlItem.focus()
+        fireEvent.keyDown(htmlItem, { key: 'ArrowUp' })
+        expect(document.activeElement).toBe(toggle)
+        if (optIn) fireEvent.click(toggle)
+        fireEvent.click(screen.getByRole('menuitem', { name: 'GenUI JSON' }))
+        const text = await blobs.at(-1)!.text()
+        expect(text).not.toContain('PRIVATE')
+        expect(JSON.parse(text).state?.visualStates).toEqual(optIn ? { [slot]: '{"note":"local"}' } : undefined)
+      }
+      expect(blobs).toHaveLength(3)
+      expect(state.visualStates[slot]).toContain('PRIVATE')
+    } finally {
+      capture.mockRestore()
+      click.mockRestore()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('does not render status text after a successful export', async () => {

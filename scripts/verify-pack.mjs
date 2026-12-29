@@ -9,10 +9,11 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import ts from 'typescript'
 
 const { values: options } = parseArgs({
   options: {
@@ -85,6 +86,16 @@ try {
   })
   const [packed] = JSON.parse(out)
   const paths = new Set(packed.files.map(f => f.path))
+  // Follow the actual public declaration graph after prepack. New transitive
+  // imports must be listed in package.json even when they are type-only.
+  const roots = exportTargets.filter(target => target.endsWith('.d.ts'))
+  const program = ts.createProgram(roots, {
+    moduleResolution: ts.ModuleResolutionKind.Bundler, types: [], noLib: true,
+  })
+  for (const source of program.getSourceFiles()) {
+    const path = relative(process.cwd(), source.fileName).split(sep).join('/')
+    if (path.startsWith('lib/types/') && !roots.includes('./' + path)) required.push(path)
+  }
   // npm pack reports paths without the leading './' that exports use.
   const missing = required.filter(p => !paths.has(p.startsWith('./') ? p.slice(2) : p))
   if (missing.length > 0) {

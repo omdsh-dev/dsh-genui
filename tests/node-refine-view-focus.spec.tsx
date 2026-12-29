@@ -9,6 +9,7 @@ import {
   resolveValidViewFocus,
 } from '../src/client/state-summary.ts'
 import { ExportableGenuiBlock } from '../src/client/artifact/ExportableGenuiBlock.tsx'
+import { GenuiBlock } from '../src/client/GenuiBlock.tsx'
 import { GenuiDraftContext } from '../src/client/action-context.ts'
 import { GenuiPanel } from '../src/client/panel.tsx'
 import { setLocalPanel, clearSessionPanel } from '../src/client/panel-store.ts'
@@ -85,6 +86,28 @@ describe('state-summary: collectRefinableNodes, resolveValidViewFocus & targeted
       viewFocus: { nodeId: 'api_secret', nodeType: 'table', label: 'sk-secret' },
     })
     expect(secret).toBeUndefined()
+  })
+
+  it('drops the old data point from a reopened chart, both draft actions, and a reused node id', () => {
+    const stateKey = 's:session:dashboard'
+    const a = render(<GenuiBlock spec={dashboardSpec} stateKey={stateKey} />)
+    fireEvent.click(a.getByLabelText('华东: 420'))
+    a.unmount()
+    const next: GenuiSpec = { items: [
+      { type: 'chart', id: 'rev_chart', data: [{ label: '华西', value: 200 }] },
+    ] }
+    const capture = vi.fn()
+    render(<GenuiBlock spec={next} stateKey={stateKey} onStateSnapshot={capture} />)
+    const snapshot = capture.mock.lastCall![0]
+    expect(buildContinueWithStateDraft(next, snapshot)).toBe('')
+    expect(buildCardRefineDraft(next, snapshot)).not.toContain('华东')
+    expect(snapshot.viewFocus).toBeUndefined()
+    const focus = { nodeId: 'rev_chart', nodeType: 'chart' as const, label: '华东', value: '420' }
+    expect(resolveValidViewFocus({ items: [{ type: 'chart', id: 'rev_chart', data: [{ label: '华东', value: 99 }] }] }, { viewFocus: focus })).toBeUndefined()
+    expect(resolveValidViewFocus({ items: [{ type: 'table', id: 'rev_chart', columns: ['地区'], rows: [['华东']] }] }, { viewFocus: focus })).toBeUndefined()
+    expect(resolveValidViewFocus({ items: [{ type: 'chart', data: [{ label: '华西', value: 420 }] }] }, {
+      viewFocus: { nodeType: 'chart', label: '华东', value: '420' },
+    })).toBeUndefined()
   })
 
   it('builds node-targeted refine draft with patch:true guidance on panel surface and deduplicates viewFocus', () => {

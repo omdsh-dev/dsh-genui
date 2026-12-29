@@ -28,6 +28,7 @@ const messages = {
   'artifact.export': 'Export',
   'artifact.exportHtml': 'HTML',
   'artifact.exportJson': 'GenUI JSON',
+  'artifact.includeVisualState': 'Include custom visual state',
   'artifact.saveTool': 'Save as tool',
   'artifact.updateTool': 'Update current tool',
   'artifact.updatedTool': 'Current tool updated',

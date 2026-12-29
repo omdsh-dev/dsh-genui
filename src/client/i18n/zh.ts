@@ -26,6 +26,7 @@ export const ZH: Record<keyof typeof EN, string> = {
   'artifact.export': '导出',
   'artifact.exportHtml': 'HTML',
   'artifact.exportJson': 'GenUI JSON',
+  'artifact.includeVisualState': '附带自定义图表状态',
   'artifact.saveTool': '收藏为工具',
   'artifact.updateTool': '更新当前工具',
   'artifact.updatedTool': '已更新当前工具',
