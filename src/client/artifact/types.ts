@@ -6,7 +6,7 @@ export const GENUI_ARTIFACT_FORMAT = 'dsh-genui'
 export const GENUI_ARTIFACT_VERSION = 1 as const
 
 export type GenuiArtifactTheme = 'light' | 'dark'
-export type GenuiStandaloneAsset = 'mermaid' | 'three' | 'echarts-core' | 'echarts-full' | 'icons' | 'maplibre'
+export type GenuiStandaloneAsset = 'mermaid' | 'three' | 'echarts-core' | 'echarts-full' | 'icons' | 'maplibre' | 'katex' | 'katex-style'
 
 export interface GenuiArtifactV1 {
   format: typeof GENUI_ARTIFACT_FORMAT
@@ -23,6 +23,10 @@ export interface GenuiPortabilityReport {
   hasModelActions: boolean
   /** The exported document needs to embed a local srcdoc. */
   hasVisual?: true
+  /** Plugin visual files eligible for embedding in the standalone document. */
+  fileVisuals?: Array<{ file: string; title?: string }>
+  /** File-backed visual URLs (`visual.src`) referenced by the spec. */
+  externalVisuals?: string[]
 }
 
 export type GenuiExportErrorCode =

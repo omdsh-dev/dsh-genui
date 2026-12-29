@@ -83,13 +83,32 @@ describe('Editor, Entity Card, and Popover', () => {
     expect(analyzeGenuiPortability(spec)).toMatchObject({ externalMedia: ['/ada.png'], hasModelActions: true })
   })
 
-  it('opens and closes popover details from the keyboard', async () => {
+  it('does not auto-open default click popover on focus, opens on activation, and restores focus on Escape', async () => {
     const spec: GenuiSpec = { items: [{ type: 'popover', label: 'What is this?', content: 'Additional context.' }] }
     render(<GenuiBlock spec={spec} />)
     const trigger = screen.getByRole('button', { name: 'What is this?' })
+    // WCAG 2.2 SC 3.2.1 (G107): default trigger="click" must not open a dialog or steal focus on Tab focus alone.
+    trigger.focus()
     fireEvent.focus(trigger)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+
+    fireEvent.click(trigger)
     expect((await screen.findByRole('dialog')).textContent).toContain('Additional context.')
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+
+  it('opens hover popover on keyboard focus without stealing focus from trigger and closes on Escape', async () => {
+    const spec: GenuiSpec = { items: [{ type: 'popover', label: 'Hover hint', content: 'Hint content.', trigger: 'hover' }] }
+    render(<GenuiBlock spec={spec} />)
+    const trigger = screen.getByRole('button', { name: 'Hover hint' })
+    trigger.focus()
+    fireEvent.focus(trigger)
+    expect((await screen.findByRole('dialog')).textContent).toContain('Hint content.')
+    expect(document.activeElement).toBe(trigger)
+    fireEvent.keyDown(trigger, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 

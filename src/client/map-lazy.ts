@@ -1,4 +1,4 @@
-import { loadGenuiAsset } from './asset-loader.ts'
+import { loadGenuiAsset, type LoadGenuiAssetOptions } from './asset-loader.ts'
 import type { GenuiMap } from './spec.ts'
 import type { GenuiMapConfig } from './map-config.ts'
 
@@ -20,6 +20,6 @@ export interface MapMountOptions {
 export interface MapAssetApi {
   mountMap(container: HTMLElement, node: GenuiMap, selected: string, options: MapMountOptions): MapController
 }
-export async function loadMapEngine(): Promise<MapAssetApi> {
-  return loadGenuiAsset<MapAssetApi>('maplibre')
+export async function loadMapEngine(options?: LoadGenuiAssetOptions): Promise<MapAssetApi> {
+  return loadGenuiAsset<MapAssetApi>('maplibre', options)
 }

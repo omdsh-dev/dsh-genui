@@ -26,13 +26,14 @@ import {
   isRenderableProcess, processGenuiSpec,
 } from '../client/guard.ts'
 import type { GenuiProcessResult } from '../client/guard.ts'
-import { completeFenceJson, type FenceJsonRepair } from '../shared/fence-repair.ts'
+import { completeFenceJson, repairFenceJson, stripOuterMarkdownFence, type FenceJsonRepair } from '../shared/fence-repair.ts'
 import { bracketDiagnostic, COMMON_CAUSES, droppedNodeFailure, trailingContentGuidance } from './genui-diagnostic.ts'
 import { collectInlineContentWarnings } from './inline-content-diagnostic.ts'
 import { collectEfficiencyWarnings } from './efficiency-diagnostic.ts'
 import type { GenuiSpec } from '../client/spec.ts'
-import { toDshGoView } from './dsh-go-view.ts'
-import { dualNativeFence } from './dsh-go-compiler.ts'
+import { compileDshGoView, countNativeDegradations } from './dsh-go-view.ts'
+import { compileDualNativeFence } from './dsh-go-compiler.ts'
+import type { DualNativeFenceResult } from './dsh-go-compiler.ts'
 
 /**
  * Arguments schema: an open `spec` slot. The schema must NOT reject anything
@@ -51,11 +52,7 @@ const RENDER_UI_PARAMETERS: Record<string, unknown> = {
   properties: {
     spec: {
       type: 'object',
-      description: [
-      'Render a GenUI spec in the tool row. Follow the current usage preference in the system prompt and the user request.',
-      'Use the component vocabulary and fields in the genui skill or system prompt reference.',
-      'Deep-validated and repaired by the renderer. Pass the spec as a JSON OBJECT — never as a serialized JSON string (a string fails argument validation).',
-    ].join(' '),
+      description: 'GenUI spec JSON OBJECT (never a string); validated and repaired by renderer.',
       // Structural hints for the tool-call bridge. A bare `object` here was
       // observed to make some bridge layers stringify the whole spec into an
       // OpenAI-style `{ arguments: "<JSON>" }` wrapper (and to corrupt long
@@ -64,12 +61,12 @@ const RENDER_UI_PARAMETERS: Record<string, unknown> = {
       // deliberately open (unknown keys tolerated, `items` elements are free
       // objects) so the guard — not the schema — remains the repair authority.
       properties: {
-        title: { type: 'string', description: 'Short title shown as the card banner.' },
-        gap: { type: 'number', description: 'Vertical gap between root items in px.' },
-        panel: { type: 'boolean', description: 'Panel-only: renders into the session panel dock instead of the message flow.' },
+        title: { type: 'string', description: 'Card title.' },
+        gap: { type: 'number', description: 'Gap in px.' },
+        panel: { type: 'boolean', description: 'Renders in tool row and updates session panel.' },
         items: {
           type: 'array',
-          description: 'Root component list (white-listed vocabulary).',
+          description: 'Root components.',
           items: { type: 'object' },
         },
       },
@@ -80,7 +77,12 @@ const RENDER_UI_PARAMETERS: Record<string, unknown> = {
 }
 
 /** The tool's canonical value is a short model-facing summary string. */
-const RENDER_UI_OUTPUT_SCHEMA: JsonSchemaNode = { type: 'string', description: 'One-line human-readable render summary for the model.' }
+const RENDER_UI_OUTPUT_SCHEMA: JsonSchemaNode = { type: 'string', description: 'Render summary.' }
+
+type ParsedRenderInput =
+  | { readonly kind: 'value'; readonly value: unknown }
+  | { readonly kind: 'unconsumed'; readonly raw: string; readonly unconsumedText: string }
+  | { readonly kind: 'invalid_json'; readonly raw: string; readonly detail: string }
 
 /**
  * Read the `spec` argument defensively (presenters run on replayed args).
@@ -94,26 +96,29 @@ const RENDER_UI_OUTPUT_SCHEMA: JsonSchemaNode = { type: 'string', description: '
  *   their JSON corrupted mid-stream);
  * - a bare JSON string (double-encoded root).
  * Each shape is unwrapped here so the guard can repair the actual tree.
- * Corrupted JSON cannot be recovered (bytes were lost in transit): it yields
- * `undefined` plus a diagnostic log line for the transport-layer bug.
  */
-function specOf(args: unknown): unknown {
+function resolveRenderInput(args: unknown, logFailure = false): ParsedRenderInput {
   if (typeof args === 'string') {
-    return parseSpecJson(args, 'bare-string')
+    return parseSpecJson(args, 'bare-string', logFailure)
   }
-  if (typeof args !== 'object' || args === null) return undefined
+  if (typeof args !== 'object' || args === null) return { kind: 'value', value: undefined }
   const record = args as Record<string, unknown>
   if ('spec' in record) {
     const s = record.spec
-    if (typeof s === 'string') return parseSpecJson(s, 'spec-string')
-    return unwrapSpec(s, 'spec')
+    if (typeof s === 'string') return parseSpecJson(s, 'spec-string', logFailure)
+    return unwrapSpec(s, 'spec', logFailure)
   }
   if ('arguments' in record) {
     const a = record.arguments
-    if (typeof a === 'string') return parseSpecJson(a, 'arguments-string')
-    if (typeof a === 'object' && a !== null) return unwrapSpec(a, 'arguments')
+    if (typeof a === 'string') return parseSpecJson(a, 'arguments-string', logFailure)
+    if (typeof a === 'object' && a !== null) return unwrapSpec(a, 'arguments', logFailure)
   }
-  return undefined
+  return { kind: 'value', value: undefined }
+}
+
+function specOf(args: unknown): unknown {
+  const resolved = resolveRenderInput(args, false)
+  return resolved.kind === 'value' ? resolved.value : undefined
 }
 
 /**
@@ -122,27 +127,54 @@ function specOf(args: unknown): unknown {
  * inside `{ arguments: "..." }` is itself `{ spec: { title, gap, items } }`),
  * so unwrapping stops only at a value that carries no `spec` key.
  */
-function unwrapSpec(value: unknown, shape: string): unknown {
+function unwrapSpec(value: unknown, shape: string, logFailure = false): ParsedRenderInput {
   if (typeof value === 'object' && value !== null) {
     const record = value as Record<string, unknown>
     if ('spec' in record) {
       const s = record.spec
-      if (typeof s === 'string') return parseSpecJson(s, `${shape}/spec-string`)
-      return unwrapSpec(s, `${shape}/spec`)
+      if (typeof s === 'string') return parseSpecJson(s, `${shape}/spec-string`, logFailure)
+      return unwrapSpec(s, `${shape}/spec`, logFailure)
     }
   }
-  return value
+  return { kind: 'value', value }
 }
 
-/** Try to decode a serialized spec; log a diagnostic when it is broken. */
-function parseSpecJson(raw: string, shape: string): unknown {
+/** Try to decode a serialized spec (stripping outer Markdown fences and applying completeFenceJson when lossless). */
+function parseSpecJson(raw: string, shape: string, logFailure = false): ParsedRenderInput {
+  const candidate = stripOuterMarkdownFence(raw)
   try {
-    return unwrapSpec(JSON.parse(raw), shape)
+    return unwrapSpec(JSON.parse(candidate), shape, logFailure)
   } catch (error: unknown) {
     const detail = error instanceof Error ? error.message : String(error)
-    const pos = /position (\d+)/.exec(detail)?.[1] ?? '?'
-    console.error(`[genui-tool] spec wrapped as ${shape} but its JSON is broken (${raw.length} bytes, error at ${pos}); cannot recover — bytes lost in transit`)
-    return undefined
+    const repaired = completeFenceJson(candidate)
+    if (repaired?.unconsumedText !== undefined) {
+      if (logFailure) {
+        const pos = /position (\d+)/.exec(detail)?.[1] ?? '?'
+        console.error(`[genui-tool] spec wrapped as ${shape} has unconsumed trailing content (${raw.length} bytes, error at ${pos})`)
+      }
+      return { kind: 'unconsumed', raw: candidate, unconsumedText: repaired.unconsumedText }
+    }
+    if (repaired !== null) {
+      try {
+        const reparsed = JSON.parse(repaired.text) as unknown
+        const unwrapped = unwrapSpec(reparsed, shape, logFailure)
+        const isEmptyCompletedShell = unwrapped.kind === 'value'
+          && typeof unwrapped.value === 'object'
+          && unwrapped.value !== null
+          && !Array.isArray(unwrapped.value)
+          && Array.isArray((unwrapped.value as Record<string, unknown>).items)
+          && ((unwrapped.value as Record<string, unknown>).items as unknown[]).length === 0
+          && repairFenceJson(candidate) === null
+        if (!isEmptyCompletedShell) return unwrapped
+      } catch {
+        // Fall through to invalid_json diagnostic.
+      }
+    }
+    if (logFailure) {
+      const pos = /position (\d+)/.exec(detail)?.[1] ?? '?'
+      console.error(`[genui-tool] spec wrapped as ${shape} but its JSON is broken (${raw.length} bytes, error at ${pos}); cannot recover — bytes lost in transit`)
+    }
+    return { kind: 'invalid_json', raw: candidate, detail }
   }
 }
 
@@ -151,9 +183,17 @@ function processRenderableValue(value: unknown): GenuiProcessResult {
   return processGenuiSpec(value)
 }
 
+type ProtocolHeader = '[genui-validation]' | '[genui-render]'
+type FixNextAction = 'fix_and_revalidate' | 'fix_and_retry'
+
+/** Wrap model-facing protocol fields in a stable GenUI envelope. */
+function formatProtocol(header: ProtocolHeader, lines: readonly string[]): string {
+  return [header, ...lines, 'reply_language=conversation'].join('\n')
+}
+
 /** Wrap model-facing validation fields in the stable GenUI protocol envelope. */
-function validationProtocol(lines: string[]): string {
-  return ['[genui-validation]', ...lines, 'reply_language=conversation'].join('\n')
+function validationProtocol(lines: readonly string[]): string {
+  return formatProtocol('[genui-validation]', lines)
 }
 
 /** Render process diagnostics as stable model-facing warning fields. */
@@ -189,15 +229,84 @@ function formatEfficiencyWarnings(spec: GenuiSpec): string[] {
 }
 
 /** Format chart-specific process errors while keeping other schema errors generic. */
-function formatProcessFailure(processed: GenuiProcessResult, extraLines: readonly string[] = []): string | undefined {
+function formatProcessFailure(
+  processed: GenuiProcessResult,
+  extraLines: readonly string[] = [],
+  header: ProtocolHeader = '[genui-validation]',
+  nextAction: FixNextAction = 'fix_and_revalidate',
+): string | undefined {
   const chartErrors = processed.errors.filter(error => /(?:variant is unsupported|kind must be bars, line, or donut|requires data or series|(?:data|series) is required for|(?:\.data|\.series)(?:\[\d+\])?(?:\.(?:data|label|value|color))? must|series is only supported for bars)/.test(error))
-  return chartErrors.length === 0 ? undefined : validationProtocol([
+  return chartErrors.length === 0 ? undefined : formatProtocol(header, [
     'status=invalid',
     'error=invalid_chart_fields',
     ...chartErrors.map(error => `diagnostic=${JSON.stringify(error)}`),
     ...extraLines,
-    'next=fix_and_revalidate',
+    `next=${nextAction}`,
   ])
+}
+
+/** Format non-blocking native projection diagnostics for validate_dsh_ui output. */
+function formatNativeNoticeLines(result: DualNativeFenceResult): string[] {
+  const details = [...new Set(result.degradations.map(d => d.componentType ?? d.reason ?? d.kind))]
+  const detailSuffix = details.length > 0 ? ` components=${details.join(',')}` : ''
+  if (result.dual === null && result.skipReason !== undefined) {
+    if (result.skipReason === 'panel_or_append') return []
+    return [`native_notice=fence_skipped reason=${result.skipReason}${detailSuffix}`]
+  }
+  if (result.degradations.length > 0) {
+    return [`native_notice=degraded${detailSuffix}`]
+  }
+  return []
+}
+
+/** Format schema / dropped-node failures consistently across render_ui and validate_dsh_ui. */
+function formatInvalidSpec(
+  processed: GenuiProcessResult,
+  parsed: unknown,
+  extraLines: readonly string[],
+  header: ProtocolHeader,
+  nextAction: FixNextAction,
+): string {
+  const chartFailure = formatProcessFailure(processed, extraLines, header, nextAction)
+  if (chartFailure !== undefined) return chartFailure
+  const dropped = droppedNodeFailure(processed, parsed)
+  if (dropped !== undefined) {
+    return formatProtocol(header, ['status=invalid', ...dropped, ...extraLines, `next=${nextAction}`])
+  }
+  return formatProtocol(header, [
+    'status=invalid',
+    'error=invalid_spec',
+    ...(processed.errors.length === 0
+      ? ['required=items', 'node_types=whitelist']
+      : processed.errors.map(error => `diagnostic=${JSON.stringify(error)}`)),
+    ...extraLines,
+    `next=${nextAction}`,
+  ])
+}
+
+/** Deep structural JSON equality (ignoring explicit undefined properties). */
+function deepEqualJson(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (typeof a !== typeof b || a === null || b === null) return false
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+      if (!deepEqualJson(a[i], b[i])) return false
+    }
+    return true
+  }
+  if (typeof a === 'object' && typeof b === 'object') {
+    const recA = a as Record<string, unknown>
+    const recB = b as Record<string, unknown>
+    const keysA = Object.keys(recA).filter(k => recA[k] !== undefined)
+    const keysB = Object.keys(recB).filter(k => recB[k] !== undefined)
+    if (keysA.length !== keysB.length) return false
+    for (const key of keysA) {
+      if (!Object.hasOwn(recB, key) || !deepEqualJson(recA[key], recB[key])) return false
+    }
+    return true
+  }
+  return false
 }
 
 /** Tool-call title shared by the pending and completed presentations. */
@@ -207,10 +316,6 @@ function cardTitle(args: unknown): string | undefined {
   return `渲染 UI：${processed.spec.title ?? '未命名'}`
 }
 
-// A malformed outer arguments object fails in the provider, before either
-// tool runs. Keep the guidance visible without the fence prompt (#482).
-const SPEC_SIZE_GUIDANCE = ' Keep table cells short. Put long explanations in prose and split large independent sections into separate calls. Keep linked controls together.'
-
 /**
  * Build the render_ui tool definition. Registered by the plugin node half;
  * `ctx.tools.register` consumes it exactly like a `defineTool` result.
@@ -219,10 +324,9 @@ export function createRenderUiTool(count?: CountHost): ToolDefinition {
   return {
     name: 'render_ui',
     description:
-      'Render an interactive UI card in the conversation tool row by passing a GenUI spec (a white-listed component tree; see the genui skill or the system prompt reference). '
-      + 'Use it for a standalone UI in the tool result; use a dsh-ui fence for inline reply content, or panel:true for the session panel. Both channels preserve interaction state; choose by placement. Follow the current usage preference and user request. '
-      + 'The card is interactive client-side (tabs, buttons, inputs, switches); components carrying an "action" field send [genui-action] back to you when the user interacts, and you should re-render the updated UI.'
-      + SPEC_SIZE_GUIDANCE,
+      'Render an interactive GenUI card in the tool row (see genui skill/reference). '
+      + 'Follow the current usage preference. Both channels preserve interaction state. "action" sends [genui-action]. '
+      + 'Keep table cells short; split large sections into separate calls. Keep linked controls together.',
     parameters: RENDER_UI_PARAMETERS,
     output: {
       schema: RENDER_UI_OUTPUT_SCHEMA,
@@ -235,25 +339,54 @@ export function createRenderUiTool(count?: CountHost): ToolDefinition {
         // fields after repair), so the widening cast is lossless.
         const processed = processRenderableValue(specOf(args))
         if (!isRenderableProcess(processed) || processed.spec === null) return null
-        const nativeView = toDshGoView(processed.spec)
+        const native = compileDshGoView(processed.spec)
         // Keep the original root fields for existing web clients and replay.
         // dsh-go reads only the namespaced, read-only native projection.
-        return (nativeView === null ? processed.spec : {
-          ...processed.spec, 'dsh-go/view': nativeView,
+        return (native.view === null ? processed.spec : {
+          ...processed.spec, 'dsh-go/view': native.view,
         }) as unknown as JsonValue
       },
     },
     async execute(args: unknown): Promise<JsonValue> {
-      const processed = processRenderableValue(specOf(args))
-      count?.(processed.spec !== null && isRenderableProcess(processed) ? 'render_ui.valid' : 'render_ui.invalid')
-      if (processed.spec === null) {
-        return ['[genui-render]', 'status=invalid', 'error=invalid_spec', 'required=items', 'next=fix_and_retry', 'reply_language=conversation'].join('\n')
+      const resolved = resolveRenderInput(args, true)
+      if (resolved.kind === 'unconsumed') {
+        count?.('render_ui.invalid')
+        return formatProtocol('[genui-render]', [
+          'status=invalid',
+          'error=unconsumed_content',
+          ...bracketDiagnostic(resolved.raw),
+          ...trailingContentGuidance(resolved.unconsumedText),
+          'next=fix_and_retry',
+        ])
       }
-      if (!isRenderableProcess(processed)) {
-        throw new Error('render_ui spec invalid: ' + processed.errors.join('; '))
+      if (resolved.kind === 'invalid_json') {
+        count?.('render_ui.invalid')
+        return formatProtocol('[genui-render]', [
+          'status=invalid',
+          'error=invalid_json',
+          `detail=${JSON.stringify(resolved.detail)}`,
+          ...bracketDiagnostic(resolved.raw),
+          'repair=failed',
+          COMMON_CAUSES,
+          'next=fix_and_retry',
+        ])
       }
+      const processed = processRenderableValue(resolved.value)
+      if (processed.spec === null || !isRenderableProcess(processed)) {
+        count?.('render_ui.invalid')
+        return formatInvalidSpec(processed, resolved.value, [], '[genui-render]', 'fix_and_retry')
+      }
+      count?.('render_ui.valid')
       const spec = processed.spec
-      const warnings = [...formatProcessWarnings(processed), ...formatInlineContentWarnings(spec)]
+      const native = compileDshGoView(spec)
+      countNativeDegradations(native.degradations, count)
+      if (native.degradations.length > 0) count?.('native.degraded')
+      if (native.view === null && !spec.panel && !spec.append) count?.('native.tool_null')
+      const warnings = [
+        ...formatProcessWarnings(processed),
+        ...formatInlineContentWarnings(spec),
+        ...formatEfficiencyWarnings(spec),
+      ]
       return [
         '[genui-render]',
         'status=rendered',
@@ -285,24 +418,16 @@ export function createRenderUiTool(count?: CountHost): ToolDefinition {
  * "verify before you send". Purely local: no LLM, no network, no DOM.
  */
 const VALIDATE_DESCRIPTION =
-  'Validate the JSON body of a ```dsh-ui fence BEFORE emitting it — use for non-trivial specs (≥3 nodes or containing a table); skip for trivial ones (≤2 nodes). '
-  + 'Pass the exact JSON text you are about to put inside the fence as the "spec" argument (a string). '
-  + 'Returns a [genui-validation] protocol block with status, diagnostics, next action, and reply_language=conversation. '
-  + 'When invalid JSON is repairable, repaired_json contains the fixed body; emit it only with next=emit_repaired_fence. '
-  + 'With next=emit_fence, MUST copy native_fence_json or validated_json verbatim into the fence; MUST NOT re-author the checked JSON. '
-  + 'A warning=unknown_field requires fixing the indicated path and another validation call. '
-  + 'A warning=block_markdown requires the indicated replacement node and another validation call. '
-  + 'When native_fence_json is returned, emit that exact JSON: it keeps the web items and adds the existing dsh-go native projection. Native [dsh-ui reply] messages carry visible choices, not hidden action payloads.'
+  'Validate a ```dsh-ui fence (≥3 nodes or table; skip ≤2 nodes without table). '
+  + 'Pass `spec` as a JSON string. '
+  + 'Returns [genui-validation] with status, diagnostics, next: emit_fence (use original JSON if emit=original_spec, else copy native_fence_json/validated_json verbatim), emit_repaired_fence (copy repaired_json), or fix_and_revalidate (errors, warning=unknown_field, warning=block_markdown).'
 
 const VALIDATE_PARAMETERS: Record<string, unknown> = {
   type: 'object',
   properties: {
     spec: {
-      oneOf: [
-        { type: 'string', description: 'The exact JSON text of the fence body.' },
-        { type: 'object', description: 'The spec object (serialized before validation).' },
-      ],
-      description: 'The dsh-ui fence body to validate: pass the JSON as a string for an exact check, or as the spec object.',
+      type: 'string',
+      description: 'Exact spec JSON text.',
     },
   },
   required: ['spec'],
@@ -313,32 +438,36 @@ const VALIDATE_SPEC_PARAMETERS: Record<string, unknown> = {
   type: 'object',
   properties: {
     spec: {
-      oneOf: [
-        { type: 'string', description: 'The exact JSON text of the GenUI spec.' },
-        { type: 'object', description: 'The GenUI spec object.' },
-      ],
-      description: 'The GenUI spec to validate, as JSON text or an object.',
+      type: 'string',
+      description: 'Exact spec JSON text.',
     },
   },
   required: ['spec'],
   additionalProperties: false,
 }
 
-/** Read the fence-body text from the call args (string preferred, object serialized). */
+/** Read the fence-body text from the call args (string preferred, object serialized defensively). */
 function fenceTextOf(args: unknown): string | null {
-  if (typeof args === 'string') return args
+  if (typeof args === 'string') return stripOuterMarkdownFence(args)
   if (typeof args !== 'object' || args === null) return null
   const record = args as Record<string, unknown>
   const s = 'spec' in record ? record.spec : 'arguments' in record ? record.arguments : undefined
-  if (typeof s === 'string') return s
+  if (typeof s === 'string') return stripOuterMarkdownFence(s)
   if (typeof s === 'object' && s !== null) return JSON.stringify(s)
   return null
+}
+
+/** Options controlling validate_dsh_ui behavior. */
+export interface ValidateDshUiOptions {
+  /** Whether to compute and attach dsh-go `native_fence_json` dual projections (defaults to false). */
+  readonly nativeProjection?: boolean | (() => boolean)
 }
 
 /** 统一处理直接解析或语法修复后的规格校验与诊断输出。 */
 function validateParsedSpec(
   parsed: unknown,
   fenceEnabled: boolean,
+  nativeProjection: boolean,
   count?: CountHost,
   repairContext?: { raw: string; detail: string; repaired: FenceJsonRepair },
 ): string {
@@ -346,37 +475,31 @@ function validateParsedSpec(
   const repairLines = repairContext === undefined
     ? []
     : [...bracketDiagnostic(repairContext.raw), 'repair=applied', `repair_count=${repairContext.repaired.repairs}`]
-  const repairedBlock = repairContext === undefined
+  const rawRepairedBlock = repairContext === undefined
     ? ''
     : `\nrepaired_json:\n\`\`\`\n${repairContext.repaired.text}\n\`\`\``
 
-  const chartFailure = formatProcessFailure(processed, repairLines)
-  if (chartFailure !== undefined) {
-    count?.('validate.invalid')
-    return `${chartFailure}${repairedBlock}`
-  }
   if (processed.spec === null || processed.errors.length > 0) {
-    const dropped = droppedNodeFailure(processed, parsed)
     count?.('validate.invalid')
-    const verdict = dropped === undefined
-      ? validationProtocol([
-        'status=invalid',
-        'error=invalid_spec',
-        ...(processed.errors.length === 0
-          ? ['required=items', 'node_types=whitelist']
-          : processed.errors.map(error => `diagnostic=${JSON.stringify(error)}`)),
-        ...repairLines,
-        'next=fix_and_revalidate',
-      ])
-      : validationProtocol(['status=invalid', ...dropped, ...repairLines, 'next=fix_and_revalidate'])
-    return `${verdict}${repairedBlock}`
+    return `${formatInvalidSpec(processed, parsed, repairLines, '[genui-validation]', 'fix_and_revalidate')}${rawRepairedBlock}`
   }
 
   const warnings = [...formatProcessWarnings(processed), ...formatEfficiencyWarnings(processed.spec)]
   const inlineWarnings = formatInlineContentWarnings(processed.spec)
-  const requiresCorrection = inlineWarnings.length > 0 || processed.warnings.some(warning => warning.kind === 'unknown-field')
+  const requiresCorrection = inlineWarnings.length > 0
+  const nativeResult = !requiresCorrection && nativeProjection ? compileDualNativeFence(processed.spec) : null
+  if (nativeResult !== null) {
+    countNativeDegradations(nativeResult.degradations, count)
+    if (nativeResult.degradations.length > 0) count?.('native.degraded')
+    if (nativeResult.dual === null && nativeResult.skipReason !== undefined && nativeResult.skipReason !== 'panel_or_append') {
+      count?.('native.fence_skipped')
+    }
+  }
+  const nativeNotices = nativeResult === null ? [] : formatNativeNoticeLines(nativeResult)
+  const native = nativeResult?.dual ?? null
   if (repairContext !== undefined) {
     count?.('validate.repaired')
+    const normalizedRepaired = JSON.stringify(native ?? processed.spec)
     return `${validationProtocol([
       'status=invalid',
       'error=invalid_json',
@@ -384,29 +507,47 @@ function validateParsedSpec(
       ...bracketDiagnostic(repairContext.raw),
       ...warnings,
       ...inlineWarnings,
+      ...nativeNotices,
       'repair=applied',
       `repair_count=${repairContext.repaired.repairs}`,
       requiresCorrection ? 'next=fix_and_revalidate' : 'next=emit_repaired_fence',
-    ])}${repairedBlock}`
+    ])}\nrepaired_json:\n\`\`\`\n${normalizedRepaired}\n\`\`\``
   }
 
   count?.(requiresCorrection ? 'validate.warning' : 'validate.valid')
+  const unchanged = processed.warnings.length === 0 && deepEqualJson(parsed, processed.spec)
+  const emitOriginal = !requiresCorrection && native === null && fenceEnabled && unchanged
   const verdict = validationProtocol([
-    'status=valid', `rendered=${processed.renderedCount}`, ...warnings, ...inlineWarnings,
+    'status=valid',
+    `rendered=${processed.renderedCount}`,
+    ...warnings,
+    ...inlineWarnings,
+    ...nativeNotices,
     requiresCorrection ? 'next=fix_and_revalidate' : 'next=emit_fence',
+    ...(emitOriginal ? ['emit=original_spec'] : []),
   ])
-  const native = requiresCorrection ? null : dualNativeFence(processed.spec)
   if (native !== null) return `${verdict}\nnative_fence_json:\n\`\`\`\n${JSON.stringify(native)}\n\`\`\``
-  return !requiresCorrection && fenceEnabled
-    ? `${verdict}\nvalidated_json:\n\`\`\`\n${JSON.stringify(processed.spec)}\n\`\`\``
-    : verdict
+  if (!requiresCorrection && fenceEnabled && !unchanged) {
+    return `${verdict}\nvalidated_json:\n\`\`\`\n${JSON.stringify(processed.spec)}\n\`\`\``
+  }
+  return verdict
 }
 
 /** Build the validate_dsh_ui tool definition (registered alongside render_ui). */
-export function createValidateDshUiTool(fenceEnabled = true, count?: CountHost): ToolDefinition {
+export function createValidateDshUiTool(
+  fenceEnabled = true,
+  count?: CountHost,
+  options?: ValidateDshUiOptions,
+): ToolDefinition {
+  const isNativeProjectionEnabled = (): boolean => {
+    const flag = options?.nativeProjection
+    return typeof flag === 'function' ? flag() : flag ?? false
+  }
   return {
     name: 'validate_dsh_ui',
-    description: (fenceEnabled ? VALIDATE_DESCRIPTION : 'Validate a GenUI spec and return diagnostics and repair suggestions. Fix unknown fields and block_markdown warnings, then validate again.') + SPEC_SIZE_GUIDANCE,
+    description: fenceEnabled
+      ? VALIDATE_DESCRIPTION
+      : 'Validate a GenUI spec (JSON string) and return diagnostics/repair hints. Fix errors, warning=unknown_field, and warning=block_markdown before re-validating.',
     parameters: fenceEnabled ? VALIDATE_PARAMETERS : VALIDATE_SPEC_PARAMETERS,
     output: {
       schema: { type: 'string', description: 'Validation verdict for the model.' },
@@ -423,6 +564,7 @@ export function createValidateDshUiTool(fenceEnabled = true, count?: CountHost):
       if (raw === null || raw.trim() === '') {
         return invalid(validationProtocol(['status=invalid', 'error=missing_spec', 'next=provide_spec']))
       }
+      const nativeProjection = isNativeProjectionEnabled()
       let parsed: unknown
       try {
         parsed = JSON.parse(raw)
@@ -441,7 +583,7 @@ export function createValidateDshUiTool(fenceEnabled = true, count?: CountHost):
         }
         if (repaired !== null) {
           const repairedValue = JSON.parse(repaired.text) as unknown
-          return validateParsedSpec(repairedValue, fenceEnabled, count, { raw, detail, repaired })
+          return validateParsedSpec(repairedValue, fenceEnabled, nativeProjection, count, { raw, detail, repaired })
         }
         return invalid(validationProtocol([
           'status=invalid',
@@ -453,7 +595,7 @@ export function createValidateDshUiTool(fenceEnabled = true, count?: CountHost):
           'next=fix_and_revalidate',
         ]))
       }
-      return validateParsedSpec(parsed, fenceEnabled, count)
+      return validateParsedSpec(parsed, fenceEnabled, nativeProjection, count)
     },
     presentCall(): GenericCallView | undefined {
       return { card: 'generic', title: '验证 dsh-ui 围栏', kind: 'other' }

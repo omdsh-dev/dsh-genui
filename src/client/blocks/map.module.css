@@ -8,7 +8,8 @@
 .controls button:focus-visible, .location:focus-visible { outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent, #315fa8)); outline-offset: var(--dsl-g-ring-offset, 2px); box-shadow: 0 0 0 var(--dsl-g-ring-offset, 2px) var(--a11y-focus-inner, #fff); }
 .locations { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; max-height: 320px; overflow: auto; }
 .location { display: grid; gap: 4px; width: 100%; text-align: start; }
-.location[aria-pressed="true"] { border-color: var(--dsl-g-accent, #315fa8); box-shadow: inset 3px 0 var(--dsl-g-accent, #315fa8); }
+.location[aria-pressed="true"] { border-color: var(--dsl-g-accent, #315fa8); background: var(--dsl-g-accent-soft, color-mix(in srgb, var(--dsl-g-accent, #315fa8) 12%, transparent)); }
+.location[aria-pressed="true"] > span:first-child { font-weight: 600; }
 .description, .status { font-size: .85em; opacity: .8; }
 .routes { margin: 0; padding-inline-start: 20px; }
 :global(.genui-map-marker) { width: 32px; height: 32px; padding: 0; background: white; color: #315fa8; border: 2px solid #315fa8; border-radius: 50%; cursor: pointer; }

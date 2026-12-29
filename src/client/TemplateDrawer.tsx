@@ -11,12 +11,14 @@ import { genuiTemplates, TEMPLATE_CATEGORIES, categoryLabelKey, type GenuiTempla
 import { useLocaleRevision, useT } from './i18n/index.ts'
 import { GenuiBlock } from './GenuiBlock.tsx'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
-import { fingerprint, loadBlockState, panelStateKey, savedToolStateKey } from './interaction-store.ts'
+import { fingerprint, loadBlockState, panelStateKey, savedToolStateKey, type BlockInteractionState } from './interaction-store.ts'
 import { buildAchievementsSpec } from './achievements.ts'
 import { getAchievementSnapshot, subscribeAchievements } from './achievement-store.ts'
 import { UsageControl } from './usage-notice.tsx'
 import { createGenuiArtifact } from './artifact/create.ts'
-import { downloadGenuiArtifactJson } from './artifact/download.ts'
+import { downloadGenuiArtifactHtml, downloadGenuiArtifactJson } from './artifact/download.ts'
+import { analyzeGenuiPortability } from './artifact/portability.ts'
+import { track } from './usage.ts'
 import { summarizeSpecComponents } from './state-summary.ts'
 import {
   deleteSavedTool,
@@ -36,6 +38,10 @@ export interface TemplateDrawerProps {
   onUse: (instruction: string) => void
   /** Open a saved personal tool directly in the panel without calling the LLM. */
   onOpenTool?: (tool: SavedGenuiTool) => void
+  /** Called right after deleting a tool so the panel can offer a 5-second undo bar. */
+  onDeleteTool?: (tool: SavedGenuiTool, state: BlockInteractionState | undefined, index: number) => void
+  /** Pre-filled search query from `/panel tool <keyword>`. */
+  initialToolQuery?: { query: string; token: number }
   /** Which drawer is open (template center / my tools / trophies), driven by the header. */
   tab: 'templates' | 'tools' | 'achievements'
 }
@@ -64,7 +70,7 @@ function copyText(text: string): Promise<void> {
   })
 }
 
-export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) {
+export function TemplateDrawer({ onUse, onOpenTool, onDeleteTool, initialToolQuery, tab }: TemplateDrawerProps) {
   const t = useT()
   const uid = useId()
   const localeRevision = useLocaleRevision()
@@ -74,11 +80,14 @@ export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) 
   const timer = useRef(0)
   // My tools tab state
   const savedTools = useSyncExternalStore(subscribeSavedTools, listSavedTools)
-  const [toolQuery, setToolQuery] = useState('')
+  const [toolQuery, setToolQuery] = useState(initialToolQuery?.query ?? '')
   const [editingToolId, setEditingToolId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
   const [toolNotice, setToolNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const renameInputRef = useRef<HTMLInputElement>(null)
+  const renameButtonRefs = useRef(new Map<string, HTMLButtonElement>())
+  const restoreRenameIdRef = useRef<string | null>(null)
   const copyStatus = useLiveStatus()
   // Achievements tab: live state snapshot.
   const achievements = useSyncExternalStore(subscribeAchievements, () => getAchievementSnapshot())
@@ -88,6 +97,28 @@ export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) 
   )
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
+
+  useEffect(() => {
+    if (initialToolQuery !== undefined) {
+      setToolQuery(initialToolQuery.query)
+    }
+  }, [initialToolQuery])
+
+  useEffect(() => {
+    if (editingToolId !== null) {
+      const input = renameInputRef.current
+      if (input !== null) {
+        input.focus({ preventScroll: true })
+        input.select()
+      }
+      return
+    }
+    const idToRestore = restoreRenameIdRef.current
+    if (idToRestore === null) return
+    restoreRenameIdRef.current = null
+    const button = renameButtonRefs.current.get(idToRestore)
+    if (button?.isConnected) button.focus({ preventScroll: true })
+  }, [editingToolId])
 
   // Rebuilt when the locale changes: `t` keeps a stable identity, so the
   // revision — not `t` — is what invalidates this memo.
@@ -142,6 +173,7 @@ export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) 
       const raw = await file.text()
       const outcome = importToolFromJson(raw)
       if (outcome.ok) {
+        track('tool.import')
         setToolNotice({ kind: 'ok', text: t('tools.importSuccess', { name: outcome.tool.name }) })
         onOpenTool?.(outcome.tool)
         return
@@ -156,8 +188,14 @@ export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) 
     }
   }
 
+  const cancelRename = (toolId: string): void => {
+    restoreRenameIdRef.current = toolId
+    setEditingToolId(null)
+  }
+
   const commitRename = (toolId: string): void => {
     if (renameSavedTool(toolId, editingName)) {
+      restoreRenameIdRef.current = toolId
       setEditingToolId(null)
       setEditingName('')
     }
@@ -167,9 +205,37 @@ export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) 
     try {
       const liveState = loadBlockState(savedToolStateKey(tool.id)) ?? tool.artifact.state
       const artifact = createGenuiArtifact(tool.artifact.spec, liveState, tool.artifact.presentation)
-      downloadGenuiArtifactJson(artifact)
+      downloadGenuiArtifactJson(artifact, tool.name)
+      track('export.json')
     } catch {
+      track('export.json_failed')
       setToolNotice({ kind: 'error', text: t('artifact.exportFailed') })
+    }
+  }
+
+  const exportToolHtml = async (tool: SavedGenuiTool): Promise<void> => {
+    try {
+      const report = analyzeGenuiPortability(tool.artifact.spec)
+      if (report.customTypes.length > 0) {
+        setToolNotice({ kind: 'error', text: t('artifact.unsupportedCustom', { types: report.customTypes.join(', ') }) })
+        return
+      }
+      const liveState = loadBlockState(savedToolStateKey(tool.id)) ?? tool.artifact.state
+      const artifact = createGenuiArtifact(tool.artifact.spec, liveState, tool.artifact.presentation)
+      await downloadGenuiArtifactHtml(artifact, tool.name)
+      track('export.html')
+    } catch {
+      track('export.html_failed')
+      setToolNotice({ kind: 'error', text: t('artifact.exportFailed') })
+    }
+  }
+
+  const handleDeleteTool = (tool: SavedGenuiTool): void => {
+    const index = savedTools.findIndex(item => item.id === tool.id)
+    const snapshot = loadBlockState(savedToolStateKey(tool.id)) ?? tool.artifact.state
+    if (deleteSavedTool(tool.id)) {
+      track('tool.delete')
+      onDeleteTool?.(tool, snapshot, index < 0 ? 0 : index)
     }
   }
 
@@ -226,26 +292,34 @@ export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) 
             <div className={css.list}>
               {filteredTools.map(tool => {
                 const components = summarizeSpecComponents(tool.artifact.spec, 4).join(' · ')
+                const portability = analyzeGenuiPortability(tool.artifact.spec)
+                const hasCustom = portability.customTypes.length > 0
                 const isEditing = editingToolId === tool.id
                 return (
                   <div key={tool.id} className={css.toolCard} data-genui-tool-card={tool.id}>
                     {isEditing ? (
                       <div className={css.toolRenameRow}>
                         <input
+                          ref={renameInputRef}
                           type="text"
                           className={css.toolRenameInput}
                           value={editingName}
                           aria-label={t('tools.renameInputAria')}
                           onChange={event => setEditingName(event.target.value)}
                           onKeyDown={event => {
-                            if (event.key === 'Enter') commitRename(tool.id)
-                            else if (event.key === 'Escape') setEditingToolId(null)
+                            if (event.key === 'Enter') {
+                              event.preventDefault()
+                              commitRename(tool.id)
+                            } else if (event.key === 'Escape') {
+                              event.preventDefault()
+                              cancelRename(tool.id)
+                            }
                           }}
                         />
                         <button type="button" className={css.try} onClick={() => commitRename(tool.id)}>
                           {t('tools.renameSave')}
                         </button>
-                        <button type="button" className={css.copy} onClick={() => setEditingToolId(null)}>
+                        <button type="button" className={css.copy} onClick={() => cancelRename(tool.id)}>
                           {t('tools.renameCancel')}
                         </button>
                       </div>
@@ -265,6 +339,10 @@ export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) 
                       </button>
                       {!isEditing && (
                         <button
+                          ref={el => {
+                            if (el !== null) renameButtonRefs.current.set(tool.id, el)
+                            else renameButtonRefs.current.delete(tool.id)
+                          }}
                           type="button"
                           className={css.copy}
                           onClick={() => {
@@ -280,12 +358,21 @@ export function TemplateDrawer({ onUse, onOpenTool, tab }: TemplateDrawerProps) 
                         className={css.copy}
                         onClick={() => exportToolJson(tool)}
                       >
-                        {t('tools.export')}
+                        {t('tools.exportJson')}
+                      </button>
+                      <button
+                        type="button"
+                        className={css.copy}
+                        disabled={hasCustom}
+                        title={hasCustom ? t('artifact.unsupportedCustom', { types: portability.customTypes.join(', ') }) : undefined}
+                        onClick={() => void exportToolHtml(tool)}
+                      >
+                        {t('tools.exportHtml')}
                       </button>
                       <button
                         type="button"
                         className={css.toolDelete}
-                        onClick={() => deleteSavedTool(tool.id)}
+                        onClick={() => handleDeleteTool(tool)}
                       >
                         {t('tools.delete')}
                       </button>

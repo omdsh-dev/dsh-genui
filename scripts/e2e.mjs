@@ -606,6 +606,7 @@ try {
     })
     const math = page.locator('[data-math-smoke] [data-genui]')
     await math.waitFor({ state: 'visible' })
+    await page.waitForFunction(() => document.querySelectorAll('[data-math-smoke] [data-genui] .katex').length === 21)
     assert.equal(await math.locator('.katex').count(), 21, '所有覆盖的文字字段均渲染公式')
     assert.equal(await math.locator('.katex-display').count(), 3, '矩阵、分段函数、多行推导独立显示')
     assert.equal(await math.locator('.katex-error').count(), 0, '公式解析无错误')

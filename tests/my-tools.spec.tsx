@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { createGenuiArtifact } from '../src/client/artifact/create.ts'
 import { ExportableGenuiBlock } from '../src/client/artifact/ExportableGenuiBlock.tsx'
 import { TemplateDrawer } from '../src/client/TemplateDrawer.tsx'
 import { GenuiPanel } from '../src/client/panel.tsx'
 import { clearSessionPanel, getPanelStateKey, getPanelToolId, requestPanelExpand, setLocalPanel } from '../src/client/panel-store.ts'
-import { savedToolStateKey } from '../src/client/interaction-store.ts'
+import { loadBlockState, savedToolStateKey } from '../src/client/interaction-store.ts'
 import {
   deleteSavedTool,
   getSavedTool,
@@ -147,12 +147,22 @@ describe('My Tools store, drawer, and panel integration', () => {
     expect(onOpenTool).toHaveBeenCalledTimes(1)
     expect(onUse).not.toHaveBeenCalled()
 
-    // Inline rename
-    fireEvent.click(screen.getByRole('button', { name: '重命名' }))
+    // Inline rename: entering edit focuses input, Enter save and Escape cancel return focus to rename button
+    const renameBtn = screen.getByRole('button', { name: '重命名' })
+    renameBtn.focus()
+    fireEvent.click(renameBtn)
     const renameInput = screen.getByDisplayValue('复利计算器')
-    fireEvent.change(renameInput, { target: { value: '新名称' } })
-    fireEvent.keyDown(renameInput, { key: 'Enter' })
+    expect(document.activeElement).toBe(renameInput)
+    fireEvent.keyDown(renameInput, { key: 'Escape' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '重命名' }))
+
+    fireEvent.click(screen.getByRole('button', { name: '重命名' }))
+    const renameInput2 = screen.getByDisplayValue('复利计算器')
+    expect(document.activeElement).toBe(renameInput2)
+    fireEvent.change(renameInput2, { target: { value: '新名称' } })
+    fireEvent.keyDown(renameInput2, { key: 'Enter' })
     expect(screen.getByText('新名称')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '重命名' }))
 
     // Delete
     fireEvent.click(screen.getByRole('button', { name: '删除' }))
@@ -213,5 +223,149 @@ describe('My Tools store, drawer, and panel integration', () => {
     fireEvent.click(screen.getByRole('button', { name: '更多面板选项' }))
     fireEvent.click(screen.getByText('重置状态'))
     expect((screen.getByLabelText('贷款金额') as HTMLInputElement).value).toBe('100')
+    expect(loadBlockState(savedToolStateKey(saved.tool.id))).toBeNull()
+  })
+
+  it('prevents unmount cleanup from resurrecting old state after resetting a tool with defaults', () => {
+    const artifact = createGenuiArtifact(sampleSpec, { fields: { amount: '320' } })
+    const saved = saveToolFromArtifact(artifact, '默认工具')
+    expect(saved.ok).toBe(true)
+    if (!saved.ok) return
+    const key = savedToolStateKey(saved.tool.id)
+
+    setLocalPanel(S1, { items: [{ type: 'text', content: 'S1' }] })
+    requestPanelExpand(S1)
+    const view1 = render(
+      <GenuiPanel sessionId={S1} sendGenuiAction={vi.fn()} insertTemplate={vi.fn()} />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '更多面板选项' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '我的工具' }))
+    fireEvent.click(screen.getByRole('button', { name: '打开' }))
+
+    const input = screen.getByLabelText('贷款金额') as HTMLInputElement
+    expect(input.value).toBe('320')
+    fireEvent.change(input, { target: { value: '888' } })
+
+    fireEvent.click(screen.getByRole('button', { name: '更多面板选项' }))
+    fireEvent.click(screen.getByText('重置状态'))
+    expect((screen.getByLabelText('贷款金额') as HTMLInputElement).value).toBe('100')
+    expect(loadBlockState(key)).toBeNull()
+
+    // Simulate reload: unmount and remount panel; default must stay '100', never resurrect '888' or '320'.
+    view1.unmount()
+    expect(loadBlockState(key)).toBeNull()
+
+    requestPanelExpand(S1)
+    const view2 = render(
+      <GenuiPanel sessionId={S1} sendGenuiAction={vi.fn()} insertTemplate={vi.fn()} />,
+    )
+    expect((screen.getByLabelText('贷款金额') as HTMLInputElement).value).toBe('100')
+
+    // Subsequent edits on the newly mounted instance persist normally.
+    fireEvent.change(screen.getByLabelText('贷款金额'), { target: { value: '450' } })
+    view2.unmount()
+    expect(loadBlockState(key)?.fields?.amount).toBe('450')
+  })
+
+  it('prevents resurrecting old input on remount and cross-session reopen for tools without default values', () => {
+    const noDefaultSpec: GenuiSpec = {
+      items: [
+        { type: 'input', id: 'memo', label: '备忘录' },
+      ],
+    }
+    const saved = saveToolFromArtifact(createGenuiArtifact(noDefaultSpec), '无默认工具')
+    expect(saved.ok).toBe(true)
+    if (!saved.ok) return
+    const key = savedToolStateKey(saved.tool.id)
+
+    setLocalPanel(S1, { items: [{ type: 'text', content: 'S1' }] })
+    requestPanelExpand(S1)
+    const view1 = render(
+      <GenuiPanel sessionId={S1} sendGenuiAction={vi.fn()} insertTemplate={vi.fn()} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '更多面板选项' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '我的工具' }))
+    fireEvent.click(screen.getByRole('button', { name: '打开' }))
+
+    fireEvent.change(screen.getByLabelText('备忘录'), { target: { value: '临时内容' } })
+    fireEvent.click(screen.getByRole('button', { name: '更多面板选项' }))
+    fireEvent.click(screen.getByText('重置状态'))
+    expect((screen.getByLabelText('备忘录') as HTMLInputElement).value).toBe('')
+    expect(loadBlockState(key)).toBeNull()
+    view1.unmount()
+    expect(loadBlockState(key)).toBeNull()
+
+    // Reopen in another session S2 -> remains empty.
+    setLocalPanel(S2, { items: [{ type: 'text', content: 'S2' }] })
+    requestPanelExpand(S2)
+    render(<GenuiPanel sessionId={S2} sendGenuiAction={vi.fn()} insertTemplate={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '更多面板选项' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '我的工具' }))
+    fireEvent.click(screen.getByRole('button', { name: '打开' }))
+    expect((screen.getByLabelText('备忘录') as HTMLInputElement).value).toBe('')
+  })
+
+  it('blocks stale debounced save when reset is clicked within the 300ms debounce window', () => {
+    vi.useFakeTimers()
+    try {
+      const noDefaultSpec: GenuiSpec = {
+        items: [{ type: 'input', id: 'memo', label: '快速备忘' }],
+      }
+      const saved = saveToolFromArtifact(createGenuiArtifact(noDefaultSpec), '防抖窗口工具')
+      expect(saved.ok).toBe(true)
+      if (!saved.ok) return
+      const key = savedToolStateKey(saved.tool.id)
+
+      setLocalPanel(S1, { items: [{ type: 'text', content: 'S1' }] })
+      requestPanelExpand(S1)
+      const view = render(
+        <GenuiPanel sessionId={S1} sendGenuiAction={vi.fn()} insertTemplate={vi.fn()} />,
+      )
+      fireEvent.click(screen.getByRole('button', { name: '更多面板选项' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: '我的工具' }))
+      fireEvent.click(screen.getByRole('button', { name: '打开' }))
+
+      // Edit without advancing timers (nothing written to localStorage yet), then immediately reset.
+      fireEvent.change(screen.getByLabelText('快速备忘'), { target: { value: '未落盘输入' } })
+      expect(loadBlockState(key)).toBeNull()
+
+      fireEvent.click(screen.getByRole('button', { name: '更多面板选项' }))
+      fireEvent.click(screen.getByText('重置状态'))
+
+      act(() => { vi.advanceTimersByTime(400) })
+      view.unmount()
+      expect(loadBlockState(key)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not leave orphan tool:<id> interaction state after deleting the currently open tool and closing panel', () => {
+    const saved = saveToolFromArtifact(createGenuiArtifact(sampleSpec, { fields: { amount: '200' } }), '待删除工具')
+    expect(saved.ok).toBe(true)
+    if (!saved.ok) return
+    const key = savedToolStateKey(saved.tool.id)
+
+    setLocalPanel(S1, { items: [{ type: 'text', content: 'S1' }] })
+    requestPanelExpand(S1)
+    const view = render(
+      <GenuiPanel sessionId={S1} sendGenuiAction={vi.fn()} insertTemplate={vi.fn()} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '更多面板选项' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '我的工具' }))
+    fireEvent.click(screen.getByRole('button', { name: '打开' }))
+
+    fireEvent.change(screen.getByLabelText('贷款金额'), { target: { value: '999' } })
+
+    // Open My Tools drawer (hides panel content without unmounting) and delete the active tool.
+    fireEvent.click(screen.getByRole('button', { name: '更多面板选项' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '我的工具' }))
+    fireEvent.click(screen.getByRole('button', { name: '删除' }))
+    expect(loadBlockState(key)).toBeNull()
+
+    // Unmount/close panel -> hidden old GenuiBlockInstance must NOT write back orphan tool:<id>.
+    view.unmount()
+    expect(loadBlockState(key)).toBeNull()
   })
 })

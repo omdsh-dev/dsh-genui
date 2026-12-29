@@ -26,9 +26,10 @@
 .list {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--dsl-g-border);
+  border: 1px solid var(--dsl-g-border-surface);
   border-radius: var(--dsl-g-radius-surface);
-  background: var(--dsl-g-canvas);
+  background: var(--dsl-g-surface);
+  box-shadow: var(--dsl-g-shadow-card);
   overflow: hidden;
 }
 
@@ -46,8 +47,9 @@
 .row:last-child { border-bottom: 0; }
 .row:hover { background: var(--dsl-g-hover); }
 
-.rowActive { background: color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint-quiet), transparent); }
-.rowActive:hover { background: color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint), transparent); }
+.rowActive { background: color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint), transparent); }
+.rowActive:hover { background: color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint-strong), transparent); }
+.rowActive .label { font-weight: 650; }
 
 .row:has(:focus-visible) {
   outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent));

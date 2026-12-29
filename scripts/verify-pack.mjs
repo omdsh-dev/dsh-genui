@@ -26,7 +26,6 @@ const { values: options } = parseArgs({
 // +0.29 MB tarball / +1.80 MB unpacked，其中 lib/assets/icons.js 是运行时
 // 懒加载资源、src/client/icons/icon-data-full.ts 是它的可复现构建输入（issue #15）。
 // 两者都不可裁掉，因此把上限显式抬一档；若上游决定缩减字形集，同步回落这两个值。
-const MAX_TARBALL = Number(process.env.GENUI_PACK_MAX_TARBALL ?? 4.5 * 1024 * 1024)
 // 2026-10-23: 内置懒加载 MapLibre 的 CSP 主包、CSS 和独立 worker（issue #358 / PR #362）
 // 使解包体积达到约 12.33 MiB。维护者同意保留完整引擎、许可和可复现源码，
 // 将解包预算从 12 MiB 调整为 13 MiB；压缩包预算仍为上面的 4 MiB。
@@ -39,7 +38,10 @@ const MAX_TARBALL = Number(process.env.GENUI_PACK_MAX_TARBALL ?? 4.5 * 1024 * 10
 // 2026-11-28: 新增 schedule / gantt 区块与 3 尺度时间引擎（issue #472）后，
 // 解包体积实测 14,767,322 B（超出 14 MiB 上限 87,258 B），tarball 仍为 4,414,890 B
 //（低于 4.5 MiB）。将解包预算调整为 15 MiB。
-const MAX_UNPACKED = Number(process.env.GENUI_PACK_MAX_UNPACKED ?? 15 * 1024 * 1024)
+// The integrated visual loader, standalone export, and schema changes exceed
+// 15 MiB unpacked (15.08 MiB measured). Keep the existing compressed limit.
+const MAX_TARBALL = Number(process.env.GENUI_PACK_MAX_TARBALL ?? 4.5 * 1024 * 1024)
+const MAX_UNPACKED = Number(process.env.GENUI_PACK_MAX_UNPACKED ?? 16 * 1024 * 1024)
 
 const pkgJson = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
@@ -59,6 +61,7 @@ for (const entry of Object.values(pkgJson.exports)) {
 const required = [
   'package.json', 'LICENSE', 'SKILL.md', 'SKILL.compact.md', 'README.md', 'CHANGELOG.md', 'demo-prompts.md', 'cordis.patch.yml',
   'lib/assets/mermaid.js', 'lib/assets/three.js', 'lib/assets/icons.js',
+  'lib/assets/katex.js', 'lib/assets/katex-style.js',
   // 字形资产与它的两份说明文件：漏掉任何一个都意味着 npm 用户拿到坏包，
   // 而主渲染路径在本地开发时照样是绿的。
   'ICON-NAMES.md', 'THIRD_PARTY_NOTICES.md',
@@ -110,7 +113,7 @@ try {
   }
 
   console.log(`verify-pack: OK — ${packed.filename}`)
-  console.log(`  tarball ${(tarballBytes / 1048576).toFixed(2)} MB (max ${(MAX_TARBALL / 1048576).toFixed(0)} MB), unpacked ${(packed.unpackedSize / 1048576).toFixed(2)} MB (max ${(MAX_UNPACKED / 1048576).toFixed(0)} MB), ${packed.entryCount} files`)
+  console.log(`  tarball ${(tarballBytes / 1048576).toFixed(2)} MiB (max ${(MAX_TARBALL / 1048576).toFixed(1)} MiB), unpacked ${(packed.unpackedSize / 1048576).toFixed(2)} MiB (max ${(MAX_UNPACKED / 1048576).toFixed(0)} MiB), ${packed.entryCount} files`)
   if (options.keep) {
     const sha256 = createHash('sha256').update(readFileSync(tarballPath)).digest('hex')
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `tarball=${tarballPath}\nsha256=${sha256}\n`)

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import {
   autoUpdate, flip, FloatingPortal, offset, shift, useClick, useDismiss,
   useFloating, useFocus, useHover, useInteractions, useRole,
@@ -25,12 +25,57 @@ interface ResolvedAxis {
   dayColumns: ReturnType<typeof generateAxisTicks>['dayColumns']
 }
 
-interface ViewportMetrics {
-  scrollLeft: number
+interface LayoutMetrics {
   clientWidth: number
   scrollWidth: number
   leftColWidth: number
   trackPad: number
+}
+
+interface ScrollWindow {
+  scrollLeft: number
+  visStartPx: number
+  visEndPx: number
+}
+
+interface GanttScrollStore {
+  getSnapshot: () => ScrollWindow
+  subscribe: (listener: () => void) => () => void
+  update: (next: ScrollWindow) => void
+}
+
+const INITIAL_LAYOUT: LayoutMetrics = {
+  clientWidth: 0,
+  scrollWidth: 0,
+  leftColWidth: 0,
+  trackPad: 24,
+}
+
+const INITIAL_SCROLL_WINDOW: ScrollWindow = {
+  scrollLeft: 0,
+  visStartPx: -24,
+  visEndPx: -24,
+}
+
+function createGanttScrollStore(): GanttScrollStore {
+  let snapshot: ScrollWindow = INITIAL_SCROLL_WINDOW
+  const listeners = new Set<() => void>()
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    update: (next) => {
+      if (
+        snapshot.scrollLeft === next.scrollLeft
+        && snapshot.visStartPx === next.visStartPx
+        && snapshot.visEndPx === next.visEndPx
+      ) return
+      snapshot = next
+      for (const listener of listeners) listener()
+    },
+  }
 }
 
 function resolveAxis(range: GenuiScheduleRange): ResolvedAxis {
@@ -78,7 +123,7 @@ function formatEventRange(event: GenuiGanttEvent, scale: TimeScale): string {
   return `${s}–${formatShortTimestamp(event.end, scale)}`
 }
 
-function GanttGuides({ axis, nowPos }: { axis: ResolvedAxis; nowPos: { pos: number } | undefined }) {
+const GanttGuides = memo(function GanttGuides({ axis, nowPos }: { axis: ResolvedAxis; nowPos: { pos: number } | undefined }) {
   return (
     <>
       {axis.dayColumns?.map((col, idx) =>
@@ -104,9 +149,9 @@ function GanttGuides({ axis, nowPos }: { axis: ResolvedAxis; nowPos: { pos: numb
       )}
     </>
   )
-}
+})
 
-function GanttRuler({ axis, nowPos, defaultNowLabel }: {
+const GanttRuler = memo(function GanttRuler({ axis, nowPos, defaultNowLabel }: {
   axis: ResolvedAxis
   nowPos: { pos: number; day?: number; label: string } | undefined
   defaultNowLabel: string
@@ -130,11 +175,23 @@ function GanttRuler({ axis, nowPos, defaultNowLabel }: {
             )
           })
         ) : (
-          axis.ticks.map((tick, idx) => (
-            <span key={`t-${tick.value}-${idx}`} className={css.tick} style={{ '--pos': `${tick.pos}%` } as CSSProperties}>
-              {tick.label}
-            </span>
-          ))
+          axis.ticks.map((tick, idx) => {
+            const edge = idx === 0 && tick.pos <= 0.5
+              ? 'start'
+              : idx === axis.ticks.length - 1 && tick.pos >= 99.5
+                ? 'end'
+                : undefined
+            return (
+              <span
+                key={`t-${tick.value}-${idx}`}
+                className={css.tick}
+                data-edge={edge}
+                style={{ '--pos': `${tick.pos}%` } as CSSProperties}
+              >
+                {tick.label}
+              </span>
+            )
+          })
         )}
         {nowPos !== undefined && axis.dayColumns === undefined && (
           <span
@@ -146,9 +203,79 @@ function GanttRuler({ axis, nowPos, defaultNowLabel }: {
       </div>
     </div>
   )
-}
+})
 
-function GanttEventItem({ event, group, axis, onAction }: {
+const GanttJumpChip = memo(function GanttJumpChip({
+  store,
+  isScrollable,
+  trackInnerWidth,
+  startPct,
+  endPct,
+  startLabel,
+  tone,
+  color,
+  onJump,
+}: {
+  store: GanttScrollStore
+  isScrollable: boolean
+  trackInnerWidth: number
+  startPct: number
+  endPct: number
+  startLabel: string
+  tone: GenuiGanttEvent['tone']
+  color: string | undefined
+  onJump: (startPx: number, endPx: number) => void
+}) {
+  const btnRef = useRef<HTMLButtonElement>(null)
+  const startPx = startPct / 100 * trackInnerWidth
+  const endPx = endPct / 100 * trackInnerWidth
+  const dir = useSyncExternalStore(
+    store.subscribe,
+    () => {
+      if (!isScrollable || trackInnerWidth <= 0) return undefined
+      const win = store.getSnapshot()
+      if (startPx > win.visEndPx - 8) return 'right'
+      if (endPx < win.visStartPx + 8) return 'left'
+      return undefined
+    },
+    () => undefined,
+  )
+
+  useEffect(() => {
+    if (dir === undefined) return
+    const syncAnchor = () => {
+      const el = btnRef.current
+      if (el === null) return
+      const win = store.getSnapshot()
+      const anchorPx = dir === 'right' ? Math.max(40, win.visEndPx - 6) : Math.max(4, win.visStartPx + 6)
+      el.style.setProperty('--anchor', `${anchorPx}px`)
+    }
+    syncAnchor()
+    return store.subscribe(syncAnchor)
+  }, [dir, store])
+
+  if (dir === undefined) return null
+  const snap = store.getSnapshot()
+  const initialAnchorPx = dir === 'right' ? Math.max(40, snap.visEndPx - 6) : Math.max(4, snap.visStartPx + 6)
+  return (
+    <button
+      ref={btnRef}
+      type="button"
+      className={css.jumpChip}
+      data-dir={dir}
+      data-tone={tone}
+      style={{
+        '--anchor': `${initialAnchorPx}px`,
+        '--event-color': color,
+      } as CSSProperties}
+      onClick={() => onJump(startPx, endPx)}
+    >
+      {dir === 'right' ? `${startLabel} →` : `← ${startLabel}`}
+    </button>
+  )
+})
+
+const GanttEventItem = memo(function GanttEventItem({ event, group, axis, onAction }: {
   event: GenuiGanttEvent
   group: string | undefined
   axis: ResolvedAxis
@@ -198,6 +325,15 @@ function GanttEventItem({ event, group, axis, onAction }: {
     progress === undefined ? undefined : t('block.gantt.progress', { percent: progress }),
   ].filter(Boolean).join(', ')
 
+  const barAriaLabel = [
+    event.label,
+    barTag,
+    group,
+    timeText,
+    fullDur !== barTag ? fullDur : undefined,
+    progress === undefined ? undefined : t('block.gantt.progress', { percent: progress }),
+  ].filter(Boolean).join(', ')
+
   const style = {
     '--start': `${startPct}%`,
     '--length': `${lengthPct}%`,
@@ -240,7 +376,7 @@ function GanttEventItem({ event, group, axis, onAction }: {
       ) : (
         <button
           {...getReferenceProps({
-            'aria-label': ariaLabel,
+            'aria-label': barAriaLabel,
             'aria-expanded': canSend ? undefined : open,
             onClick: canSend ? () => {
               setOpen(false)
@@ -307,7 +443,7 @@ function GanttEventItem({ event, group, axis, onAction }: {
       )}
     </>
   )
-}
+})
 
 function countTasks(node: GenuiGantt): number {
   let count = 0
@@ -318,80 +454,171 @@ function countTasks(node: GenuiGantt): number {
   return count
 }
 
+interface GroupAxisMeta {
+  hasCustomAxis: boolean
+  localAxis: ResolvedAxis
+  localNow: { pos: number; day?: number; label: string } | undefined
+  summaryBracket: { startPct: number; lengthPct: number; title: string } | undefined
+}
+
 export function GanttNode({ node, onAction }: { node: GenuiGantt; onAction: Action }) {
   const t = useT()
   const [collapsed, setCollapsed] = useState<Record<number, boolean>>({})
+  const shellRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
-  const [metrics, setMetrics] = useState<ViewportMetrics>({
-    scrollLeft: 0, clientWidth: 0, scrollWidth: 0, leftColWidth: 0, trackPad: 24,
-  })
+  const layoutRef = useRef<LayoutMetrics>(INITIAL_LAYOUT)
+  const [layout, setLayout] = useState<LayoutMetrics>(INITIAL_LAYOUT)
+  const scrollStore = useMemo(() => createGanttScrollStore(), [])
 
   useEffect(() => {
     const vp = viewportRef.current
     if (vp === null) return
-    const measure = () => {
+    let rafId: number | null = null
+    let prevScrolled: boolean | null = null
+
+    const syncScroll = () => {
+      const current = layoutRef.current
+      const scrollLeft = vp.scrollLeft
+      const visStartPx = scrollLeft - current.trackPad
+      const visEndPx = scrollLeft + (current.clientWidth - current.leftColWidth) - current.trackPad
+      const isScrolled = scrollLeft > 1
+      if (isScrolled !== prevScrolled) {
+        prevScrolled = isScrolled
+        const shell = shellRef.current
+        if (shell !== null) {
+          if (isScrolled) shell.setAttribute('data-scrolled', '')
+          else shell.removeAttribute('data-scrolled')
+        }
+      }
+      scrollStore.update({ scrollLeft, visStartPx, visEndPx })
+    }
+
+    const measureLayout = () => {
       const leftEl = vp.querySelector<HTMLElement>(`.${css.axisHeading}, .${css.groupHeading}, .${css.taskCell}`)
       const trackEl = vp.querySelector<HTMLElement>(`.${css.track}`)
-      const leftColWidth = leftEl ? leftEl.getBoundingClientRect().width : 0
-      const trackPad = trackEl ? (parseFloat(getComputedStyle(trackEl).paddingInlineStart) || 24) : 24
-      setMetrics({
-        scrollLeft: vp.scrollLeft,
+      const next: LayoutMetrics = {
         clientWidth: vp.clientWidth,
         scrollWidth: vp.scrollWidth,
-        leftColWidth,
-        trackPad,
+        leftColWidth: leftEl ? leftEl.getBoundingClientRect().width : 0,
+        trackPad: trackEl ? (parseFloat(getComputedStyle(trackEl).paddingInlineStart) || 24) : 24,
+      }
+      layoutRef.current = next
+      setLayout(prev => (
+        prev.clientWidth === next.clientWidth
+        && prev.scrollWidth === next.scrollWidth
+        && prev.leftColWidth === next.leftColWidth
+        && prev.trackPad === next.trackPad
+          ? prev
+          : next
+      ))
+      syncScroll()
+    }
+
+    const onScroll = () => {
+      if (rafId !== null) return
+      rafId = requestAnimationFrame(() => {
+        rafId = null
+        syncScroll()
       })
     }
-    measure()
-    vp.addEventListener('scroll', measure, { passive: true })
-    if (typeof ResizeObserver === 'undefined') return () => vp.removeEventListener('scroll', measure)
-    const observer = new ResizeObserver(measure)
-    observer.observe(vp)
+
+    measureLayout()
+    vp.addEventListener('scroll', onScroll, { passive: true })
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measureLayout)
+    observer?.observe(vp)
     return () => {
-      vp.removeEventListener('scroll', measure)
-      observer.disconnect()
+      vp.removeEventListener('scroll', onScroll)
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId)
+        rafId = null
+      }
+      observer?.disconnect()
     }
-  }, [node, collapsed])
+  }, [node, collapsed, scrollStore])
 
-  const fallbackAxis = node.axis ?? inferGanttAxis(node.rows)?.range ?? { start: '00:00', end: '24:00' }
-  const rootAxis = resolveAxis(fallbackAxis)
-  const rootNow = resolveNowPos(node.now, rootAxis)
-  const sharedAxis = node.rows.some(row => !('group' in row) || row.axis === undefined)
+  const {
+    rootAxis,
+    rootNow,
+    sharedAxis,
+    boardStyle,
+    taskCount,
+    groupMeta,
+  } = useMemo(() => {
+    const fallbackAxis = node.axis ?? inferGanttAxis(node.rows)?.range ?? { start: '00:00', end: '24:00' }
+    const resolvedRootAxis = resolveAxis(fallbackAxis)
+    const resolvedRootNow = resolveNowPos(node.now, resolvedRootAxis)
+    const isSharedAxis = node.rows.some(row => !('group' in row) || row.axis === undefined)
 
-  let maxTicks = sharedAxis ? Math.max(4, rootAxis.dayColumns?.length ?? rootAxis.ticks.length) : 4
-  let hasDatetime = sharedAxis && rootAxis.scale === 'datetime'
-  for (const row of node.rows) {
-    if ('group' in row && row.axis !== undefined) {
-      const local = resolveAxis(row.axis)
-      maxTicks = Math.max(maxTicks, local.dayColumns?.length ?? local.ticks.length)
-      if (local.scale === 'datetime') hasDatetime = true
+    let maxTicks = isSharedAxis ? Math.max(4, resolvedRootAxis.dayColumns?.length ?? resolvedRootAxis.ticks.length) : 4
+    let hasDatetime = isSharedAxis && resolvedRootAxis.scale === 'datetime'
+    const metaByIndex = new Map<number, GroupAxisMeta>()
+
+    node.rows.forEach((row, index) => {
+      if (!('group' in row)) return
+      const hasCustomAxis = row.axis !== undefined
+      const localAxis = hasCustomAxis ? resolveAxis(row.axis!) : resolvedRootAxis
+      const localNow = hasCustomAxis ? resolveNowPos(row.now, localAxis) : resolvedRootNow
+      if (hasCustomAxis) {
+        maxTicks = Math.max(maxTicks, localAxis.dayColumns?.length ?? localAxis.ticks.length)
+        if (localAxis.scale === 'datetime') hasDatetime = true
+      }
+      let summaryBracket: { startPct: number; lengthPct: number; title: string } | undefined
+      if (!hasCustomAxis && row.items.length > 0) {
+        let minStart = Number.POSITIVE_INFINITY
+        let maxEnd = Number.NEGATIVE_INFINITY
+        let minTs = row.items[0]!.start
+        let maxTs = row.items[0]!.end
+        for (const item of row.items) {
+          const s = localAxis.at(item.start)
+          const e = localAxis.scale === 'date'
+            ? (parseTimeValue(item.end, 'date') + 1 - localAxis.start) / localAxis.span * 100
+            : localAxis.at(item.end)
+          if (s < minStart) { minStart = s; minTs = item.start }
+          if (e > maxEnd) { maxEnd = e; maxTs = item.end }
+        }
+        if (Number.isFinite(minStart) && Number.isFinite(maxEnd)) {
+          summaryBracket = {
+            startPct: minStart,
+            lengthPct: Math.max(0, maxEnd - minStart),
+            title: `${formatShortTimestamp(minTs, localAxis.scale)}–${formatShortTimestamp(maxTs, localAxis.scale)}`,
+          }
+        }
+      }
+      metaByIndex.set(index, { hasCustomAxis, localAxis, localNow, summaryBracket })
+    })
+
+    const style = {
+      '--gantt-ticks': maxTicks,
+      '--gantt-tick-step': hasDatetime ? '5.5em' : '4.5em',
+      '--gantt-track-pad': hasDatetime ? '2.75rem' : '1.5rem',
+    } as CSSProperties
+
+    return {
+      rootAxis: resolvedRootAxis,
+      rootNow: resolvedRootNow,
+      sharedAxis: isSharedAxis,
+      boardStyle: style,
+      taskCount: countTasks(node),
+      groupMeta: metaByIndex,
     }
-  }
+  }, [node])
 
-  const boardStyle = {
-    '--gantt-ticks': maxTicks,
-    '--gantt-tick-step': hasDatetime ? '5.5em' : '4.5em',
-    '--gantt-track-pad': hasDatetime ? '2.75rem' : '1.5rem',
-  } as CSSProperties
+  const isScrollable = layout.scrollWidth > layout.clientWidth + 2 && layout.leftColWidth > 0
+  const trackInnerWidth = isScrollable ? Math.max(0, layout.scrollWidth - layout.leftColWidth - 2 * layout.trackPad) : 0
 
-  const taskCount = countTasks(node)
-  const isScrollable = metrics.scrollWidth > metrics.clientWidth + 2 && metrics.leftColWidth > 0
-  const trackInnerWidth = isScrollable ? Math.max(0, metrics.scrollWidth - metrics.leftColWidth - 2 * metrics.trackPad) : 0
-  const visStartPx = metrics.scrollLeft - metrics.trackPad
-  const visEndPx = metrics.scrollLeft + (metrics.clientWidth - metrics.leftColWidth) - metrics.trackPad
-
-  const toggleGroup = (index: number) => {
+  const toggleGroup = useCallback((index: number) => {
     setCollapsed(prev => ({ ...prev, [index]: !prev[index] }))
-  }
+  }, [])
 
-  const scrollToRange = (startPx: number, endPx: number) => {
+  const scrollToRange = useCallback((startPx: number, endPx: number) => {
     const vp = viewportRef.current
     if (vp === null) return
-    const visibleTrackWidth = Math.max(1, metrics.clientWidth - metrics.leftColWidth)
+    const current = layoutRef.current
+    const visibleTrackWidth = Math.max(1, current.clientWidth - current.leftColWidth)
     const centerPx = (startPx + endPx) / 2
-    const target = Math.max(0, centerPx + metrics.trackPad - visibleTrackWidth / 2)
+    const target = Math.max(0, centerPx + current.trackPad - visibleTrackWidth / 2)
     vp.scrollTo({ left: target, behavior: 'smooth' })
-  }
+  }, [])
 
   const renderTaskRow = (
     event: GenuiGanttEvent,
@@ -407,17 +634,7 @@ export function GanttNode({ node, onAction }: { node: GenuiGantt; onAction: Acti
     const endPct = event.milestone
       ? startPct
       : (axis.scale === 'date' ? (parseTimeValue(event.end, 'date') + 1 - axis.start) / axis.span * 100 : axis.at(event.end))
-
-    let offscreen: { dir: 'left' | 'right'; anchorPx: number; startPx: number; endPx: number } | undefined
-    if (isScrollable && trackInnerWidth > 0) {
-      const startPx = startPct / 100 * trackInnerWidth
-      const endPx = endPct / 100 * trackInnerWidth
-      if (startPx > visEndPx - 8) {
-        offscreen = { dir: 'right', anchorPx: Math.max(40, visEndPx - 6), startPx, endPx }
-      } else if (endPx < visStartPx + 8) {
-        offscreen = { dir: 'left', anchorPx: Math.max(4, visStartPx + 6), startPx, endPx }
-      }
-    }
+    const startLabel = formatShortTimestamp(event.start, axis.scale)
 
     return (
       <div className={`${css.taskRow}${inGroup ? ` ${css.taskRowChild}` : ''}`} key={key}>
@@ -440,20 +657,17 @@ export function GanttNode({ node, onAction }: { node: GenuiGantt; onAction: Acti
           <div className={css.trackInner}>
             <GanttGuides axis={axis} nowPos={nowPos} />
             <GanttEventItem event={event} group={group} axis={axis} onAction={onAction} />
-            {offscreen !== undefined && (
-              <button
-                type="button"
-                className={css.jumpChip}
-                data-dir={offscreen.dir}
-                data-tone={event.tone}
-                style={{ '--anchor': `${offscreen.anchorPx}px`, '--event-color': event.color } as CSSProperties}
-                onClick={() => scrollToRange(offscreen.startPx, offscreen.endPx)}
-              >
-                {offscreen.dir === 'right'
-                  ? `${formatShortTimestamp(event.start, axis.scale)} →`
-                  : `← ${formatShortTimestamp(event.start, axis.scale)}`}
-              </button>
-            )}
+            <GanttJumpChip
+              store={scrollStore}
+              isScrollable={isScrollable}
+              trackInnerWidth={trackInnerWidth}
+              startPct={startPct}
+              endPct={endPct}
+              startLabel={startLabel}
+              tone={event.tone}
+              color={event.color}
+              onJump={scrollToRange}
+            />
           </div>
         </div>
       </div>
@@ -482,7 +696,7 @@ export function GanttNode({ node, onAction }: { node: GenuiGantt; onAction: Acti
       {node.rows.length === 0 ? (
         <p className={css.empty}>{t('block.gantt.empty')}</p>
       ) : (
-        <div className={css.shell} data-scrolled={metrics.scrollLeft > 1 ? '' : undefined}>
+        <div ref={shellRef} className={css.shell}>
           <div
             ref={viewportRef}
             className={css.viewport}
@@ -505,34 +719,11 @@ export function GanttNode({ node, onAction }: { node: GenuiGantt; onAction: Acti
                 if (!('group' in row)) {
                   return renderTaskRow(row, `task-${index}-${row.label}`, rootAxis, undefined, rootNow, false)
                 }
-                const hasCustomAxis = row.axis !== undefined
-                const localAxis = hasCustomAxis ? resolveAxis(row.axis!) : rootAxis
-                const localNow = hasCustomAxis ? resolveNowPos(row.now, localAxis) : rootNow
+                const meta = groupMeta.get(index)!
+                const { hasCustomAxis, localAxis, localNow } = meta
                 const isCollapsed = collapsed[index] === true
                 const showSummary = !hasCustomAxis && row.items.length > 0 && (row.items.length >= 2 || isCollapsed)
-
-                let summaryBracket: { startPct: number; lengthPct: number; title: string } | undefined
-                if (showSummary) {
-                  let minStart = Number.POSITIVE_INFINITY
-                  let maxEnd = Number.NEGATIVE_INFINITY
-                  let minTs = row.items[0]!.start
-                  let maxTs = row.items[0]!.end
-                  for (const item of row.items) {
-                    const s = localAxis.at(item.start)
-                    const e = localAxis.scale === 'date'
-                      ? (parseTimeValue(item.end, 'date') + 1 - localAxis.start) / localAxis.span * 100
-                      : localAxis.at(item.end)
-                    if (s < minStart) { minStart = s; minTs = item.start }
-                    if (e > maxEnd) { maxEnd = e; maxTs = item.end }
-                  }
-                  if (Number.isFinite(minStart) && Number.isFinite(maxEnd)) {
-                    summaryBracket = {
-                      startPct: minStart,
-                      lengthPct: Math.max(0, maxEnd - minStart),
-                      title: `${formatShortTimestamp(minTs, localAxis.scale)}–${formatShortTimestamp(maxTs, localAxis.scale)}`,
-                    }
-                  }
-                }
+                const summaryBracket = showSummary ? meta.summaryBracket : undefined
 
                 return (
                   <div className={css.group} key={`group-${row.group}-${index}`} role="group" aria-label={row.group}>

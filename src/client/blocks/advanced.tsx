@@ -14,11 +14,14 @@ import zoomCss from './mermaid-zoom.module.css'
 import { MermaidZoomDialog } from './mermaid-zoom.tsx'
 import { exportSvgElementAsPng, exportSvgElementAsSvg } from './chart-export.ts'
 import { QuizSummaryContext } from '../quiz-summary-context.ts'
+import { useFileLinkOpen } from '../file-link-context.tsx'
 import { GENUI_LIMITS } from '../genui-runtime/index.ts'
 import { renderMermaid } from '../mermaid-lazy.ts'
+import { ErrorNotice } from '../ErrorNotice.tsx'
 import { subscribeGenuiBaseUrl } from '../base-url.ts'
 import { TabStrip } from '../TabStrip.tsx'
 import { PlotBlock } from '../PlotBlock.tsx'
+import { collectPlotParams, plotParamFieldKey } from '../plot-params.ts'
 import { renderNode } from './render-node.tsx'
 import { codeBlockLabels, diffBlockLabels, jsonTreeLabels } from '../primitive-labels.ts'
 import { useT } from '../i18n/index.ts'
@@ -88,9 +91,13 @@ export const KeyValueNode = memo(function KeyValueNode({ node }: { node: GenuiKe
 })
 
 /** Plot: SVG function plot over the SafeMath evaluator. The series mapping
- * is memoized on the stable spec node so the memo boundary actually skips
- * sibling-state re-renders (a fresh mapped array would defeat it). */
-export const PlotNode = memo(function PlotNode({ plot }: { plot: GenuiPlot }) {
+ * is memoized on the stable spec node and only this plot's persisted parameter
+ * values are forwarded, so unrelated sibling-state changes still skip re-renders. */
+export const PlotNode = memo(function PlotNode({ plot, answers, path = 'items[0]' }: {
+  plot: GenuiPlot
+  answers?: AnswersState | undefined
+  path?: string | undefined
+}) {
   const series = useMemo(
     () => plot.series.slice(0, GENUI_LIMITS.maxPlotSeries)
       .map(s => ({
@@ -105,10 +112,48 @@ export const PlotNode = memo(function PlotNode({ plot }: { plot: GenuiPlot }) {
       })),
     [plot],
   )
+  const descriptors = useMemo(() => collectPlotParams(plot, path), [plot, path])
+  const fields = answers?.fields
+  const persistedSignature = descriptors.map(d => {
+    const raw = fields !== undefined && Object.hasOwn(fields, d.key) ? fields[d.key] : undefined
+    return `${d.seriesIndex}:${d.paramName}=${raw ?? ''}`
+  }).join('|')
+  const persistedParams = useMemo(() => {
+    if (fields === undefined) return undefined
+    const map: Record<string, number> = {}
+    for (const d of descriptors) {
+      if (!Object.hasOwn(fields, d.key)) continue
+      const raw = fields[d.key]
+      if (raw === undefined || raw.trim() === '') continue
+      const parsed = Number(raw)
+      if (Number.isFinite(parsed)) map[`${d.seriesIndex}:${d.paramName}`] = parsed
+    }
+    return map
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [persistedSignature, descriptors, fields !== undefined])
+
+  const setField = answers?.setField
+  const onParamChange = useCallback((seriesIndex: number, paramName: string, value: number) => {
+    setField?.(plotParamFieldKey(path, seriesIndex, paramName), String(value))
+  }, [path, setField])
+  const onParamClear = useCallback((seriesIndex: number, paramName: string) => {
+    setField?.(plotParamFieldKey(path, seriesIndex, paramName), '')
+  }, [path, setField])
+  const onParamsReset = useCallback(() => {
+    if (setField === undefined) return
+    for (const d of descriptors) {
+      setField(d.key, '')
+    }
+  }, [descriptors, setField])
+
   return (
     <PlotBlock
       series={series}
       xMin={plot.xMin} xMax={plot.xMax} yMin={plot.yMin} yMax={plot.yMax} title={plot.title}
+      persistedParams={persistedParams}
+      onParamChange={setField !== undefined ? onParamChange : undefined}
+      onParamClear={setField !== undefined ? onParamClear : undefined}
+      onParamsReset={setField !== undefined ? onParamsReset : undefined}
     />
   )
 })
@@ -142,6 +187,7 @@ export function TabsNode({ tabs, onAction, depth = 0, answers, path = '' }: {
   answers?: AnswersState | undefined
   path?: string
 }) {
+  const t = useT()
   const [active, setActive] = useState(0)
   const uid = useId()
   const list = tabs.tabs.slice(0, GENUI_LIMITS.maxTabs)
@@ -152,7 +198,7 @@ export function TabsNode({ tabs, onAction, depth = 0, answers, path = '' }: {
   }, [active, safeActive])
   return (
     <div className={css.tabs}>
-      <TabStrip uid={uid} list={list} active={safeActive} onSelect={setActive} />
+      <TabStrip uid={uid} list={list} active={safeActive} onSelect={setActive} label={t('block.tabs.aria')} />
       {current !== undefined && (
         <div className={css.col} role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-tab-${safeActive}`}>
           {current.items.map((c, i) => renderNode(c, i, onAction, depth + 1, answers, `${path}.tabs[${safeActive}].items[${i}]`))}
@@ -203,7 +249,7 @@ export function AccordionNode({ node, onAction, depth = 0, answers, path = '' }:
             <span className={css.accChevron} data-open={visible.includes(i)} aria-hidden>▸</span>
           </button>
           {visible.includes(i) && (
-            <div className={css.accBody} id={`${uid}-body-${i}`} aria-labelledby={`${uid}-head-${i}`}>
+            <div className={css.accBody} id={`${uid}-body-${i}`} role="region" aria-labelledby={`${uid}-head-${i}`}>
               {item.items.map((c, ci) => renderNode(c, ci, onAction, depth + 1, answers, `${path}.items[${i}].items[${ci}]`))}
             </div>
           )}
@@ -297,20 +343,14 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
   const [state, setState] = useState<MermaidRenderState>({ status: 'loading' })
   const [zoomed, setZoomed] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
-  const openerRef = useRef<HTMLButtonElement | null>(null)
   const zoomedRef = useRef(false)
   const code = node.code.slice(0, GENUI_LIMITS.maxMermaid)
 
   zoomedRef.current = zoomed
-  const restoreFocus = useCallback(() => {
-    const opener = openerRef.current
-    openerRef.current = null
-    if (opener?.isConnected === true) opener.focus({ preventScroll: true })
-  }, [])
-  const closeZoom = useCallback(() => { setZoomed(false); restoreFocus() }, [restoreFocus])
+  const closeZoom = useCallback(() => setZoomed(false), [])
   const openZoom = useCallback((opener: HTMLButtonElement) => {
     track('mermaid.preview')
-    openerRef.current = opener
+    if (document.activeElement !== opener) opener.focus({ preventScroll: true })
     setZoomed(true)
   }, [])
   const exportSvg = useCallback(() => {
@@ -332,7 +372,12 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
     const opener = event.currentTarget.parentElement?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')
     if (opener !== null && opener !== undefined) openZoom(opener)
   }, [openZoom])
-  useEffect(() => restoreFocus, [restoreFocus])
+  const [retryCount, setRetryCount] = useState(0)
+  const bypassCooldownRef = useRef(false)
+  const handleRetry = useCallback(() => {
+    bypassCooldownRef.current = true
+    setRetryCount(c => c + 1)
+  }, [])
   useEffect(() => {
     let alive = true
     let visible = typeof IntersectionObserver === 'undefined'
@@ -350,13 +395,19 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
     const start = (): void => {
       const target = ref.current
       if (target === null || !alive || !visible || finished || controller !== undefined) return
+      const bypassCooldown = bypassCooldownRef.current
+      bypassCooldownRef.current = false
       const current = new AbortController()
       const revision = baseRevision
       failed = false
       controller = current
       void (async () => {
         try {
-          const svg = await renderMermaid(code, { signal: current.signal, target })
+          const svg = await renderMermaid(code, {
+            signal: current.signal,
+            target,
+            ...(bypassCooldown ? { bypassCooldown: true } : {}),
+          })
           if (alive && !current.signal.aborted) {
             finished = true
             track('mermaid.ready')
@@ -452,7 +503,7 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
       document.head.removeEventListener('load', onTheme, true)
       scheme?.removeEventListener('change', onTheme)
     }
-  }, [code])
+  }, [code, retryCount])
   return (
     <>
       <div
@@ -483,7 +534,7 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
             </button>
           </div>
           : state.status === 'error'
-            ? <><pre>{code}</pre><div className={css.mermaidErr}>{t('block.mermaidError')}</div></>
+            ? <><pre>{code}</pre><ErrorNotice message={t('block.mermaidError')} retry={handleRetry} /></>
             : <><pre>{code}</pre><div className={css.mermaidHint}>{t('block.mermaidLoading')}</div></>}
       </div>
       {state.status === 'ready' && (
@@ -503,6 +554,12 @@ export const MermaidNode = memo(function MermaidNode({ node }: { node: GenuiMerm
 export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScene3D }) {
   const t = useT()
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [retryCount, setRetryCount] = useState(0)
+  const bypassCooldownRef = useRef(false)
+  const handleRetry = useCallback(() => {
+    bypassCooldownRef.current = true
+    setRetryCount(c => c + 1)
+  }, [])
   const [viewAnnouncement, setViewAnnouncement] = useState('')
   const announcementSeq = useRef(0)
   const ref = useRef<HTMLDivElement | null>(null)
@@ -550,6 +607,8 @@ export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScen
     disabled: status !== 'ready',
   })
   useEffect(() => {
+    const bypassCooldown = bypassCooldownRef.current
+    bypassCooldownRef.current = false
     setStatus('loading')
     let alive = true
     let handle: Scene3DHandle | undefined
@@ -560,6 +619,7 @@ export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScen
           ariaLabel: sceneAriaLabel,
           onContextLost: () => { if (alive) setStatus('error') },
           onContextRestored: () => { if (alive) setStatus('ready') },
+          ...(bypassCooldown ? { bypassCooldown: true } : {}),
         })
         if (alive) {
           handleRef.current = handle
@@ -578,7 +638,7 @@ export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScen
       handleRef.current = null
       handle?.()
     }
-  }, [scene, sceneAriaLabel])
+  }, [scene, sceneAriaLabel, retryCount])
   return (
     <div className={css.scene3dWrap} data-genui-scene3d>
       <div className={css.scene3dHead}>
@@ -600,6 +660,7 @@ export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScen
       <div
         ref={ref}
         className={css.scene3dCanvas}
+        role="region"
         tabIndex={status === 'ready' ? 0 : undefined}
         aria-label={sceneAriaLabel}
         onKeyDown={onViewportKeyDown}
@@ -610,12 +671,7 @@ export const Scene3DNode = memo(function Scene3DNode({ node }: { node: GenuiScen
         visuallyHidden={status !== 'loading'}
         className={status === 'loading' ? css.scene3dHint : undefined}
       />
-      <StatusAnnouncer
-        message={status === 'error' ? t('block.scene3dError') : ''}
-        politeness="assertive"
-        visuallyHidden={status !== 'error'}
-        className={status === 'error' ? css.scene3dHint : undefined}
-      />
+      {status === 'error' && <ErrorNotice message={t('block.scene3dError')} retry={handleRetry} />}
     </div>
   )
 }, (prev, next) => prev.node === next.node || JSON.stringify(prev.node) === JSON.stringify(next.node))
@@ -665,7 +721,24 @@ function FileGlyph() {
   )
 }
 
+function safeTreeRelPath(segments: readonly string[]): string | undefined {
+  const parts: string[] = []
+  for (const raw of segments) {
+    const trimmed = raw.trim()
+    if (trimmed === '') return undefined
+    if (trimmed.startsWith('/') || trimmed.startsWith('\\') || /^[a-zA-Z]:/.test(trimmed)) return undefined
+    const cleaned = trimmed.replace(/\/+$/, '')
+    if (cleaned === '') return undefined
+    for (const piece of cleaned.split('/')) {
+      if (piece === '' || piece === '.' || piece === '..' || piece.includes('\\')) return undefined
+      parts.push(piece)
+    }
+  }
+  return parts.length > 0 ? parts.join('/') : undefined
+}
+
 export const FileTreeNode = memo(function FileTreeNode({ node }: { node: GenuiFileTree }) {
+  const openFile = useFileLinkOpen()
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const toggle = (k: string): void => {
     setCollapsed(prev => {
@@ -678,12 +751,14 @@ export const FileTreeNode = memo(function FileTreeNode({ node }: { node: GenuiFi
   // Children live in their OWN container under the row. They used to be
   // appended inside `.ftRow` (display: flex), so a nested tree rendered
   // side-by-side on one line instead of stacking.
-  const renderNode = (n: GenuiFileTreeNode, depth: number, path: string): ReactNode => {
+  const renderNode = (n: GenuiFileTreeNode, depth: number, collapseKey: string, segments: readonly string[]): ReactNode => {
     if (depth > GENUI_LIMITS.maxTreeDepth) return null
     const isDir = n.type === 'dir' || (n.children !== undefined && n.children.length > 0)
-    const folded = isDir && collapsed.has(path)
+    const folded = isDir && collapsed.has(collapseKey)
+    const nextSegments = [...segments, n.name]
+    const relPath = isDir ? undefined : safeTreeRelPath(nextSegments)
     return (
-      <div key={path}>
+      <div key={collapseKey}>
         <div className={css.ftRow} style={{ paddingLeft: `${depth * 14 + 4}px` }}>
           {Array.from({ length: depth }, (_v, i) => (
             <span key={i} className={css.ftGuide} style={{ left: `${4 + i * 14 + 6}px` }} aria-hidden />
@@ -693,7 +768,7 @@ export const FileTreeNode = memo(function FileTreeNode({ node }: { node: GenuiFi
               type="button"
               className={css.ftNameBtn}
               aria-expanded={!folded}
-              onClick={() => toggle(path)}
+              onClick={() => toggle(collapseKey)}
             >
               <span
                 className={css.ftChevron}
@@ -707,8 +782,25 @@ export const FileTreeNode = memo(function FileTreeNode({ node }: { node: GenuiFi
               </span>
               <span className={`${css.ftName} ${css.ftDir}`}>{n.name}</span>
             </button>
+          ) : openFile !== undefined && relPath !== undefined ? (
+            <button
+              type="button"
+              className={`${css.ftNameBtn} ${css.ftNameLeaf}`}
+              title={relPath}
+              aria-label={`${n.name} (${relPath})`}
+              onClick={event => {
+                event.stopPropagation()
+                openFile(relPath)
+              }}
+            >
+              <span className={css.ftChevron} aria-hidden />
+              <span className={css.ftGlyph} aria-hidden>
+                <FileGlyph />
+              </span>
+              <span className={`${css.ftName} ${css.inlineFileLink}`}>{n.name}</span>
+            </button>
           ) : (
-            <span className={`${css.ftNameBtn} ${css.ftNameLeaf}`}>
+            <span className={`${css.ftNameBtn} ${css.ftNameLeaf}`} title={relPath}>
               <span className={css.ftChevron} aria-hidden />
               <span className={css.ftGlyph} aria-hidden>
                 <FileGlyph />
@@ -719,13 +811,13 @@ export const FileTreeNode = memo(function FileTreeNode({ node }: { node: GenuiFi
         </div>
         {isDir && !folded && (
           <div className={css.ftChildren}>
-            {(n.children ?? []).map((c, ci) => renderNode(c, depth + 1, `${path}/${ci}`))}
+            {(n.children ?? []).map((c, ci) => renderNode(c, depth + 1, `${collapseKey}/${ci}`, nextSegments))}
           </div>
         )}
       </div>
     )
   }
-  return <div className={css.fileTree}>{node.items.slice(0, GENUI_LIMITS.maxListItems).map((n, i) => renderNode(n, 0, String(i)))}</div>
+  return <div className={css.fileTree}>{node.items.slice(0, GENUI_LIMITS.maxListItems).map((n, i) => renderNode(n, 0, String(i), []))}</div>
 })
 
 /** Quiz: a self-contained teaching question. Selecting an option marks it
@@ -733,25 +825,40 @@ export const FileTreeNode = memo(function FileTreeNode({ node }: { node: GenuiFi
  * `action`, the chosen answer is ALSO sent back to the model
  * (`{type:'quiz', question, answer, correct}`) so the model can collect or
  * grade it — the in-place judging stays local (no round trip needed). */
-export const QuizNode = memo(function QuizNode({ node, onAction }: {
+export const QuizNode = memo(function QuizNode({ node, onAction, answers, path }: {
   node: GenuiQuiz
   onAction?: GenuiBlockProps['onAction']
+  answers?: AnswersState | undefined
+  path?: string | undefined
 }) {
   const t = useT()
   const outcome = useCardResult()
   const quizSummary = useContext(QuizSummaryContext)
   const fallbackKey = useId()
-  const quizKey = node.id ?? fallbackKey
-  const [selected, setSelected] = useState<number | null>(null)
+  const quizKey = node.id ?? path ?? fallbackKey
+  const [localSelected, setLocalSelected] = useState<number | null>(null)
   // `id` is the documented reset signal: when the model swaps the quiz in
   // place (same tree position, new question), the component instance is
   // reused, so the answered state must not leak onto the new question.
   const [prevId, setPrevId] = useState(node.id)
   if (node.id !== prevId) {
     setPrevId(node.id)
-    setSelected(null)
+    setLocalSelected(null)
   }
   const options = node.options.slice(0, GENUI_LIMITS.maxQuizOptions)
+  const durableMode = answers?.setQuizAnswer !== undefined
+  const persistedChoice = durableMode && answers?.quizAnswers !== undefined && Object.hasOwn(answers.quizAnswers, quizKey)
+    ? answers.quizAnswers[quizKey]!
+    : null
+  const rawSelected = durableMode ? persistedChoice : localSelected
+  const selected = rawSelected !== null && rawSelected >= 0 && rawSelected < options.length ? rawSelected : null
+  const setSelected = useCallback((next: number | null) => {
+    if (durableMode) {
+      answers?.setQuizAnswer?.(quizKey, next)
+    } else {
+      setLocalSelected(next)
+    }
+  }, [durableMode, answers, quizKey])
   const answered = selected !== null
   const chosen = selected === null ? undefined : options[selected]
   const correct = chosen?.correct === true

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compileMathExpr, compileMathExprProgram, parseDecimalNumber } from '../src/client/safe-math.ts'
+import { compileMathExpr, compileMathExprProgram, parseDecimalNumber, sampleExpr, sampleProgram } from '../src/client/safe-math.ts'
 
 describe('SafeMath 数字解析', () => {
   it('保留相邻的加减运算符', () => {
@@ -73,5 +73,26 @@ describe('SafeMath 数字解析', () => {
     expect(compileMathExprProgram(`${'('.repeat(33)}1${')'.repeat(33)}`)).toBeNull()
     expect(compileMathExprProgram('1e999')).toBeNull()
     expect(compileMathExprProgram('amount + 1', { vars: { amount: Number.POSITIVE_INFINITY }, allowImplicitVariables: false })).toBeNull()
+  })
+
+  it('sampleProgram 与 sampleExpr 逐点一致，并支持复用编译结果与非有限参数兜底', () => {
+    const program = compileMathExprProgram('a * sin(x) + b', { vars: { a: 0, b: 0 } })
+    expect(program).not.toBeNull()
+
+    const pts1 = sampleProgram(program, -4, 4, 25, { a: 2.5, b: -1 })
+    const ref1 = sampleExpr('a * sin(x) + b', -4, 4, 25, { a: 2.5, b: -1 })
+    expect(pts1).toEqual(ref1)
+
+    // Reuse the same compiled program with updated parameter values
+    const pts2 = sampleProgram(program, -4, 4, 25, { a: 0.5, b: 3 })
+    const ref2 = sampleExpr('a * sin(x) + b', -4, 4, 25, { a: 0.5, b: 3 })
+    expect(pts2).toEqual(ref2)
+
+    // Invalid program, non-finite params, and invalid bounds return []
+    expect(sampleProgram(null, -4, 4, 25)).toEqual([])
+    expect(sampleProgram(program, -4, 4, 25, { a: Number.NaN, b: 0 })).toEqual([])
+    expect(sampleProgram(program, -4, 4, 25, { a: 1, b: Number.POSITIVE_INFINITY })).toEqual([])
+    expect(sampleProgram(program, 4, -4, 25, { a: 1, b: 0 })).toEqual([])
+    expect(sampleProgram(program, -4, 4, 1, { a: 1, b: 0 })).toEqual([])
   })
 })

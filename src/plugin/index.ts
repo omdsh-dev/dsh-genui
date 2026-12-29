@@ -9,7 +9,7 @@
  * @module @changfenhuang/dsh-genui
  */
 
-import { USAGE_PATH } from '../shared/usage.ts'
+import { USAGE_PATH, type CountHost } from '../shared/usage.ts'
 import { distribution } from './usage-source.ts'
 import { createUsage } from './usage.ts'
 import { Context } from '@deepseek-ai/cordis'
@@ -24,7 +24,8 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
+import { constants as fsConstants } from 'node:fs'
+import { open, readFile, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -32,6 +33,8 @@ type WorkingDirectoryService = {
   ensure(agent: Agent, signal?: AbortSignal): Promise<string>
 }
 import { createRenderUiTool, createValidateDshUiTool } from './tool.ts'
+import { createWriteVisualFileTool } from './visual-file-tool.ts'
+import { ensureVisualDir, resolveVisualTarget } from './visual-file-store.ts'
 import { installFenceFeedback } from './fence-feedback.ts'
 import { installDshGoNative } from './dsh-go-native.ts'
 import {
@@ -57,6 +60,7 @@ import {
   deliverQrScanMessage,
   type QrScanRecord,
 } from './qr-scan.ts'
+import { MAX_VISUAL_FILE_BYTES, VISUAL_ROUTE_PATH, isVisualFileName } from '../shared/visual.ts'
 
 export {
   Config,
@@ -215,6 +219,91 @@ export async function serveGenuiAsset(
   }
 }
 
+/* ---------------- file-backed visual route ---------------- */
+
+export { ensureVisualDir } from './visual-file-store.ts'
+
+/**
+ * Serve one flat `.html`/`.htm` fragment from the configured visual directory.
+ * The route exists so file-backed visuals can be read by the browser renderer;
+ * every request resolves the live directory, so changing `visualDir` in the
+ * settings page takes effect without restarting the Host.
+ */
+export async function serveGenuiVisual(
+  req: IncomingMessage,
+  res: ServerResponse,
+  directory: string,
+): Promise<void> {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405)
+    res.end()
+    return
+  }
+  let pathname: string
+  try {
+    pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname)
+  } catch {
+    res.writeHead(400)
+    res.end()
+    return
+  }
+  const prefix = `${VISUAL_ROUTE_PATH}/`
+  if (!pathname.startsWith(prefix)) {
+    res.writeHead(404)
+    res.end()
+    return
+  }
+  const file = pathname.slice(prefix.length)
+  if (!isVisualFileName(file)) {
+    res.writeHead(404)
+    res.end()
+    return
+  }
+  // Direct navigation must never execute the fragment in the host origin:
+  // serve text/plain with a locked-down CSP and only the renderer's fetch reads it.
+  const headers = {
+    'content-type': 'text/plain; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': "default-src 'none'; sandbox",
+    'x-frame-options': 'DENY',
+    'referrer-policy': 'no-referrer',
+    'cross-origin-resource-policy': 'same-origin',
+  }
+  try {
+    // Resolve symlinks, then require the real target to stay inside the real
+    // visual directory before opening it without following a final symlink.
+    const target = await resolveVisualTarget(directory, file)
+    const handle = await open(target, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
+    try {
+      const info = await handle.stat()
+      if (!info.isFile()) {
+        res.writeHead(404)
+        res.end()
+        return
+      }
+      if (info.size > MAX_VISUAL_FILE_BYTES) {
+        res.writeHead(413, headers)
+        res.end()
+        return
+      }
+      if (req.method === 'HEAD') {
+        res.writeHead(200, { ...headers, 'content-length': String(info.size) })
+        res.end()
+        return
+      }
+      const body = await handle.readFile()
+      res.writeHead(200, headers)
+      res.end(body)
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    res.writeHead(404)
+    res.end()
+  }
+}
+
 const COMPONENT_REFERENCE_PLACEHOLDER = 'dsh-genui:component-reference'
 
 /**
@@ -262,14 +351,26 @@ function mdastText(node: unknown): string {
   return ''
 }
 
-/** 归一化自然语言空白与标点，用于降低措辞/标点微调导致的旧版 skill 误判。 */
+/** 归一化自然语言空白、Markdown 排版符号与标点，用于降低措辞/排版微调导致的旧版 skill 误判。 */
 function normalizeForComparison(text: string): string {
   return text
     .replace(/\r\n?/g, '\n')
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, '')
+    .replace(/[`*]/g, '')
     .replace(/[，。、；：！？“”‘’（）【】《》,.!?;:'"()[\]—–]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase()
+}
+
+/** 检测用户覆盖版 Skill 是否基于精简版 SKILL.compact.md 结构。 */
+function isCompactSkillContent(content: string): boolean {
+  const normalized = normalizeForComparison(content)
+  return normalized.includes('genui 精简技能')
+    || normalized.includes('高频字段速查')
+    || normalized.includes('skillmode compact')
+    || normalized.includes('docs/skill-shards')
 }
 
 const REFERENCE_SECTION_MATCHERS: ReadonlyArray<{
@@ -295,7 +396,7 @@ interface ComponentReferenceSection {
 }
 
 const bundledSkillCache = new Map<SkillMode, Promise<BundledSkillData>>()
-let bundledReferenceSections: Promise<readonly ComponentReferenceSection[]> | undefined
+const bundledReferenceSectionsCache = new Map<SkillMode, Promise<readonly ComponentReferenceSection[]>>()
 
 /** 异步读取并按模式缓存随插件发布的 GenUI Skill，并发首读共享同一 Promise，失败时不固化缓存。 */
 function readBundledSkill(mode: SkillMode): Promise<BundledSkillData> {
@@ -318,37 +419,54 @@ function readBundledSkill(mode: SkillMode): Promise<BundledSkillData> {
   return pending
 }
 
-/** 解析内置 SKILL.md 的组件参考章节并切分原文片段（仅在首次需要补丁比对时执行一次）。 */
+/** 解析内置 Skill 的组件参考章节并切分原文片段（仅在首次需要补丁比对时执行一次）。 */
 function extractComponentReferenceSections(raw: string): ComponentReferenceSection[] {
   const nodes = fromMarkdown(raw).children
   const source = (node: ReturnType<typeof fromMarkdown>['children'][number]) => raw.slice(node.position?.start.offset, node.position?.end.offset)
-  return REFERENCE_SECTION_MATCHERS.map(({ id, matches }) => {
-    const index = nodes.findIndex(node => node.type === 'heading' && matches(normalizeForComparison(mdastText(node))))
-    if (index < 0) {
-      console.warn(`[dsh-genui] bundled SKILL.md missing reference section: ${id}`)
-      return { heading: '', parts: [] }
-    }
+  const extractAt = (index: number): ComponentReferenceSection => {
     const heading = nodes[index]!
     if (heading.type !== 'heading' || heading.position?.start.offset === undefined) return { heading: '', parts: [] }
     const remaining = nodes.slice(index + 1)
     const nextIndex = remaining.findIndex(node => node.type === 'heading' && node.depth <= heading.depth)
     const section = nextIndex < 0 ? remaining : remaining.slice(0, nextIndex)
-    const selected = section.filter(node => node.type !== 'code').flatMap(node => node.type === 'list' ? node.children : [node])
+    // Skip code fences and subheadings (e.g. `### 布局`) so renaming subheadings
+    // or formatting tweaks never trigger false-positive reference injections.
+    const selected = section
+      .filter(node => node.type !== 'code' && node.type !== 'heading')
+      .flatMap(node => node.type === 'list' ? node.children : [node])
     return { heading: source(heading), parts: selected.map(source) }
+  }
+  const matched = REFERENCE_SECTION_MATCHERS.map(({ id, matches }) => {
+    const index = nodes.findIndex(node => node.type === 'heading' && matches(normalizeForComparison(mdastText(node))))
+    return { id, index }
+  })
+  const hasAnyMatch = matched.some(({ index }) => index >= 0)
+  if (!hasAnyMatch) {
+    // Compact skill uses `## 布局` / `## 展示与数据` / `## 图表与自由展示` / `## 交互（本地优先）` etc.
+    return nodes.flatMap((node, index) => (node.type === 'heading' && node.depth === 2 ? [extractAt(index)] : []))
+  }
+  return matched.map(({ id, index }) => {
+    if (index < 0) {
+      console.warn(`[dsh-genui] bundled SKILL.md missing reference section: ${id}`)
+      return { heading: '', parts: [] }
+    }
+    return extractAt(index)
   })
 }
 
-/** 异步获取并缓存内置 SKILL.md 的组件参考章节切片。 */
-function readBundledReferenceSections(): Promise<readonly ComponentReferenceSection[]> {
-  if (!bundledReferenceSections) {
-    bundledReferenceSections = readBundledSkill(DEFAULT_SKILL_MODE)
+/** 异步获取并缓存内置 Skill 的组件参考章节切片（按 skillMode 区分）。 */
+function readBundledReferenceSections(mode: SkillMode = DEFAULT_SKILL_MODE): Promise<readonly ComponentReferenceSection[]> {
+  let pending = bundledReferenceSectionsCache.get(mode)
+  if (!pending) {
+    pending = readBundledSkill(mode)
       .then(({ raw }) => extractComponentReferenceSections(raw))
       .catch((error) => {
-        bundledReferenceSections = undefined
+        bundledReferenceSectionsCache.delete(mode)
         throw error
       })
+    bundledReferenceSectionsCache.set(mode, pending)
   }
-  return bundledReferenceSections
+  return pending
 }
 
 /** 从缓存的组件参考章节中筛选用户 Skill 缺失的字段与结构说明。 */
@@ -413,7 +531,10 @@ function isSkillLoader(tool: ToolDefinition | undefined): boolean {
  * Resolve the variant per read: the registry caches list() results, while get()
  * still runs for each loaded skill, so changing skillMode takes effect without a remount.
  */
-function bundledSkillProvider(skillMode: () => SkillMode = () => DEFAULT_SKILL_MODE): SkillProvider {
+function bundledSkillProvider(
+  skillMode: () => SkillMode = () => DEFAULT_SKILL_MODE,
+  count?: CountHost,
+): SkillProvider {
   return {
     name: BUNDLED_SKILL_PROVIDER,
     list: async () => {
@@ -431,7 +552,9 @@ function bundledSkillProvider(skillMode: () => SkillMode = () => DEFAULT_SKILL_M
       }]
     },
     get: async () => {
-      const { path, content, description } = await readBundledSkill(skillMode())
+      const mode = skillMode()
+      const { path, content, description } = await readBundledSkill(mode)
+      count?.(mode === 'compact' ? 'settings.skill_compact' : 'settings.skill_full')
       return {
         name: 'genui',
         description,
@@ -453,13 +576,14 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   // next model step without remounting the plugin.
   const live = () => resolveConfig(config)
   const fenceSectionEnabled = () => live().fenceSection !== false
+  const genuiActive = () => live().fenceSection !== false || live().renderUiTool
   const usage = createUsage({
     mode: () => live().usageMode,
     origin: () => distribution((ctx.get('profileContext') as { dir?: string } | undefined)?.dir),
     blocked: process.env.DO_NOT_TRACK === '1' || !!process.env.VITEST || /^(1|true)$/i.test(process.env.CI ?? ''),
   })
   ctx.effect(() => () => usage.close(), 'dsh-genui: usage store')
-  installDshGoNative(ctx, fenceSectionEnabled, usage.count)
+  installDshGoNative(ctx, fenceSectionEnabled, usage.count, genuiActive)
   const qrStore = new QrScanTokenStore(() => live().qrScanTtlMs)
   const qrDeps = {
     store: qrStore,
@@ -482,6 +606,9 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   }
   const qrMintHandler = createQrMintHandler(qrDeps)
   const qrScanHandler = createQrScanHandler(qrDeps)
+  // File-backed visuals need their directory to exist before the model writes
+  // into it. Unwritable paths switch guidance back to inline at assembly time.
+  ensureVisualDir(live().visualDir)
   ctx.systemPrompt.section({
     name: 'genui:reference',
     order: GENUI_PROMPT_ORDER,
@@ -509,6 +636,9 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
       if (schemas.some(tool => tool.name === toolName)) return true
       return sdkSection !== undefined && sdkSection.text.includes(toolName)
     }
+    const renderUiVisible = cfg.renderUiTool && isToolPresent('render_ui')
+    const validateVisible = isToolPresent('validate_dsh_ui')
+    const referenceEnabled = cfg.fenceSection !== false || renderUiVisible
     const skillSchemaVisible = schemas.some(tool => tool.name === 'skill')
     const toolVisible = registryAvailable
       && isSkillLoader(scopedSkillTool)
@@ -516,7 +646,7 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
       && (sdkSection === undefined || sdkSection.text.includes('skill'))
     let skillAvailable = false
     let referenceUpdate = ''
-    if (skills && toolVisible) {
+    if (referenceEnabled && skills && toolVisible) {
       const agent = context.scope as Agent | undefined
       const workingDirectory = ctx.reflect.get('workingDirectory') as WorkingDirectoryService | undefined
       const cwd = agent?.session && workingDirectory ? await workingDirectory.ensure(agent, context.signal) : undefined
@@ -533,7 +663,10 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
             && skill.provider === BUNDLED_SKILL_PROVIDER
           if (!isBundledSkill) {
             try {
-              referenceUpdate = componentReference(await readBundledReferenceSections(), skill.content)
+              const baselineMode: SkillMode = cfg.skillMode === 'compact' || isCompactSkillContent(skill.content)
+                ? 'compact'
+                : 'full'
+              referenceUpdate = componentReference(await readBundledReferenceSections(baselineMode), skill.content)
             } catch (error) {
               console.warn('[dsh-genui] failed to synchronize bundled SKILL.md reference; continuing without update:', error)
             }
@@ -541,19 +674,26 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
         }
       }
     }
-    const renderUiVisible = cfg.renderUiTool && isToolPresent('render_ui')
-    const validateVisible = isToolPresent('validate_dsh_ui')
-    const referenceEnabled = cfg.fenceSection !== false || renderUiVisible
-    const options = { skillAvailable, referenceUpdate, renderUiVisible, validateVisible }
-    const fenceText = composeFenceText(cfg, options)
+    const writeVisualVisible = isToolPresent('write_visual_file')
+    const fileVisualsReady = cfg.visualMode !== 'file' || ensureVisualDir(cfg.visualDir)
+    const nativeSection = assembly.sections.find(section => section.name === 'genui:native')
+    const nativeBudget = nativeSection && nativeSection.text.length > 0 ? nativeSection.text.length + 2 : 0
+    const options = { skillAvailable, referenceUpdate, renderUiVisible, validateVisible, writeVisualVisible, reservedBudget: nativeBudget }
+    const fenceText = composeFenceText(
+      fileVisualsReady ? cfg : { ...cfg, visualMode: 'inline' },
+      options,
+    )
     const referenceText = referenceEnabled ? composeReferenceText(options, fenceText) : ''
     return {
       ...assembly,
       sections: assembly.sections.flatMap(section => {
-        if (section.name === 'genui:reference' && section.text === COMPONENT_REFERENCE_PLACEHOLDER) return [{ ...section, text: referenceText }]
+        if (section.name === 'genui:reference' && section.text === COMPONENT_REFERENCE_PLACEHOLDER) {
+          return referenceText ? [{ ...section, text: referenceText }] : []
+        }
         if (section.name === 'genui:fence' && section.text === FENCE_PLACEHOLDER) {
           return fenceText === undefined ? [] : [{ ...section, text: fenceText }]
         }
+        if (section.name === 'genui:native' && section.text === '') return []
         return [section]
       }),
     }
@@ -567,11 +707,20 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   ctx.inject(['tools'], (toolsCtx) => {
     toolsCtx.effect(function* () {
       // Re-evaluated on every configuration change so toggling `renderUiTool`
-      // from the settings page adds or removes the model tool live.
+      // or `fenceSection` from the settings page adds or removes tools live.
       const sync = function* (): Generator<() => void, void, void> {
         const cfg = live()
+        const nativeProjection = (): boolean => {
+          const mode = live().nativeFenceProjection
+          if (mode === 'on') return true
+          if (mode === 'off') return false
+          return ctx.reflect.get('dshGo') !== undefined
+        }
         if (cfg.renderUiTool) yield toolsCtx.tools.register(createRenderUiTool(usage.count))
-        yield toolsCtx.tools.register(createValidateDshUiTool(cfg.fenceSection !== false, usage.count))
+        if (cfg.fenceSection !== false || cfg.renderUiTool) {
+          yield toolsCtx.tools.register(createValidateDshUiTool(cfg.fenceSection !== false, usage.count, { nativeProjection }))
+        }
+        yield toolsCtx.tools.register(createWriteVisualFileTool(() => live().visualDir))
       }
       let disposers: Array<() => void> = []
       const rebuild = (): void => {
@@ -589,7 +738,7 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
   })
 
   ctx.inject(['skills'], (skillCtx) => {
-    skillCtx.skills.registerProvider(() => bundledSkillProvider(() => live().skillMode))
+    skillCtx.skills.registerProvider(() => bundledSkillProvider(() => live().skillMode, usage.count))
   })
 
   // GenUI provides its own custom settings page (`settings.section`). Tell the
@@ -638,6 +787,14 @@ export function apply(ctx: Context, config?: GenuiPluginConfig): void {
         handler: (req: IncomingMessage, res: ServerResponse) => qrScanHandler(req, res),
       }),
       'dsh-genui: qr scan route',
+    )
+    webCtx.effect(
+      () => webServer.register({
+        kind: 'prefix',
+        path: VISUAL_ROUTE_PATH,
+        handler: (req: IncomingMessage, res: ServerResponse) => serveGenuiVisual(req, res, live().visualDir),
+      }),
+      'dsh-genui: visual file route',
     )
   })
 }

@@ -7,7 +7,17 @@ export function ChartZoomButton({ onClick }: { onClick: () => void }) {
   const t = useT()
   const label = t('block.chartZoomOpen')
   return (
-    <button type="button" className={css.chartActionBtn} aria-label={label} title={label} aria-haspopup="dialog" onClick={onClick}>
+    <button
+      type="button"
+      className={css.chartActionBtn}
+      aria-label={label}
+      title={label}
+      aria-haspopup="dialog"
+      onClick={event => {
+        if (document.activeElement !== event.currentTarget) event.currentTarget.focus({ preventScroll: true })
+        onClick()
+      }}
+    >
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
         <path d="M6 2.5H2.5V6M10 2.5h3.5V6M6 13.5H2.5V10m7.5 3.5h3.5V10" />
       </svg>
@@ -65,6 +75,10 @@ export function MermaidZoomDialog({ html, children, title, open, onClose, onExpo
   const closeRef = useRef<HTMLButtonElement>(null)
   const fullscreenButtonRef = useRef<HTMLButtonElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
+  const openRef = useRef(open)
+  openRef.current = open
+  const mountedRef = useRef(true)
   const drag = useRef<DragState | null>(null)
   const [scale, setScale] = useState(1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
@@ -94,10 +108,38 @@ export function MermaidZoomDialog({ html, children, title, open, onClose, onExpo
     onReset: reset,
   })
 
+  const restoreFocus = useCallback(() => {
+    const opener = openerRef.current
+    if (opener === null) return
+    openerRef.current = null
+    const focusOpener = (): void => {
+      if (mountedRef.current && (openRef.current || dialogRef.current?.open === true)) return
+      const active = document.activeElement
+      const stillInDialog = active !== null && dialogRef.current !== null && dialogRef.current.contains(active)
+      if (active === null || active === document.body || active === document.documentElement || stillInDialog) {
+        if (opener.isConnected) opener.focus({ preventScroll: true })
+      }
+    }
+    if (!mountedRef.current || dialogRef.current?.open !== true) {
+      const active = document.activeElement
+      const stillInDialog = active !== null && dialogRef.current !== null && dialogRef.current.contains(active)
+      if (active === null || active === document.body || active === document.documentElement || stillInDialog) {
+        if (opener.isConnected) opener.focus({ preventScroll: true })
+        return
+      }
+    }
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusOpener)
+    else focusOpener()
+  }, [])
+
   useLayoutEffect(() => {
     if (!open) return
     const dialog = dialogRef.current
     if (dialog === null) return
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement && !dialog.contains(active)) {
+      openerRef.current = active
+    }
     if (!dialog.open) {
       if (typeof dialog.showModal === 'function') dialog.showModal()
       else dialog.setAttribute('open', '')
@@ -133,14 +175,16 @@ export function MermaidZoomDialog({ html, children, title, open, onClose, onExpo
   }, [open])
 
   useEffect(() => {
+    mountedRef.current = true
     const shell = shellRef.current
-    if (shell === null) return
     return () => {
-      if (document.fullscreenElement === shell && typeof document.exitFullscreen === 'function') {
+      mountedRef.current = false
+      if (shell !== null && document.fullscreenElement === shell && typeof document.exitFullscreen === 'function') {
         void document.exitFullscreen().catch(() => {})
       }
+      restoreFocus()
     }
-  }, [])
+  }, [restoreFocus])
 
   // React registers wheel listeners as passive; a native non-passive listener
   // is the only way to keep the zoom from scrolling the conversation behind.
@@ -195,7 +239,9 @@ export function MermaidZoomDialog({ html, children, title, open, onClose, onExpo
     const finish = (): void => {
       if (typeof dialog?.close === 'function') dialog.close()
       else dialog?.removeAttribute('open')
+      openRef.current = false
       onClose()
+      restoreFocus()
     }
     if (shell !== null && document.fullscreenElement === shell && typeof document.exitFullscreen === 'function') {
       // 先退出原生全屏再关闭，否则关闭后焦点回归放大按钮会被全屏限制吞掉。
@@ -287,11 +333,16 @@ export function MermaidZoomDialog({ html, children, title, open, onClose, onExpo
     const dialog = dialogRef.current
     const shell = shellRef.current
     if (dialog?.open === true) return
+    const finish = (): void => {
+      openRef.current = false
+      onClose()
+      restoreFocus()
+    }
     if (shell !== null && document.fullscreenElement === shell && typeof document.exitFullscreen === 'function') {
-      void document.exitFullscreen().then(onClose, onClose)
+      void document.exitFullscreen().then(finish, finish)
       return
     }
-    onClose()
+    finish()
   }
 
   return (
@@ -348,6 +399,7 @@ export function MermaidZoomDialog({ html, children, title, open, onClose, onExpo
           <div
             ref={stageRef}
             className={css.stage}
+            role="region"
             tabIndex={0}
             aria-label={title ?? t('block.mermaidZoom')}
             data-genui-mermaid-stage

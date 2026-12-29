@@ -240,6 +240,7 @@ export const gallerySpec: GenuiSpec = {
     { type: 'image', src: '/demo-image.png', alt: '图片展示演示', caption: '图注：演示图加载失败时展示错误态——caption（B4）在图下方，alt 标签行在图上方。' },
     { type: 'audio', src: '/demo-audio.mp3', alt: '音频播放器演示' },
     { type: 'video', src: '/demo-video.mp4', alt: '视频播放器演示', poster: '/demo-video.jpg', aspectRatio: '16:9' },
+    { type: 'editor', id: 'gallery-editor', label: 'Markdown 草稿编辑器', rows: 4, value: '# 发布说明\n- 支持实时预览与本地持久\n- 可绑定 `x-post` / `linkedin-post`' },
     { type: 'file-tree', items: [
       { name: 'src', type: 'dir', children: [
         { name: 'client', type: 'dir', children: [{ name: 'GenuiBlock.tsx', type: 'file' }] },

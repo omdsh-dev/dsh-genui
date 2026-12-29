@@ -44,4 +44,59 @@ describe('GenUI standalone asset selection', () => {
     expect(report([fileTree]).customTypes).toEqual([])
     expect(report([fileTree, { type: 'card', items: [{ type: 'custom-widget' }] }]).customTypes).toEqual(['custom-widget'])
   })
+
+  it('omits katex assets for non-math specs, code fences, inline code, escaped delimiters, and literal code nodes', () => {
+    expect(report([
+      { type: 'text', content: 'Price $5 and $10' },
+      { type: 'text', content: 'Escaped \\$100 and \\$x\\$, inline `$x$`' },
+      { type: 'text', content: 'Fenced: ```tex\n$x^2$ and $$y^2$$\n``` and ~~~\n\\(z\\)\n~~~' },
+      { type: 'code', language: 'bash', code: 'echo $PATH && echo "$x$"' },
+      { type: 'diff', before: '$a$', after: '$b$' },
+      { type: 'json', data: { expr: '$x$' } },
+    ]).requiredAssets).toEqual([])
+  })
+
+  it.each([
+    { type: 'choices', items: [{ label: '$x^2$' }] },
+    { type: 'choices', items: [{ label: 'A', hint: '$x^2$' }] },
+    { type: 'choices', items: [{ label: 'A', meta: '$x^2$' }] },
+    { type: 'choices', items: [{ label: 'A', disabled: true, reason: '$x^2$' }] },
+    { type: 'list', items: [{ title: '$x^2$' }] },
+    { type: 'list', items: [{ title: 'A', desc: '$x^2$' }] },
+  ])('embeds both KaTeX assets when only a $type item contains math (%#)', node => {
+    expect(report([node]).requiredAssets).toEqual(['katex', 'katex-style'])
+  })
+
+  it('still treats code inside a list as literal', () => {
+    expect(report([{ type: 'list', items: [{ type: 'code', code: '$x^2$' }] }]).requiredAssets).toEqual([])
+  })
+
+  it('includes katex and katex-style when math appears in spec title or nested rich-text fields', () => {
+    expect(analyzeGenuiPortability({ title: 'Energy $E=mc^2$', items: [] } as GenuiSpec).requiredAssets)
+      .toEqual(['katex', 'katex-style'])
+    expect(report([{ type: 'text', content: '$$\\frac{a}{b}$$' }]).requiredAssets)
+      .toEqual(['katex', 'katex-style'])
+    expect(report([{
+      type: 'card',
+      items: [{
+        type: 'tabs',
+        tabs: [{
+          label: 'Tab',
+          items: [{
+            type: 'accordion',
+            items: [{
+              title: 'Details',
+              items: [{ type: 'table', columns: ['Formula'], rows: [['\\(x^2 + y^2 = r^2\\)']] }],
+            }],
+          }],
+        }],
+      }],
+    }]).requiredAssets).toEqual(['katex', 'katex-style'])
+    expect(report([{ type: 'tabs', tabs: [{ label: '\\[a+b\\]', items: [] }] }]).requiredAssets)
+      .toEqual(['katex', 'katex-style'])
+    expect(report([{ type: 'accordion', items: [{ title: '$\\alpha$', items: [] }] }]).requiredAssets)
+      .toEqual(['katex', 'katex-style'])
+    expect(report([{ type: 'list', items: ['Item with $x_1$'] }]).requiredAssets)
+      .toEqual(['katex', 'katex-style'])
+  })
 })

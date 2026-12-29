@@ -30,7 +30,12 @@ export interface FileLinkAvailability {
   getSnapshot(): boolean
 }
 
-const FileLinkOpenContext = createContext<((path: string, line?: number) => void) | undefined>(undefined)
+export const FileLinkOpenContext = createContext<((path: string, line?: number) => void) | undefined>(undefined)
+
+/** Read the host file-navigation callback when available (undefined when streaming or standalone). */
+export function useFileLinkOpen(): ((path: string, line?: number) => void) | undefined {
+  return useContext(FileLinkOpenContext)
+}
 
 /** Track an optional host service through arrival, removal, and plugin unload. */
 export function createFileLinkAvailability(ctx: FileLinkCordisContext): FileLinkAvailability {

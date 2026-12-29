@@ -401,5 +401,126 @@ export function genuiTemplates(): readonly GenuiTemplate[] {
         ],
       },
     },
+    {
+      id: 'tpl-editor',
+      category: 'interactive',
+      name: t('tpl.editor.name'),
+      description: t('tpl.editor.desc'),
+      instruction: t('tpl.editor.instruction'),
+      demo: {
+        title: t('tpl.editor.demo.title'),
+        items: [
+          { type: 'editor', id: 'draft', label: t('tpl.editor.demo.label'), value: t('tpl.editor.demo.initial'), rows: 4 },
+          { type: 'x-post', author: { name: 'GenUI', handle: 'dsh_genui' }, posts: [
+            { text: t('tpl.editor.demo.initial'), fieldId: 'draft' },
+          ] },
+        ],
+      },
+    },
+    {
+      id: 'tpl-visual',
+      category: 'advanced',
+      name: t('tpl.visual.name'),
+      description: t('tpl.visual.desc'),
+      instruction: t('tpl.visual.instruction'),
+      demo: {
+        title: t('tpl.visual.demo.title'),
+        items: [
+          {
+            type: 'visual',
+            id: 'budget-calc',
+            title: t('tpl.visual.demo.caption'),
+            html: `<style>
+              .box{display:grid;gap:10px;padding:12px;border:1px solid var(--border);border-radius:10px}
+              .row{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px}
+              .num{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+              input[type=range]{width:100%}
+            </style>
+            <div class="box">
+              <div class="row"><span>${t('tpl.visual.demo.seats')}</span><strong id="s">8</strong></div>
+              <input id="r" type="range" min="1" max="50" value="8">
+              <div class="row"><span>${t('tpl.visual.demo.monthly')}</span><span class="num" id="v">$232</span></div>
+            </div>
+            <script>
+              const r=document.getElementById('r'),s=document.getElementById('s'),v=document.getElementById('v');
+              const draw=()=>{s.textContent=r.value;v.textContent='$'+(Number(r.value)*29)};
+              r.addEventListener('input',draw);draw();
+            </script>`,
+          },
+        ],
+      },
+    },
+    {
+      id: 'tpl-diff',
+      category: 'data',
+      name: t('tpl.diff.name'),
+      description: t('tpl.diff.desc'),
+      instruction: t('tpl.diff.instruction'),
+      demo: {
+        title: t('tpl.diff.demo.title'),
+        items: [
+          {
+            type: 'diff',
+            diffs: [{
+              path: 'src/config.ts',
+              oldText: 'export const timeoutMs = 3000\nexport const retries = 1\n',
+              newText: 'export const timeoutMs = 8000\nexport const retries = 3\nexport const backoff = "exponential"\n',
+            }],
+          },
+        ],
+      },
+    },
+    {
+      id: 'tpl-plot',
+      category: 'chart',
+      name: t('tpl.plot.name'),
+      description: t('tpl.plot.desc'),
+      instruction: t('tpl.plot.instruction'),
+      demo: {
+        title: t('tpl.plot.demo.title'),
+        items: [
+          {
+            type: 'plot',
+            title: t('tpl.plot.demo.caption'),
+            xMin: -6.28,
+            xMax: 6.28,
+            yMin: -2.5,
+            yMax: 2.5,
+            series: [
+              { expr: 'a * sin(x)', label: 'a·sin(x)', params: [{ name: 'a', value: 1.5, min: 0.5, max: 2.5, step: 0.1 }] },
+              { expr: 'cos(x)', label: 'cos(x)' },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      id: 'tpl-schedule',
+      category: 'flow',
+      name: t('tpl.schedule.name'),
+      description: t('tpl.schedule.desc'),
+      instruction: t('tpl.schedule.instruction'),
+      demo: {
+        title: t('tpl.schedule.demo.title'),
+        items: [
+          {
+            type: 'schedule',
+            title: t('tpl.schedule.demo.caption'),
+            view: 'timeline',
+            axis: { start: '09:00', end: '18:00' },
+            rows: [
+              { group: t('tpl.schedule.demo.g1'), items: [
+                { label: t('tpl.schedule.demo.e1'), start: '09:30', end: '10:30', tone: 'accent' },
+                { label: t('tpl.schedule.demo.e2'), start: '14:00', end: '16:00', tone: 'success' },
+              ] },
+              { group: t('tpl.schedule.demo.g2'), items: [
+                { label: t('tpl.schedule.demo.e3'), start: '11:00', end: '12:30', tone: 'warning' },
+                { label: t('tpl.schedule.demo.e4'), start: '16:30', end: '17:30', tone: 'accent' },
+              ] },
+            ],
+          },
+        ],
+      },
+    },
   ]
 }

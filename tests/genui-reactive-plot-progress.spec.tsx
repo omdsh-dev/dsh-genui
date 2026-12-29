@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GenuiBlock } from '../src/client/GenuiBlock.tsx'
 import { PlotBlock } from '../src/client/PlotBlock.tsx'
 import { evaluateComputed, resolveComputedSpec } from '../src/client/computed.ts'
 import { validateGenuiSpec } from '../src/client/guard.ts'
+import * as safeMath from '../src/client/safe-math.ts'
 import type { GenuiSpec } from '../src/client/spec.ts'
 
 beforeEach(() => { vi.stubGlobal('PointerEvent', MouseEvent) })
@@ -157,5 +158,93 @@ describe('PlotBlock hover crosshair and coordinate readout', () => {
     expect(container.querySelector('[class*="plotHint"]')!.textContent).toContain('x ∈')
 
     fireEvent.pointerUp(svg, { clientX: 300, clientY: 100, pointerId: 1 })
+  })
+
+  it('reuses compiled programs and cached samples across hover moves, slider drags, $computed updates, and animation ticks', () => {
+    const compileSpy = vi.spyOn(safeMath, 'compileMathExprProgram')
+    const sampleSpy = vi.spyOn(safeMath, 'sampleProgram')
+
+    let rafTime = 0
+    let nextId = 1
+    const callbacks = new Map<number, FrameRequestCallback>()
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const id = nextId++
+      callbacks.set(id, cb)
+      return id
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => { callbacks.delete(id) })
+    vi.stubGlobal('performance', { now: () => rafTime })
+
+    try {
+      const initialSeries = [
+        {
+          expr: 'a * sin(x)',
+          label: 'Wave',
+          params: [{ name: 'a', value: 2, min: 0, max: 10, step: 0.5, animateTo: 6, durationMs: 200, loop: true }],
+        },
+        { expr: 'x * 0.5', label: 'Slope' },
+      ]
+      const { container, rerender } = render(
+        <PlotBlock xMin={-4} xMax={4} series={initialSeries} />,
+      )
+      const svg = container.querySelector('svg')!
+      svg.getBoundingClientRect = () => ({
+        x: 0, y: 0, left: 0, top: 0, width: 480, height: 220, right: 480, bottom: 220, toJSON: () => ({}),
+      } as DOMRect)
+
+      // Clear initial mount calls
+      compileSpy.mockClear()
+      sampleSpy.mockClear()
+
+      // 20 consecutive pointerMove hover events: 0 recompilations and 0 re-samples
+      for (let i = 0; i < 20; i++) {
+        fireEvent.pointerMove(svg, { clientX: 60 + i * 18, clientY: 100 })
+      }
+      expect(compileSpy).not.toHaveBeenCalled()
+      expect(sampleSpy).not.toHaveBeenCalled()
+      expect(container.querySelector('[data-genui-plot-crosshair]')).not.toBeNull()
+      expect(container.querySelector('[data-genui-plot-readout]')?.textContent).toContain('Wave:')
+
+      // Local slider drag re-samples curves without recompiling expressions
+      const slider = container.querySelector('input[type="range"]') as HTMLInputElement
+      fireEvent.change(slider, { target: { value: '5' } })
+      expect(compileSpy).not.toHaveBeenCalled()
+      expect(sampleSpy).toHaveBeenCalled()
+
+      // External $computed param value update re-samples without recompiling expressions
+      sampleSpy.mockClear()
+      rerender(
+        <PlotBlock
+          xMin={-4}
+          xMax={4}
+          series={[
+            {
+              expr: 'a * sin(x)',
+              label: 'Wave',
+              params: [{ name: 'a', value: 3, min: 0, max: 10, step: 0.5, animateTo: 6, durationMs: 200, loop: true }],
+            },
+            { expr: 'x * 0.5', label: 'Slope' },
+          ]}
+        />,
+      )
+      expect(compileSpy).not.toHaveBeenCalled()
+      expect(sampleSpy).toHaveBeenCalled()
+
+      // Animation ticks re-sample without recompiling expressions
+      sampleSpy.mockClear()
+      const playBtn = container.querySelector('[class*="playBtn"]') as HTMLButtonElement
+      fireEvent.click(playBtn)
+      act(() => {
+        rafTime += 60
+        const current = [...callbacks.entries()]
+        for (const [id] of current) callbacks.delete(id)
+        for (const [, cb] of current) cb(rafTime)
+      })
+      expect(compileSpy).not.toHaveBeenCalled()
+      expect(sampleSpy).toHaveBeenCalled()
+    } finally {
+      compileSpy.mockRestore()
+      sampleSpy.mockRestore()
+    }
   })
 })

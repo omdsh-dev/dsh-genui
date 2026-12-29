@@ -131,6 +131,17 @@ describe('artifact export entry points', () => {
     expect(screen.getByText(/外部媒体/)).toBeTruthy()
   })
 
+  it('lists file-backed visuals eligible for offline embedding', () => {
+    render(<ExportableGenuiBlock spec={{ items: [
+      { type: 'visual', title: 'Poster', file: 'poster.html' },
+      { type: 'visual', html: '<p>Inline stays portable</p>' },
+    ] }} />)
+    expect(screen.queryByText(/文件型图/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '导出' }))
+    expect(screen.getByText(/离线 HTML 将尝试内嵌以下 1 张文件型图（Poster \(poster\.html\)/)).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: 'HTML' })).toBeTruthy()
+  })
+
   it('memoizes portability report across parent rerenders, panel resize, and menu toggles until spec changes', () => {
     const createSpy = vi.spyOn(artifactCreate, 'createGenuiArtifact')
     const portabilitySpy = vi.spyOn(artifactPortability, 'analyzeGenuiPortability')
@@ -181,5 +192,42 @@ describe('artifact export entry points', () => {
       createSpy.mockRestore()
       portabilitySpy.mockRestore()
     }
+  })
+
+  it('keeps role=menu children strictly to menuitems, links notices via aria-describedby, and restores focus on saveAsTool', () => {
+    render(<ExportableGenuiBlock spec={{ items: [{ type: 'image', src: '/api/file?path=%2Fchart.png' }] }} />)
+    const trigger = screen.getByRole('button', { name: '导出' })
+    fireEvent.click(trigger)
+    const menu = screen.getByRole('menu')
+    const children = Array.from(menu.children)
+    expect(children.length).toBeGreaterThan(0)
+    expect(children.every(child => child.getAttribute('role') === 'menuitem')).toBe(true)
+
+    const htmlItem = screen.getByRole('menuitem', { name: 'HTML' })
+    const describedBy = htmlItem.getAttribute('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    const notice = document.getElementById(describedBy!)
+    expect(notice).not.toBeNull()
+    expect(menu.contains(notice)).toBe(false)
+    expect(notice?.textContent).toMatch(/分享前/)
+
+    const saveItem = screen.getByRole('menuitem', { name: '收藏为工具' })
+    saveItem.focus()
+    fireEvent.click(saveItem)
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('restores focus to the panel menu trigger on document-level Escape even when focus is outside menuitem', () => {
+    applyPanelOperation('artifact-ui', { sourceId: 'panel', order: [1, -1, 0], mode: 'replace', spec: { items: [{ type: 'text', content: 'Panel' }] } })
+    const { container } = render(<GenuiPanel sessionId="artifact-ui" sendGenuiAction={() => {}} insertTemplate={() => {}} />)
+    const moreBtn = container.querySelector<HTMLButtonElement>('button[aria-label="更多面板选项"]')!
+    fireEvent.click(moreBtn)
+    expect(screen.getByRole('menu')).toBeTruthy()
+    // Move focus away from menuitems before pressing Escape on document
+    document.body.focus()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(moreBtn)
   })
 })

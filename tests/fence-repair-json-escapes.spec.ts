@@ -48,4 +48,25 @@ describe('fence JSON repair of invalid escapes (issue #467)', () => {
       unconsumedText: tail,
     })
   })
+
+  it('escapes raw unescaped newline, tab, and control characters inside strings in both tiers', () => {
+    const rawNewline = '{"items":[{"type":"text","content":"第一行\n第二行"}]}'
+    const rawTab = '{"items":[{"type":"text","content":"列A\t列B"}]}'
+    const rawCtrl = '{"items":[{"type":"text","content":"a\r\nb\x08c"}]}'
+    for (const repair of [repairFenceJson, completeFenceJson]) {
+      const fixedNl = repair(rawNewline)
+      expect(fixedNl).not.toBeNull()
+      expect(JSON.parse(fixedNl!.text)).toEqual({ items: [{ type: 'text', content: '第一行\n第二行' }] })
+
+      const fixedTab = repair(rawTab)
+      expect(fixedTab).not.toBeNull()
+      expect(JSON.parse(fixedTab!.text)).toEqual({ items: [{ type: 'text', content: '列A\t列B' }] })
+
+      const fixedCtrl = repair(rawCtrl)
+      expect(fixedCtrl).not.toBeNull()
+      expect(JSON.parse(fixedCtrl!.text)).toEqual({ items: [{ type: 'text', content: 'a\r\nb\x08c' }] })
+    }
+    expect(resolveFence(rawNewline, { settled: true }).spec?.items).toEqual([{ type: 'text', content: '第一行\n第二行' }])
+    expect(resolveFence(rawTab, { settled: true }).spec?.items).toEqual([{ type: 'text', content: '列A\t列B' }])
+  })
 })

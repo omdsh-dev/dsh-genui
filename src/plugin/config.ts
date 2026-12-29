@@ -9,6 +9,8 @@
  */
 
 import z from '@deepseek-ai/schemastery'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
 
 // Type-only declaration so `ctx.on('loader/volatile-update', ...)` type-checks
 // against Cordis 4.0 without depending on the Loader's runtime package.
@@ -42,6 +44,17 @@ import {
 } from '../shared/mermaid-size.ts'
 import { DEFAULT_QR_SCAN_TTL_MS } from '../shared/qr-config.ts'
 import { DEFAULT_SKILL_MODE, SKILL_MODES, type SkillMode } from '../shared/skill-mode.ts'
+import {
+  DEFAULT_VISUAL_MODE,
+  DEFAULT_VISUAL_SUBDIR,
+  MAX_VISUAL_DIR_CHARS,
+  isVisualMode,
+  type VisualMode,
+} from '../shared/visual.ts'
+
+export const NATIVE_FENCE_PROJECTION_MODES = ['auto', 'on', 'off'] as const
+export type NativeFenceProjectionMode = (typeof NATIVE_FENCE_PROJECTION_MODES)[number]
+export const DEFAULT_NATIVE_FENCE_PROJECTION: NativeFenceProjectionMode = 'auto'
 
 /**
  * Plugin config as passed by the host or written in `cordis.patch.yml`.
@@ -100,6 +113,12 @@ export interface GenuiPluginConfig {
   qrScanTtlMs?: number
 
   /**
+   * 是否在 validate_dsh_ui 中启用 dsh-go 原生双格式投影：
+   * auto（默认，仅在宿主注入 dshGo 服务时开启）、on（强制开启）或 off（关闭）。
+   */
+  nativeFenceProjection?: NativeFenceProjectionMode | boolean
+
+  /**
    * 本插件根相对地址（`/plugins/.../assets`、`/api/genui/*`）的前缀，留空保持现状。
    * 相对值（不带前导斜杠，如 `ws-1`）在浏览器按 `document.baseURI` 解析；以 `/` 开头的值会被拒绝，
    * 因为它会锚到 origin 根并静默丢掉网关前缀。文档基址本身已带前缀时用 `.`，即直接继承文档基址。
@@ -107,6 +126,18 @@ export interface GenuiPluginConfig {
    * 浏览器端经宿主 `configForms` 读取，绑定生效前发出的请求仍是根相对路径。
    */
   baseUrl?: string
+
+  /**
+   * visual 节点的书写模式：file（默认，模型把 HTML 片段写成文件、围栏引用文件名）
+   * 或 inline（沿用直接内联 html 的旧方式）。渲染端始终两种都接受。
+   */
+  visualMode?: VisualMode
+
+  /**
+   * 文件模式的可视化目录。空字符串表示默认的 `<DSH_HOME>/dsh-genui/visuals`
+   * （通常为 `~/.dsh/dsh-genui/visuals`）；支持 `~` 展开与相对 DSH_HOME 的路径。
+   */
+  visualDir?: string
 }
 
 /** Fully resolved configuration in effect for one read. */
@@ -124,7 +155,37 @@ export interface ResolvedGenuiConfig {
   readonly mermaidMaxWidth: number
   readonly publicOrigin: string
   readonly qrScanTtlMs: number
+  readonly nativeFenceProjection: NativeFenceProjectionMode
   readonly baseUrl: string
+  readonly visualMode: VisualMode
+  /** Original directory used to budget custom text in the settings UI. */
+  readonly configuredVisualDir: string
+  /** Absolute directory the Host serves file-backed visuals from. */
+  readonly visualDir: string
+}
+
+/** Resolve the DSH home: explicit DSH_HOME wins, then `~/.dsh`. */
+export function dshHomeDir(): string {
+  const fromEnv = process.env.DSH_HOME?.trim()
+  return fromEnv ? resolve(fromEnv) : join(homedir(), '.dsh')
+}
+
+/** Default visual directory: `<DSH_HOME>/dsh-genui/visuals`. */
+export function defaultVisualDir(): string {
+  return join(dshHomeDir(), ...DEFAULT_VISUAL_SUBDIR)
+}
+
+function expandHome(value: string): string {
+  if (value === '~') return homedir()
+  if (value.startsWith('~/') || value.startsWith('~\\')) return resolve(homedir(), value.slice(2))
+  return value
+}
+
+/** Resolve a configured directory to an absolute path; blank falls back to the default. */
+export function resolveVisualDir(raw?: string): string {
+  const value = typeof raw === 'string' ? raw.trim().slice(0, MAX_VISUAL_DIR_CHARS) : ''
+  if (value === '') return defaultVisualDir()
+  return resolve(dshHomeDir(), expandHome(value))
 }
 
 /** Schemastery schema for the plugin row, exported as `Config` for the host. */
@@ -143,7 +204,10 @@ export const Config = z.object({
   mermaidMaxWidth: z.number().min(MIN_MERMAID_MAX_WIDTH).max(MAX_MERMAID_MAX_WIDTH).default(DEFAULT_MERMAID_MAX_WIDTH).volatile(),
   publicOrigin: z.string().default('').volatile(),
   qrScanTtlMs: z.natural().min(1).default(DEFAULT_QR_SCAN_TTL_MS).volatile(),
+  nativeFenceProjection: z.union([z.const('auto'), z.const('on'), z.const('off')]).default(DEFAULT_NATIVE_FENCE_PROJECTION).volatile(),
   baseUrl: z.string().default('').volatile(),
+  visualMode: z.union([z.const('file'), z.const('inline')]).default(DEFAULT_VISUAL_MODE).volatile(),
+  visualDir: z.string().max(MAX_VISUAL_DIR_CHARS).default('').volatile(),
 })
 
 interface VolatileRef<T> { get(): T }
@@ -196,8 +260,18 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
   const publicOrigin = typeof rawOrigin === 'string' ? rawOrigin.trim() : ''
   const rawTtl = readField(source.qrScanTtlMs, DEFAULT_QR_SCAN_TTL_MS)
   const qrScanTtlMs = typeof rawTtl === 'number' && Number.isFinite(rawTtl) && rawTtl > 0 ? rawTtl : DEFAULT_QR_SCAN_TTL_MS
+  const rawNativeProjection = readField(source.nativeFenceProjection, DEFAULT_NATIVE_FENCE_PROJECTION)
+  const nativeFenceProjection: NativeFenceProjectionMode = rawNativeProjection === true
+    ? 'on'
+    : rawNativeProjection === false
+      ? 'off'
+      : (NATIVE_FENCE_PROJECTION_MODES as readonly unknown[]).includes(rawNativeProjection)
+        ? rawNativeProjection as NativeFenceProjectionMode
+        : DEFAULT_NATIVE_FENCE_PROJECTION
   const rawBase = readField(source.baseUrl, '')
   const baseUrl = typeof rawBase === 'string' ? rawBase.trim() : ''
+  const rawVisualMode = readField(source.visualMode, DEFAULT_VISUAL_MODE)
+  const rawVisualDir = readField(source.visualDir, '')
   return {
     fenceSection,
     skillMode,
@@ -214,7 +288,11 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
     mermaidMaxWidth: mermaid.maxWidth,
     publicOrigin,
     qrScanTtlMs,
+    nativeFenceProjection,
     baseUrl,
+    visualMode: isVisualMode(rawVisualMode) ? rawVisualMode : DEFAULT_VISUAL_MODE,
+    configuredVisualDir: typeof rawVisualDir === 'string' ? rawVisualDir.trim() : '',
+    visualDir: resolveVisualDir(typeof rawVisualDir === 'string' ? rawVisualDir : ''),
   }
 }
 
@@ -233,5 +311,9 @@ export const DEFAULT_GENUI_CONFIG: ResolvedGenuiConfig = {
   mermaidMaxWidth: DEFAULT_MERMAID_MAX_WIDTH,
   publicOrigin: '',
   qrScanTtlMs: DEFAULT_QR_SCAN_TTL_MS,
+  nativeFenceProjection: DEFAULT_NATIVE_FENCE_PROJECTION,
   baseUrl: '',
+  visualMode: DEFAULT_VISUAL_MODE,
+  configuredVisualDir: '',
+  visualDir: defaultVisualDir(),
 }

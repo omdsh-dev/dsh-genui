@@ -510,3 +510,129 @@ it('keeps an unanchored native draft while more tokens arrive and when the reply
   expect(original.value).toBe('上海')
   expect(view.queryByTestId('source')).toBeNull()
 })
+
+describe('NativeGenuiFence 流式身份解耦与重型引擎预拉取', () => {
+  function makeInjected(overrides: Partial<NativeFenceInjected> = {}): NativeFenceInjected {
+    return {
+      sessionId: 'main-1' as SessionId,
+      isSidechat: false,
+      sendGenuiAction: vi.fn(),
+      fileLinkContext: {
+        ctx: createMockHost().ctx as unknown as NativeFenceInjected['fileLinkContext']['ctx'],
+        availability: { subscribe: () => () => {}, getSnapshot: () => false },
+      },
+      ...overrides,
+    }
+  }
+
+  it('流式多块更新期间不重复触发 anchorRow 与整页 querySelectorAll，且在稳定态或前置围栏增删时刷新序号', () => {
+    const anchorRow = document.createElement('div')
+    anchorRow.setAttribute('data-chat-anchor-key', '14:assistant-step9:0')
+    anchorRow.setAttribute('data-chat-flow-kind', 'assistant-step')
+    document.body.appendChild(anchorRow)
+
+    const injected = makeInjected()
+    const { rerender, getByRole } = render(
+      <NativeGenuiFence
+        lang="dsh-ui"
+        code={'{"items":[{"type":"input","id":"note","label":"备注"},'}
+        streaming={true}
+        {...injected}
+        messageSeq={() => 1}
+      />,
+      { container: anchorRow },
+    )
+
+    const input = getByRole('textbox') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'stream-keep' } })
+
+    const rowQuerySpy = vi.spyOn(anchorRow, 'querySelectorAll')
+    const docQuerySpy = vi.spyOn(document, 'querySelectorAll')
+
+    // 连续 30 帧流式分片增长（且每次传入新 messageSeq 函数引用），不应触发同步 DOM 扫描
+    let body = '{"items":[{"type":"input","id":"note","label":"备注"},{"type":"text","content":"'
+    for (let i = 0; i < 30; i += 1) {
+      body += `片${i}`
+      rerender(
+        <NativeGenuiFence
+          lang="dsh-ui"
+          code={body}
+          streaming={true}
+          {...injected}
+          messageSeq={() => 1}
+        />,
+      )
+    }
+
+    expect(rowQuerySpy.mock.calls.filter(([sel]) => String(sel).includes('data-genui-native-fence'))).toHaveLength(0)
+    expect(docQuerySpy.mock.calls.filter(([sel]) => String(sel).includes('data-chat-anchor-key'))).toHaveLength(0)
+    expect(getByRole('textbox')).toBe(input)
+    expect(input.value).toBe('stream-keep')
+
+    // 前置动态插入新围栏时，后续围栏通过同作用域通知自动刷新序号
+    rerender(
+      <>
+        <NativeGenuiFence key="first" lang="dsh-ui" code={TEXT_SPEC} streaming={false} {...injected} messageSeq={() => 1} />
+        <NativeGenuiFence key="second" lang="dsh-ui" code={`${body}"}]}`} streaming={false} {...injected} messageSeq={() => 1} />
+      </>,
+    )
+    expect(rowQuerySpy.mock.calls.filter(([sel]) => String(sel).includes('data-genui-native-fence')).length).toBeGreaterThan(0)
+    expect(anchorRow.querySelectorAll('[data-genui-native-fence]')).toHaveLength(2)
+  })
+
+  it('在流式未闭合阶段为 mermaid 与 scene3d 注入预拉取链接，普通卡片为 0 条，并保持幂等与 saveData 跳过', () => {
+    const injected = makeInjected()
+    const prefetchLinks = () => Array.from(document.head.querySelectorAll<HTMLLinkElement>('link[rel="prefetch"]'))
+
+    // 1. 普通卡片不注入预拉取链接
+    const { rerender, unmount } = render(
+      <NativeGenuiFence lang="dsh-ui" code={'{"items":[{"type":"text","content":"普通文本'} streaming={true} {...injected} />,
+    )
+    expect(prefetchLinks()).toHaveLength(0)
+
+    // 2. 未闭合流式 mermaid 立即注入 1 条 mermaid.js 预拉取链接
+    rerender(
+      <NativeGenuiFence lang="dsh-ui" code={'{"items":[{"type":"mermaid","code":"graph TD; A-->'} streaming={true} {...injected} />,
+    )
+    expect(prefetchLinks()).toHaveLength(1)
+    expect(prefetchLinks()[0]!.as).toBe('script')
+    expect(prefetchLinks()[0]!.href).toContain('mermaid.js')
+
+    // 3. 同一围栏继续流式增量更新保持幂等不重复注入
+    rerender(
+      <NativeGenuiFence lang="dsh-ui" code={'{"items":[{"type":"mermaid","code":"graph TD; A-->B; B-->C'} streaming={true} {...injected} />,
+    )
+    expect(prefetchLinks()).toHaveLength(1)
+
+    // 4. 同一围栏后续出现 scene3d 时补发 three.js 预拉取链接
+    rerender(
+      <NativeGenuiFence
+        lang="dsh-ui"
+        code={'{"items":[{"type":"mermaid","code":"graph TD; A-->B"},{"type":"scene3d","objects":[{"kind":"box"'}
+        streaming={true}
+        {...injected}
+      />,
+    )
+    expect(prefetchLinks()).toHaveLength(2)
+    expect(prefetchLinks().map(l => l.href).some(h => h.includes('three.js'))).toBe(true)
+    unmount()
+
+    // 5. 开启 navigator.connection.saveData === true 时跳过注入
+    for (const link of prefetchLinks()) link.remove()
+    const originalConnection = Object.getOwnPropertyDescriptor(navigator, 'connection')
+    Object.defineProperty(navigator, 'connection', {
+      configurable: true,
+      value: { saveData: true },
+    })
+    try {
+      render(
+        <NativeGenuiFence lang="dsh-ui" code={'{"items":[{"type":"scene3d","objects":['} streaming={true} {...injected} />,
+      )
+      expect(prefetchLinks()).toHaveLength(0)
+    } finally {
+      if (originalConnection) Object.defineProperty(navigator, 'connection', originalConnection)
+      else delete (navigator as Navigator & { connection?: unknown }).connection
+      for (const link of prefetchLinks()) link.remove()
+    }
+  })
+})

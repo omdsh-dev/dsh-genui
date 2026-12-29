@@ -30,6 +30,7 @@ import { normalizeGenuiSpec } from './genui-runtime/normalize.ts'
 import { diagnoseUnknownGenuiFields } from './genui-runtime/diagnostics.ts'
 import type { GenuiDiagnostic } from './genui-runtime/diagnostics.ts'
 import { GENUI_LIMITS } from './genui-runtime/limits.ts'
+import { isVisualFileName, isVisualSrc } from '../shared/visual.ts'
 import { analyzeSubmissionRegistry } from './submission-registry.ts'
 import { isTableRowDetailReachable, prepareTableRows, tableRowsForDetails } from './table-details.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
@@ -587,7 +588,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
           ...opt('name', str(quoteRecord.name, 120)),
           ...opt('handle', str(quoteRecord.handle, 60)),
         }
-        return [{ text, ...opt('images', images), ...opt('quote', quote) }]
+        return [{ text, ...opt('fieldId', str(record.fieldId, 64)), ...opt('images', images), ...opt('quote', quote) }]
       })
       if (posts.length === 0) return null
       return {
@@ -602,6 +603,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
       if (author === undefined || text === undefined) return null
       return {
         type: 'linkedin-post', author, text,
+        ...opt('fieldId', str(v.fieldId, 64)),
         ...opt('images', repairSocialImages(v.images ?? v.media)),
         ...opt('device', enu(v.device, LINKEDIN_DEVICES)),
         ...opt('timestamp', str(v.timestamp, 80)),
@@ -899,12 +901,14 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
         })
       return {
         type: 'table', columns, rows,
+        ...opt('id', str(v.id, 64)),
         ...opt('types', types),
         ...opt('total', v.total === true ? true : undefined),
         ...opt('export', v.export === true ? true : undefined),
         ...opt('wrap', typeof v.wrap === 'boolean' ? v.wrap : undefined),
         ...opt('filter', str(v.filter, 64)),
         ...opt('filterColumn', int(v.filterColumn, 0, GENUI_LIMITS.maxTableCols - 1)),
+        ...opt('selectColumn', int(v.selectColumn, 0, Math.max(0, columns.length - 1))),
         ...opt('sortField', str(v.sortField, 64)),
         ...opt('details', details !== undefined && details.some(d => d !== null) ? details : undefined),
       }
@@ -918,6 +922,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
       if (data === undefined && series === undefined) return null
       return {
         type: 'chart', data: data ?? [],
+        ...opt('id', str(v.id, 64)),
         ...opt('kind', enu(v.kind, CHART_KINDS)),
         ...opt('series', series),
         ...opt('horizontal', v.horizontal === true ? true : undefined),
@@ -1072,19 +1077,27 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
       return { type: 'svg', code, ...opt('title', str(v.title, GENUI_LIMITS.maxString)), ...opt('height', int(v.height, 100, 800)) }
     }
     case 'visual': {
-      const html = v.html
-      if (typeof html !== 'string' || html.length > GENUI_LIMITS.maxCode || !html.trim()) return null
+      const title = opt('title', str(v.title, GENUI_LIMITS.maxString))
       const id = isVisualName(v.id) ? v.id : undefined
       const actions = Array.isArray(v.actions)
         ? [...new Set(v.actions.slice(0, 16).filter(isVisualName))]
         : undefined
-      return {
-        type: 'visual',
-        html,
-        ...opt('title', str(v.title, GENUI_LIMITS.maxString)),
+      const metadata = {
+        ...title,
         ...opt('id', id),
         ...(actions !== undefined && actions.length > 0 ? { actions } : {}),
       }
+      if (v.src !== undefined) {
+        if (v.file !== undefined || v.html !== undefined || !isVisualSrc(v.src) || v.src.length > GENUI_LIMITS.maxString) return null
+        return { type: 'visual', src: v.src, ...metadata }
+      }
+      if (v.file !== undefined) {
+        if (v.html !== undefined || !isVisualFileName(v.file)) return null
+        return { type: 'visual', file: v.file, ...metadata }
+      }
+      const html = v.html
+      if (typeof html !== 'string' || html.length > GENUI_LIMITS.maxCode || !html.trim()) return null
+      return { type: 'visual', html, ...metadata }
     }
     case 'mermaid': {
       const code = str(v.code, GENUI_LIMITS.maxMermaid)
@@ -1161,6 +1174,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
         && (links === undefined || links.length === 0)) return null
       return {
         type: 'echart',
+        ...opt('id', str(v.id, 64)),
         ...opt('title', str(v.title, GENUI_LIMITS.maxString)),
         ...opt('height', int(v.height, 100, 800)),
         ...opt('preset', enu(v.preset, ECHART_PRESETS)),
@@ -1168,6 +1182,7 @@ function repairNodeFields(value: unknown, ctx: RepairCtx, depth: number): GenuiN
         ...opt('series', series),
         ...opt('links', links !== undefined && links.length > 0 ? links : undefined),
         ...opt('palette', paletteValues(v.palette)),
+        ...opt('filter', str(v.filter, 64)),
         ...opt('option', option),
       }
     }
@@ -2081,8 +2096,12 @@ export function countRenderedNativeGenuiNodes(value: unknown, cap = Number.POSIT
  * @returns chart semantic errors in tree order.
  */
 export function validateGenuiChartSemantics(value: unknown): string[] {
+  const raw = obj(value)
+  const normalized = raw !== undefined && typeof raw.type === 'string' && !Array.isArray(raw.items)
+    ? (normalizeGenuiSpec({ items: [raw] }).value as { items?: unknown[] })?.items?.[0] ?? value
+    : normalizeGenuiSpec(value).value
   const errors: string[] = []
-  visitDeclaredGenuiNodes(value, GENUI_LIMITS.maxNodes + 1, (node, at) => {
+  visitDeclaredGenuiNodes(normalized, GENUI_LIMITS.maxNodes + 1, (node, at) => {
     if (node.type !== 'chart') return
     validateChartNode(node, at, errors)
   })
@@ -2590,12 +2609,55 @@ function validateComputedReferences(title: unknown, items: unknown, computedIds:
   visit(items, 'spec.items', false, 0, false, true)
 }
 
-function validateChartData(value: unknown, at: string, errors: string[]): void {
+function isChartNumericOrComputed(value: unknown): boolean {
+  return (typeof value === 'number' && Number.isFinite(value)) || repairComputedRef(value) !== undefined
+}
+
+function validateChartLabels(v: Record<string, unknown>, at: string, errors: string[]): void {
+  if (v.labels === undefined) return
+  if (!Array.isArray(v.labels) || v.labels.some(label => typeof label !== 'string')) {
+    errors.push(`${at}.labels must be an array of strings`)
+    return
+  }
+  const expectedLen = v.labels.length
+  if (Array.isArray(v.data) && v.data.length > 0 && v.data.every(isChartNumericOrComputed) && v.data.length !== expectedLen) {
+    errors.push(`${at}.data length (${v.data.length}) must match labels length (${expectedLen})`)
+  }
+  if (Array.isArray(v.series)) {
+    for (let index = 0; index < v.series.length; index++) {
+      const series = obj(v.series[index])
+      if (series === undefined || !Array.isArray(series.data)) continue
+      if (series.data.length > 0 && series.data.every(isChartNumericOrComputed) && series.data.length !== expectedLen) {
+        errors.push(`${at}.series[${index}].data length (${series.data.length}) must match labels length (${expectedLen})`)
+      }
+    }
+  }
+}
+
+function validateChartData(value: unknown, at: string, errors: string[], hasLabels = false): void {
   if (!Array.isArray(value)) return
+  let hasBareNumeric = false
   for (let index = 0; index < value.length; index++) {
-    const datum = obj(value[index])
+    const entry = value[index]
     const path = `${at}[${index}]`
+    if (Array.isArray(entry)) {
+      if (entry.length < 2 || entry.length > 3) {
+        errors.push(`${path} tuple must have 2 or 3 elements [label, value, color?]`)
+      } else {
+        if (typeof entry[0] !== 'string') errors.push(`${path}[0] label must be a string`)
+        if (!isChartNumericOrComputed(entry[1])) errors.push(`${path}[1] value must be a finite number`)
+        if (entry.length === 3 && typeof entry[2] !== 'string') errors.push(`${path}[2] color must be a string`)
+      }
+      continue
+    }
+    const datum = obj(entry)
     if (datum === undefined) {
+      if (typeof entry === 'number' && Number.isFinite(entry)) hasBareNumeric = true
+      errors.push(`${path} must be an object`)
+      continue
+    }
+    if (repairComputedRef(entry) !== undefined) {
+      hasBareNumeric = true
       errors.push(`${path} must be an object`)
       continue
     }
@@ -2608,9 +2670,12 @@ function validateChartData(value: unknown, at: string, errors: string[]): void {
       errors.push(`${path}.color must be a string`)
     }
   }
+  if (hasBareNumeric && !hasLabels) {
+    errors.push(`${at}: numeric data points require matching top-level 'labels' or {label, value} objects`)
+  }
 }
 
-function validateChartSeries(value: unknown, at: string, errors: string[]): void {
+function validateChartSeries(value: unknown, at: string, errors: string[], hasLabels = false): void {
   if (!Array.isArray(value)) return
   for (let index = 0; index < value.length; index++) {
     const series = obj(value[index])
@@ -2624,11 +2689,12 @@ function validateChartSeries(value: unknown, at: string, errors: string[]): void
       errors.push(`${path}.color must be a string`)
     }
     if (!Array.isArray(series.data)) errors.push(`${path}.data must be an array`)
-    validateChartData(series.data, `${path}.data`, errors)
+    validateChartData(series.data, `${path}.data`, errors, hasLabels)
   }
 }
 
 function validateChartNode(v: Record<string, unknown>, at: string, errors: string[]): void {
+  validateChartLabels(v, at, errors)
   if (!Array.isArray(v.data) && !Array.isArray(v.series)) {
     errors.push(`${at}: type 'chart' requires data or series (array)`)
   }
@@ -2665,8 +2731,9 @@ function validateChartNode(v: Record<string, unknown>, at: string, errors: strin
   if (kind === 'line' && v.data === undefined && (series === undefined || series.length === 0)) {
     errors.push(`${at}.data is required for line (or provide series)`)
   }
-  validateChartData(v.data, `${at}.data`, errors)
-  validateChartSeries(v.series, `${at}.series`, errors)
+  const hasLabels = v.labels !== undefined
+  validateChartData(v.data, `${at}.data`, errors, hasLabels)
+  validateChartSeries(v.series, `${at}.series`, errors, hasLabels)
 }
 
 /** Validate table rows before repair can silently remove malformed cells. */
@@ -3044,14 +3111,23 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
       }
       isNum('height')
       break
-    case 'visual':
-      if (typeof v.html !== 'string' || !v.html.trim()) errors.push(`${at}.html must be a non-empty HTML fragment`)
-      else if (v.html.length > GENUI_LIMITS.maxCode) errors.push(`${at}.html length ${v.html.length} exceeds code limit ${GENUI_LIMITS.maxCode}; simplify the visual`)
+    case 'visual': {
+      if (v.src !== undefined && (v.file !== undefined || v.html !== undefined)) {
+        errors.push(`${at}: type 'visual' accepts only one of html, file, src`)
+      }
+      if (v.file !== undefined) {
+        if (!isVisualFileName(v.file)) errors.push(`${at}.file must be a flat ASCII .html or .htm file name (no folders or spaces)`)
+        else if (v.html !== undefined) errors.push(`${at}: type 'visual' accepts either html or file, not both`)
+      } else if (v.src !== undefined) {
+        if (!isVisualSrc(v.src) || v.src.length > GENUI_LIMITS.maxString) errors.push(`${at}.src must be a same-origin /api/file URL`)
+      } else if (typeof v.html !== 'string' || !v.html.trim()) errors.push(`${at}.html must be a non-empty HTML fragment`)
+      else if (v.html.length > GENUI_LIMITS.maxCode) errors.push(`${at}.html length ${v.html.length} exceeds code limit ${GENUI_LIMITS.maxCode}; simplify the visual or write it to a file`)
       if (v.id !== undefined && !isVisualName(v.id)) errors.push(`${at}.id must be a trimmed string of 1–64 characters`)
       if (v.actions !== undefined && (!Array.isArray(v.actions) || v.actions.length > 16 || !v.actions.every(isVisualName))) {
         errors.push(`${at}.actions must contain at most 16 trimmed action names of 1–64 characters each`)
       }
       break
+    }
     case 'mermaid':
       if (typeof v.code !== 'string') errors.push(`${at}: type 'mermaid' requires code (string)`)
       break
@@ -3122,6 +3198,12 @@ function validateNode(value: unknown, depth: number, at: string, errors: string[
       if (v.option === undefined && v.data === undefined && v.series === undefined
         && (!Array.isArray(v.links) || v.links.length === 0)) {
         errors.push(`${at}: type 'echart' requires option, data, series, or links`)
+      }
+      if (v.labels !== undefined || v.data !== undefined || v.series !== undefined) {
+        validateChartLabels(v, at, errors)
+        const hasLabels = v.labels !== undefined
+        if (Array.isArray(v.data)) validateChartData(v.data, `${at}.data`, errors, hasLabels)
+        if (Array.isArray(v.series)) validateChartSeries(v.series, `${at}.series`, errors, hasLabels)
       }
       isNum('height')
       break

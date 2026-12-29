@@ -120,11 +120,11 @@ describe('genui:fence section', () => {
     expect(guidance).toContain('current system guidance and reference updates MUST take precedence')
     const currentBody = readFileSync('SKILL.md', 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '').trim()
     const current = await assemble(undefined, true, currentBody)
-    expect(current.sections.find(section => section.name === 'genui:reference')?.text).toBe('')
+    expect(current.sections.find(section => section.name === 'genui:reference')).toBeUndefined()
     expect(current.sections.find(section => section.name === 'genui:fence')?.text).toContain('call the skill tool')
     for (const fenceSection of ['full', 'minimal', false] as const) {
       const customized = await assemble({ fenceSection }, true, `${currentBody}\n\nUser preference: keep diagrams in monochrome.`)
-      expect(customized.sections.find(section => section.name === 'genui:reference')?.text).toBe('')
+      expect(customized.sections.find(section => section.name === 'genui:reference')).toBeUndefined()
       if (fenceSection !== false) expect(customized.sections.find(section => section.name === 'genui:fence')?.text).toContain('call the skill tool')
     }
   })
@@ -132,7 +132,7 @@ describe('genui:fence section', () => {
   it('loads the compact bundled skill without re-injecting the full component reference', async () => {
     const compact = await assemble({ skillMode: 'compact' })
     const reference = compact.sections.find(section => section.name === 'genui:reference')
-    expect(reference?.text).toBe('')
+    expect(reference).toBeUndefined()
     expect(compact.sections.find(section => section.name === 'genui:fence')?.text).toContain('call the skill tool')
 
     // A user skill still shadows the bundled compact reference, so incomplete
@@ -183,7 +183,7 @@ describe('genui:fence section', () => {
     const currentBody = readFileSync('SKILL.md', 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '').trim()
     for (const fenceSection of ['full', 'minimal', false] as const) {
       const current = await assemble({ fenceSection }, 'scoped', currentBody)
-      expect(current.sections.find(section => section.name === 'genui:reference')?.text).toBe('')
+      expect(current.sections.find(section => section.name === 'genui:reference')).toBeUndefined()
       if (fenceSection !== false) expect(current.sections.find(section => section.name === 'genui:fence')?.text).toContain('MUST call the skill tool')
       const oldBody = currentBody.replace(/交互区内随输入变化的数字[^\n]+\n/, '')
       const older = await assemble({ fenceSection }, 'scoped', oldBody)
@@ -260,7 +260,7 @@ describe('genui:fence section', () => {
   it('keeps fence modes within budget and supplies the bundled component reference when needed', async () => {
     for (const { fenceSection, limit } of [
       { fenceSection: 'full' as const, limit: 1600 },
-      { fenceSection: 'minimal' as const, limit: 300 },
+      { fenceSection: 'minimal' as const, limit: 420 },
       { fenceSection: false as const, limit: 0 },
     ]) {
       const assembly = await assemble({ fenceSection })
@@ -274,7 +274,7 @@ describe('genui:fence section', () => {
         expect(text).toContain('call the skill tool to load `genui`')
         if (fenceSection === 'minimal') expect(text).toContain('fenceSection: minimal')
       }
-      expect(assembly.sections.find(s => s.name === 'genui:reference')?.text).toBe('')
+      expect(assembly.sections.find(s => s.name === 'genui:reference')).toBeUndefined()
     }
 
     const fallback = await assemble({ fenceSection: 'minimal' }, false)
@@ -290,11 +290,11 @@ describe('genui:fence section', () => {
     }
 
     const withoutTools = await assemble({ fenceSection: false }, false)
-    expect(withoutTools.sections.find(section => section.name === 'genui:reference')?.text).toBe('')
+    expect(withoutTools.sections.find(section => section.name === 'genui:reference')).toBeUndefined()
 
     const disabled = await assemble({ fenceSection: false, renderUiTool: false }, false)
     expect(disabled.sections.find(section => section.name === 'genui:fence')).toBeUndefined()
-    expect(disabled.sections.find(section => section.name === 'genui:reference')?.text).toBe('')
+    expect(disabled.sections.find(section => section.name === 'genui:reference')).toBeUndefined()
   })
 
   it('makes proactive semantic guidance the default with or without Skill and render_ui', async () => {
@@ -366,10 +366,10 @@ describe('genui:fence section', () => {
   })
 
   it.each([
-    { name: 'default config', config: undefined, expected: ['render_ui', 'validate_dsh_ui'] },
-    { name: 'renderUiTool enabled', config: { renderUiTool: true }, expected: ['render_ui', 'validate_dsh_ui'] },
-    { name: 'renderUiTool disabled', config: { renderUiTool: false }, expected: ['validate_dsh_ui'] },
-    { name: 'renderUiTool and fenceFeedback disabled', config: { renderUiTool: false, fenceFeedback: false }, expected: ['validate_dsh_ui'] },
+    { name: 'default config', config: undefined, expected: ['render_ui', 'validate_dsh_ui', 'write_visual_file'] },
+    { name: 'renderUiTool enabled', config: { renderUiTool: true }, expected: ['render_ui', 'validate_dsh_ui', 'write_visual_file'] },
+    { name: 'renderUiTool disabled', config: { renderUiTool: false }, expected: ['validate_dsh_ui', 'write_visual_file'] },
+    { name: 'renderUiTool and fenceFeedback disabled', config: { renderUiTool: false, fenceFeedback: false }, expected: ['validate_dsh_ui', 'write_visual_file'] },
   ])('registers the configured model tools with $name', async ({ config, expected }) => {
     const ctx = new Context()
     await mountSystemPrompt(ctx)
@@ -404,13 +404,13 @@ describe('genui:fence section', () => {
     })
 
     const first = await ctx.plugin(GenUI)
-    expect([...registered.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui'])
+    expect([...registered.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui', 'write_visual_file'])
 
     await first.dispose()
     expect(registered.size).toBe(0)
 
     const second = await ctx.plugin(GenUI)
-    expect([...registered.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui'])
+    expect([...registered.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui', 'write_visual_file'])
     await second.dispose()
     expect(registered.size).toBe(0)
   })
@@ -428,7 +428,7 @@ describe('genui:fence section', () => {
       },
     })
     await vi.waitFor(() => {
-      expect([...firstRegistry.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui'])
+      expect([...firstRegistry.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui', 'write_visual_file'])
     })
 
     await disposeFirstRegistry()
@@ -443,7 +443,7 @@ describe('genui:fence section', () => {
       },
     })
     await vi.waitFor(() => {
-      expect([...replacementRegistry.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui'])
+      expect([...replacementRegistry.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui', 'write_visual_file'])
     })
 
     await genui.dispose()
@@ -465,7 +465,7 @@ describe('genui:fence section', () => {
     })
 
     await vi.waitFor(() => {
-      expect([...registered.keys()]).toEqual(['validate_dsh_ui'])
+      expect([...registered.keys()]).toEqual(['validate_dsh_ui', 'write_visual_file'])
     })
 
     await genui.dispose()
@@ -485,7 +485,7 @@ describe('genui:fence section', () => {
       },
     })
     await vi.waitFor(() => {
-      expect([...firstRegistry.keys()]).toEqual(['validate_dsh_ui'])
+      expect([...firstRegistry.keys()]).toEqual(['validate_dsh_ui', 'write_visual_file'])
     })
 
     await disposeFirstRegistry()
@@ -500,7 +500,7 @@ describe('genui:fence section', () => {
       },
     })
     await vi.waitFor(() => {
-      expect([...replacementRegistry.keys()]).toEqual(['validate_dsh_ui'])
+      expect([...replacementRegistry.keys()]).toEqual(['validate_dsh_ui', 'write_visual_file'])
     })
 
     await genui.dispose()
@@ -521,17 +521,17 @@ describe('genui:fence section', () => {
     })
 
     const disabled = await ctx.plugin(GenUI, { renderUiTool: false })
-    expect([...registered.keys()]).toEqual(['validate_dsh_ui'])
+    expect([...registered.keys()]).toEqual(['validate_dsh_ui', 'write_visual_file'])
     await disabled.dispose()
     expect(registered.size).toBe(0)
 
     const enabled = await ctx.plugin(GenUI)
-    expect([...registered.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui'])
+    expect([...registered.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui', 'write_visual_file'])
     await enabled.dispose()
     expect(registered.size).toBe(0)
 
     const disabledAgain = await ctx.plugin(GenUI, { renderUiTool: false })
-    expect([...registered.keys()]).toEqual(['validate_dsh_ui'])
+    expect([...registered.keys()]).toEqual(['validate_dsh_ui', 'write_visual_file'])
     await disabledAgain.dispose()
     expect(registered.size).toBe(0)
   })
@@ -639,7 +639,7 @@ describe('genui:fence section', () => {
     emitAssistantReply(ctx, session)
     emitTurnStopping(ctx, session, steer)
 
-    expect([...registered.keys()]).toEqual(['validate_dsh_ui'])
+    expect([...registered.keys()]).toEqual(['validate_dsh_ui', 'write_visual_file'])
     expect(steerCalls).toBe(1)
     await genui.dispose()
     expect(registered.size).toBe(0)
@@ -657,7 +657,8 @@ describe('genui:fence section', () => {
 
     expect(steered).toHaveLength(1)
     expect(steered[0]!.content[0]!.text).toContain('status=nothing_delivered')
-    expect(steered[0]!.content[0]!.text).toContain('需要 UI 时，在回答正文输出你最终选定的 dsh-ui 围栏。')
+    expect(steered[0]!.content[0]!.text).toContain('channels=dsh-ui_fence')
+    expect(steered[0]!.content[0]!.text).toContain('fallback=explain_reason_in_body')
     expect(steered[0]!.content[0]!.text).not.toContain('render_ui')
     await genui.dispose()
   })
@@ -694,6 +695,7 @@ describe('genui:fence section', () => {
       '/api/genui/usage',
       '/api/genui/qr/mint',
       '/api/genui/qr/scan',
+      '/plugins/@changfenhuang/dsh-genui/visual',
     ])
 
     await first.dispose()
@@ -705,6 +707,7 @@ describe('genui:fence section', () => {
       '/api/genui/usage',
       '/api/genui/qr/mint',
       '/api/genui/qr/scan',
+      '/plugins/@changfenhuang/dsh-genui/visual',
     ])
     await second.dispose()
     expect(routes.size).toBe(0)
@@ -764,6 +767,8 @@ describe('genui:fence section', () => {
     expect(fence).toContain('dsh-ui')
     expect(fence).not.toContain('render_ui')
     expect(fence).not.toContain('validate_dsh_ui')
+    expect(fence).not.toContain('write_visual_file')
+    expect(fence).toContain('文件模式')
     expect(fence).not.toContain('validated_json')
     expect(reference).toContain('## 组件词汇')
     expect(reference).not.toContain('validate_dsh_ui')
@@ -805,6 +810,7 @@ describe('genui:fence section', () => {
     expect(fence).toContain('dsh-ui')
     expect(fence).not.toContain('render_ui')
     expect(fence).not.toContain('validate_dsh_ui')
+    expect(fence).not.toContain('write_visual_file')
     expect(fence).not.toContain('warning=block_markdown')
     expect(fence).not.toContain('validated_json')
     expect(reference).toContain('## 组件词汇')
@@ -831,13 +837,13 @@ describe('genui:fence section', () => {
     await genui.dispose()
   })
 
-  it('preserves render_ui and validate_dsh_ui guidance in PTC tools:sdk mode when tools:sdk section exposes them', async () => {
+  it('preserves model tool guidance in PTC tools:sdk mode when tools:sdk section exposes them', async () => {
     const ctx = new Context()
     await mountSystemPrompt(ctx)
     ctx.systemPrompt.section({
       name: 'tools:sdk',
       order: 100,
-      text: 'Available SDK tools: render_ui, validate_dsh_ui',
+      text: 'Available SDK tools: render_ui, validate_dsh_ui, write_visual_file',
     })
     const registered = new Map<string, { name: string }>()
     ctx.provide('tools', {
@@ -855,6 +861,7 @@ describe('genui:fence section', () => {
 
     expect(fence).toContain('Tool channel: render_ui')
     expect(fence).toContain('validate_dsh_ui')
+    expect(fence).toContain('write_visual_file')
     expect(renderGenuiPrompt(assembly).length).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
     await genui.dispose()
   })
@@ -910,7 +917,7 @@ describe('bundled skill caching and AST reference reuse', () => {
 
       for (let i = 0; i < 4; i++) {
         const assembly = await ctx.systemPrompt.assemble({})
-        expect(assembly.sections.find(section => section.name === 'genui:reference')?.text).toBe('')
+        expect(assembly.sections.find(section => section.name === 'genui:reference')).toBeUndefined()
         expect(assembly.sections.find(section => section.name === 'genui:fence')?.text).toContain('call the skill tool')
       }
     }
@@ -950,7 +957,7 @@ describe('bundled skill caching and AST reference reuse', () => {
     fromMarkdownSpy.mockImplementationOnce(() => { throw new Error('temporary parser failure') })
     const first = await ctx.systemPrompt.assemble({})
     expect(first.sections.find(s => s.name === 'genui:fence')?.text).toContain('call the skill tool')
-    expect(first.sections.find(s => s.name === 'genui:reference')?.text).toBe('')
+    expect(first.sections.find(s => s.name === 'genui:reference')).toBeUndefined()
     const next = await ctx.systemPrompt.assemble({})
     expect(next.sections.find(s => s.name === 'genui:reference')?.text).toContain('shownPeople')
   })

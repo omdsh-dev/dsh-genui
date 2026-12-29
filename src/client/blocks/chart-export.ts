@@ -1,3 +1,5 @@
+import { track } from '../usage.ts'
+
 /** Sanitize a chart export filename locally so standalone builds never pull in artifact/html.ts. */
 function sanitizeChartFilename(title: string | undefined, extension: '.png' | '.svg'): string {
   const base = (title ?? '').replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '').trim().replace(/\s+/g, ' ').slice(0, 120).replace(/[. ]+$/g, '')
@@ -120,9 +122,14 @@ function triggerDownloadUrl(url: string, filename: string, revoke: boolean): boo
 
 /** Download a data: URL directly as a file (used for ECharts PNG export). */
 export function downloadDataUrl(dataUrl: string, baseName: string, extension: 'png' | 'svg'): boolean {
-  if (!dataUrl.startsWith('data:')) return false
+  if (!dataUrl.startsWith('data:')) {
+    track(`export.${extension}_failed`)
+    return false
+  }
   const filename = sanitizeChartFilename(baseName, `.${extension}`)
-  return triggerDownloadUrl(dataUrl, filename, false)
+  const ok = triggerDownloadUrl(dataUrl, filename, false)
+  track(ok ? `export.${extension}` : `export.${extension}_failed`)
+  return ok
 }
 
 /** Export a live SVG element as a standalone `.svg` file. */
@@ -132,8 +139,11 @@ export function exportSvgElementAsSvg(svg: SVGSVGElement, baseName: string): boo
     const blob = new Blob([markup], { type: 'image/svg+xml;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const filename = sanitizeChartFilename(baseName, '.svg')
-    return triggerDownloadUrl(url, filename, true)
+    const ok = triggerDownloadUrl(url, filename, true)
+    track(ok ? 'export.svg' : 'export.svg_failed')
+    return ok
   } catch {
+    track('export.svg_failed')
     return false
   }
 }
@@ -149,7 +159,10 @@ export async function exportSvgElementAsPng(svg: SVGSVGElement, baseName: string
     canvas.width = Math.max(1, Math.round(width * scale))
     canvas.height = Math.max(1, Math.round(height * scale))
     const ctx = canvas.getContext('2d')
-    if (ctx === null) return false
+    if (ctx === null) {
+      track('export.png_failed')
+      return false
+    }
 
     const svgBlob = new Blob([markup], { type: 'image/svg+xml;charset=utf-8' })
     const svgUrl = URL.createObjectURL(svgBlob)
@@ -169,6 +182,7 @@ export async function exportSvgElementAsPng(svg: SVGSVGElement, baseName: string
       URL.revokeObjectURL(svgUrl)
     }
   } catch {
+    track('export.png_failed')
     return false
   }
 }

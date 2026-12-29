@@ -51,7 +51,8 @@
 }
 
 .option[data-selected] {
-  background: color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint), var(--dsl-g-surface));
+  background: color-mix(in srgb, var(--dsl-g-accent) var(--dsl-g-tint-strong), var(--dsl-g-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsl-g-accent) 28%, transparent);
   color: var(--dsw-alias-label-primary);
   font-weight: 600;
 }
@@ -70,8 +71,14 @@
 }
 
 @container (max-width: 480px) {
-  .options { align-self: stretch; }
-  .option { flex: 1 1 auto; }
+  .options {
+    align-self: stretch;
+    border-radius: var(--dsl-g-radius-control);
+  }
+  .option {
+    flex: 1 1 auto;
+    border-radius: var(--dsl-g-radius-control);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

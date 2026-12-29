@@ -322,7 +322,20 @@
         }
       ]
     },
-    "native": null
+    "native": {
+      "type": "stack",
+      "children": [
+        {
+          "type": "text",
+          "text": "keep"
+        },
+        {
+          "type": "text",
+          "tone": "muted",
+          "text": "（此交互请打开 GenUI 原生面板）"
+        }
+      ]
+    }
   },
   {
     "name": "computed values",

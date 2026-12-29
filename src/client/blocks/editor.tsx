@@ -21,23 +21,23 @@ export function EditorNode({ node, answers }: { node: GenuiEditor; answers?: Ans
     ? answers.fields[node.id] : undefined
   const initialDraft = useRef(draft)
   const registeredDefault = useRef<string | undefined>(undefined)
-  const value = initialDraft.current === undefined ? localValue : draft ?? localValue
+  const value = touched.current ? localValue : (draft ?? localValue)
 
   useEffect(() => () => {
     if (copyTimer.current !== null) window.clearTimeout(copyTimer.current)
   }, [])
 
   useEffect(() => {
-    if (initialDraft.current !== undefined || touched.current) return
+    if (initialDraft.current !== undefined || draft !== undefined || touched.current) return
     setLocalValue(node.value)
     if (node.value.trim() !== '') {
       registeredDefault.current = node.value
-      answers?.setField(node.id, node.value)
+      answers?.setField(node.id, node.value, { implicit: true })
     } else if (registeredDefault.current !== undefined) {
       registeredDefault.current = undefined
-      answers?.setField(node.id, '')
+      answers?.setField(node.id, '', { implicit: true })
     }
-  }, [answers?.setField, node.id, node.value])
+  }, [answers?.setField, node.id, node.value, draft])
 
   /** 更新当前文字，并通知区块状态保存草稿。 */
   const updateValue = (next: string): void => {

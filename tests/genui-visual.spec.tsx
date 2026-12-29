@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { GenuiBlock } from '../src/client/GenuiBlock.tsx'
+import { setGenuiBaseUrl } from '../src/client/base-url.ts'
 import { GenuiActionContext } from '../src/client/action-context.ts'
 import { GENUI_LIMITS } from '../src/client/genui-runtime/limits.ts'
 import { processGenuiSpec } from '../src/client/guard.ts'
@@ -15,6 +16,7 @@ import {
 } from '../src/client/blocks/visual-state.ts'
 import { createGenuiArtifact } from '../src/client/artifact/create.ts'
 import { createStandaloneHtmlDocument } from '../src/client/artifact/html.ts'
+import { VisualFileError } from '../src/client/visual-file.ts'
 import { extractSanitizedStateSummary } from '../src/client/state-summary.ts'
 import { artifactFromDocument, cspFromDocument, parseHtml } from './helpers/standalone.ts'
 import { MarkdownText } from './genui-markdown.tsx'
@@ -25,6 +27,7 @@ afterEach(() => {
   cleanup()
   localStorage.clear()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 const html = '<details><summary>Seat 12</summary><p>South gate</p></details>'
@@ -32,16 +35,24 @@ const spec = (source: string, title = 'Ticket'): GenuiSpec => ({ items: [{ type:
 const frameIn = (container: HTMLElement) => container.querySelector<HTMLIFrameElement>('[data-genui-visual] > iframe')!
 
 describe('freeform visual', () => {
-  it('never accepts an unsupported src in place of a renderable inline fragment', () => {
-    const src = '/example.html'
+  it('accepts same-origin relative src while rejecting external URLs and oversize inline html', () => {
     const sibling = { type: 'text', content: 'Before' }
-    for (const fields of [{ src }, { src, html: 'x'.repeat(GENUI_LIMITS.maxCode + 1) }]) {
-      const result = processGenuiSpec({ items: [sibling, { type: 'visual', ...fields }] })
-      expect(result.errors.some(message => message.includes('items[1].html'))).toBe(true)
+    // Cross-origin / protocol-relative / javascript URLs are still rejected.
+    for (const badSrc of ['https://evil.example/app.html', '//evil.example/app.html', 'javascript:alert(1)']) {
+      const result = processGenuiSpec({ items: [sibling, { type: 'visual', src: badSrc }] })
+      expect(result.errors.some(message => message.includes('items[1].src') || message.includes('items[1].html'))).toBe(true)
       expect(result.spec?.items).toEqual([sibling])
     }
-    const repaired = processGenuiSpec({ items: [{ type: 'visual', src, html }] })
-    expect(repaired.spec?.items).toEqual([{ type: 'visual', html }])
+    // Same-origin relative src (including long /api/file paths > 60 chars) is accepted without truncation.
+    const longSrc = '/api/file?path=reports/2026/quarter-three/deeply-nested/interactive-dashboard-v2.html'
+    expect(longSrc.length).toBeGreaterThan(60)
+    const okFile = processGenuiSpec({ items: [{ type: 'visual', src: longSrc }] })
+    expect(okFile.errors).toEqual([])
+    expect(okFile.spec?.items).toEqual([{ type: 'visual', src: longSrc }])
+    // Oversize inline html without valid src is rejected.
+    const oversize = processGenuiSpec({ items: [sibling, { type: 'visual', html: 'x'.repeat(GENUI_LIMITS.maxCode + 1) }] })
+    expect(oversize.errors.some(message => message.includes('items[1].html'))).toBe(true)
+    expect(oversize.spec?.items).toEqual([sibling])
   })
 
   it('keeps complete source verbatim, and diagnoses an invalid fragment without truncating executable text', () => {
@@ -171,13 +182,12 @@ describe('freeform visual', () => {
       }))
     }
 
-    // Valid saveState persists under id@fingerprint
+    // Valid saveState persists under id@fingerprint and flows into public state snapshots
+    // (when-hidden visuals remain excluded, and sensitive keys are scrubbed in state-summary).
     send('saveState', { zoom: 1.5, selected: ['a', 'b'] })
     const slot = visualStateSlot('board', html)
-    // Export, refine and continue use public snapshots. Only the local store
-    // should receive the visual's private data, even when it is visible.
     expect(snapshots.length).toBeGreaterThan(0)
-    expect(snapshots.every(snapshot => snapshot === undefined)).toBe(true)
+    expect(snapshots.at(-1)?.[slot]).toBe(JSON.stringify({ zoom: 1.5, selected: ['a', 'b'] }))
 
     // Over-deep state (> 4) is rejected
     send('saveState', { a: { b: { c: { d: { e: 1 } } } } })
@@ -356,15 +366,28 @@ describe('freeform visual', () => {
     expect(view.queryByRole('alert')).toBeNull()
   })
 
-  it('never copies local visual JSON into drafts, JSON, imported tools or standalone artifacts', () => {
-    const card: GenuiSpec = { items: [{ type: 'visual', id: 'one', html }] }
+  it('passes validated visualStates through drafts, JSON, and parsed artifacts while scrubbing sensitive keys and unmatched slots', () => {
+    const card: GenuiSpec = { items: [{ type: 'visual', id: 'one', title: 'Calc', html }] }
     const slot = visualStateSlot('one', html)
-    const state = { visualStates: { [slot]: '{"private":"mine"}' } }
-    expect(extractSanitizedStateSummary(card, state).count).toBe(0)
+    const state = { visualStates: { [slot]: '{"step":2,"apiKey":"secret-token","note":"ready"}' } }
+    const summary = extractSanitizedStateSummary(card, state)
+    expect(summary.count).toBeGreaterThan(0)
+    expect(summary.text).toContain('step')
+    expect(summary.text).toContain('ready')
+    expect(summary.text).not.toContain('secret-token')
+    expect(summary.text).not.toContain('apiKey')
+    // Unmatched visual spec without id does not expose unrelated visualStates in summary.
     expect(extractSanitizedStateSummary(spec('other'), state).count).toBe(0)
-    const artifact = createGenuiArtifact(card, state)
-    expect(artifact.state?.visualStates).toBeUndefined()
-    expect(parseGenuiArtifact({ ...artifact, state })?.state?.visualStates).toBeUndefined()
+    // Validated visualStates survive artifact creation and parsing; malformed/oversize entries are dropped.
+    const artifact = createGenuiArtifact(card, {
+      visualStates: {
+        [slot]: '{"step":2}',
+        'bad@slot': 'not-json',
+        'deep@slot': '{"a":{"b":{"c":{"d":{"e":1}}}}}',
+      },
+    })
+    expect(artifact.state?.visualStates).toEqual({ [slot]: '{"step":2}' })
+    expect(parseGenuiArtifact(artifact)?.state?.visualStates).toEqual({ [slot]: '{"step":2}' })
   })
 
   it.each(['not JSON', JSON.stringify({ note: '字'.repeat(6200) }), '{"a":{"b":{"c":{"d":{"e":1}}}}}'])(
@@ -442,5 +465,239 @@ describe('freeform visual', () => {
     }))
     act(() => { vi.advanceTimersByTime(VISUAL_LOAD_TIMEOUT_MS + 1000) })
     expect(view.queryByRole('alert')).toBeNull()
+  })
+
+  it('reloads a file under the committed gateway prefix and discards the old request', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response('<p>From gateway</p>'))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      setGenuiBaseUrl('https://example.test/ws-1')
+      const view = render(<GenuiBlock spec={{ items: [{ type: 'visual', file: 'poster.html' }] }} />)
+      const path = '/plugins/@changfenhuang/dsh-genui/visual/poster.html'
+      expect(fetchMock.mock.calls[0]?.[0]).toBe('https://example.test/ws-1' + path)
+      act(() => setGenuiBaseUrl('https://example.test/ws-2'))
+      expect(fetchMock.mock.calls[0]?.[1].signal?.aborted).toBe(true)
+      expect(fetchMock.mock.calls[1]?.[0]).toBe('https://example.test/ws-2' + path)
+      await waitFor(() => expect(frameIn(view.container).srcdoc).toContain('From gateway'))
+      view.unmount()
+    } finally {
+      act(() => setGenuiBaseUrl(''))
+    }
+  })
+
+  it('loads a file-backed visual from the plugin route into the sandboxed frame', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, text: async () => '<p>From file</p>' }) as Response)
+    vi.stubGlobal('fetch', fetchMock)
+    const view = render(<GenuiBlock spec={{ items: [{ type: 'visual', title: 'Poster', file: 'poster.html' }] }} />)
+    expect(view.getByRole('status').textContent).toMatch(/…|Loading/i)
+    const frame = await waitFor(() => {
+      const found = frameIn(view.container)
+      expect(found).toBeTruthy()
+      return found
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(String(fetchMock.mock.calls[0]![0])).toBe('/plugins/@changfenhuang/dsh-genui/visual/poster.html')
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).cache).toBe('no-store')
+    expect(frame.title).toBe('Poster')
+    const shell = parseHtml(frame.srcdoc)
+    const inner = shell.querySelector('iframe')!
+    expect(inner.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(parseHtml(inner.getAttribute('srcdoc')!).querySelector('p')?.textContent).toBe('From file')
+  })
+
+  it('shows the unified error notice for a missing visual file without mounting a frame', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, text: async () => '' }) as Response))
+    const view = render(<GenuiBlock spec={{ items: [{ type: 'visual', file: 'missing.html' }] }} />)
+    await waitFor(() => expect(view.getByRole('alert')).toBeTruthy())
+    const alert = view.getByRole('alert')
+    expect(alert.textContent).toContain('missing.html')
+    expect(alert.textContent).toContain('404')
+    expect(frameIn(view.container)).toBeNull()
+  })
+
+  it('shows the friendly offline notice for a file-backed visual when no host is available', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new VisualFileError(0, 'offline') }))
+    const view = render(<GenuiBlock spec={{ items: [{ type: 'visual', title: 'Poster', file: 'poster.html' }] }} />)
+    await waitFor(() => expect(view.getByRole('alert')).toBeTruthy())
+    const alert = view.getByRole('alert')
+    expect(alert.textContent).toMatch(/离线|standalone HTML/i)
+    expect(alert.textContent).not.toMatch(/HTTP 503/)
+    expect(alert.textContent).toContain('poster.html')
+  })
+
+  it('times out an unanswered file read with the shared timeout notice', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+    })))
+    const view = render(<GenuiBlock spec={{ items: [{ type: 'visual', file: 'slow.html' }] }} />)
+    await act(async () => { vi.advanceTimersByTime(VISUAL_LOAD_TIMEOUT_MS) })
+    await act(async () => { await Promise.resolve() })
+    expect(view.getByRole('alert').textContent).toMatch(/超时|too long/i)
+    expect(view.getByRole('alert').textContent).toContain('slow.html')
+    expect(frameIn(view.container)).toBeNull()
+  })
+
+  it('lets file-backed visuals grow past the inline 4096px ceiling up to 20000px', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, text: async () => '<p>Tall</p>' }) as Response))
+    const view = render(<GenuiBlock spec={{ items: [{ type: 'visual', file: 'tall.html' }] }} />)
+    const frame = await waitFor(() => {
+      const found = frameIn(view.container)
+      expect(found).toBeTruthy()
+      return found
+    })
+    function notify(type: string, value: unknown) {
+      fireEvent(window, new MessageEvent('message', { source: frame.contentWindow, origin: 'null', data: { bridge: VISUAL_BRIDGE, type, value } }))
+    }
+    notify('height', 6000)
+    expect(frame.style.height).toBe('6000px')
+    notify('height', 25000.2)
+    expect(frame.style.height).toBe(`${GENUI_LIMITS.maxVisualFileHeight}px`)
+
+    cleanup()
+    const inlineView = render(<GenuiBlock spec={spec(html)} />)
+    const inlineFrame = frameIn(inlineView.container)
+    fireEvent(window, new MessageEvent('message', { source: inlineFrame.contentWindow, origin: 'null', data: { bridge: VISUAL_BRIDGE, type: 'height', value: 5000 } }))
+    expect(inlineFrame.style.height).toBe('4096px')
+  })
+
+  it('saves and restores file-backed visual state under the file-version slot', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, text: async () => '<p>File board</p>' }) as Response))
+    const fileSpec: GenuiSpec = { items: [{ type: 'visual', id: 'board', title: 'Board', file: 'board-v1.html' }] }
+    const snapshots: Array<Record<string, string> | undefined> = []
+    const view = render(
+      <GenuiBlock
+        spec={fileSpec}
+        stateKey="file-visual-test-key"
+        onStateSnapshot={snapshot => snapshots.push(snapshot.visualStates)}
+      />,
+    )
+    const frame = await waitFor(() => {
+      const found = frameIn(view.container)
+      expect(found).toBeTruthy()
+      return found
+    })
+    fireEvent(window, new MessageEvent('message', {
+      source: frame.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'saveState', value: { zoom: 2, tab: 'flow' } },
+    }))
+    const slot = visualStateSlot('board', 'file:board-v1.html')
+    expect(snapshots.at(-1)?.[slot]).toBe(JSON.stringify({ zoom: 2, tab: 'flow' }))
+    view.unmount()
+    expect(loadBlockState('file-visual-test-key')?.visualStates?.[slot]).toBe(JSON.stringify({ zoom: 2, tab: 'flow' }))
+
+    // Reopening the same file reference restores state into the loaded frame.
+    const view2 = render(<GenuiBlock spec={fileSpec} stateKey="file-visual-test-key" />)
+    const frame2 = await waitFor(() => {
+      const found = frameIn(view2.container)
+      expect(found).toBeTruthy()
+      return found
+    })
+    const postSpy = vi.spyOn(frame2.contentWindow!, 'postMessage')
+    fireEvent(window, new MessageEvent('message', {
+      source: frame2.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'ready' },
+    }))
+    expect(postSpy).toHaveBeenCalledWith(
+      { bridge: VISUAL_BRIDGE, type: 'restoreState', value: { zoom: 2, tab: 'flow' } },
+      '*',
+    )
+    view2.unmount()
+
+    // A new file version is a new slot: stale state is NOT restored.
+    const nextSpec: GenuiSpec = { items: [{ type: 'visual', id: 'board', title: 'Board', file: 'board-v2.html' }] }
+    const view3 = render(<GenuiBlock spec={nextSpec} stateKey="file-visual-test-key" />)
+    const frame3 = await waitFor(() => {
+      const found = frameIn(view3.container)
+      expect(found).toBeTruthy()
+      return found
+    })
+    const postSpy3 = vi.spyOn(frame3.contentWindow!, 'postMessage')
+    fireEvent(window, new MessageEvent('message', {
+      source: frame3.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'ready' },
+    }))
+    expect(postSpy3.mock.calls.some(call => (call[0] as { type?: string })?.type === 'restoreState')).toBe(false)
+  })
+
+  it('binds a file-backed frame and pending action preview to the visual id', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, text: async () => '<p>File frame</p>' }) as Response))
+    const onAction = vi.fn()
+    const renderCard = (id: string) => (
+      <GenuiActionContext.Provider value={onAction}>
+        <GenuiBlock spec={{ items: [{ type: 'visual', file: 'poster.html', id, actions: ['apply'] }] }} />
+      </GenuiActionContext.Provider>
+    )
+    const view = render(renderCard('one'))
+    const first = await waitFor(() => {
+      const found = frameIn(view.container)
+      expect(found).toBeTruthy()
+      return found
+    })
+    fireEvent(window, new MessageEvent('message', {
+      source: first.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'emitAction', value: { action: 'apply', payload: { qty: 4 }, userActivated: true } },
+    }))
+    expect(view.container.querySelector('[data-genui-visual-request]')).toBeTruthy()
+    view.rerender(renderCard('two'))
+    expect(frameIn(view.container)).not.toBe(first)
+    expect(view.container.querySelector('[data-genui-visual-request]')).toBeNull()
+    expect(onAction).not.toHaveBeenCalled()
+  })
+
+  it('announces confirm/sent via permanent StatusAnnouncer, focuses cancel on open, and restores iframe focus on Escape', () => {
+    vi.useFakeTimers()
+    const sent: Array<[string, Record<string, unknown>]> = []
+    const visualSpec: GenuiSpec = {
+      items: [{ type: 'visual', id: 'v-a11y', title: 'Actionable', html, actions: ['apply'] }],
+    }
+    const view = render(
+      <GenuiActionContext.Provider value={(action, payload) => { sent.push([action, payload]); return true }}>
+        <GenuiBlock spec={visualSpec} />
+      </GenuiActionContext.Provider>,
+    )
+    const frame = frameIn(view.container)
+    fireEvent(window, new MessageEvent('message', {
+      source: frame.contentWindow,
+      origin: 'null',
+      data: { bridge: VISUAL_BRIDGE, type: 'ready' },
+    }))
+    // StatusAnnouncer is permanently mounted even before any action is emitted.
+    const statusRegion = view.getByRole('status')
+    expect(statusRegion.textContent).toBe('')
+
+    const emit = () => {
+      fireEvent(window, new MessageEvent('message', {
+        source: frame.contentWindow,
+        origin: 'null',
+        data: { bridge: VISUAL_BRIDGE, type: 'emitAction', value: { action: 'apply', payload: { ok: true }, userActivated: true } },
+      }))
+    }
+
+    emit()
+    const requestEl = view.container.querySelector<HTMLElement>('[data-genui-visual-request]')!
+    expect(requestEl).not.toBeNull()
+    const cancelBtn = view.getByRole('button', { name: /取消|Cancel/i })
+    expect(document.activeElement).toBe(cancelBtn)
+    expect(statusRegion.textContent).toContain('apply')
+
+    // Pressing Escape inside the confirmation bar cancels and returns focus to the iframe.
+    fireEvent.keyDown(requestEl, { key: 'Escape' })
+    expect(view.container.querySelector('[data-genui-visual-request]')).toBeNull()
+    expect(document.activeElement).toBe(frame)
+
+    // Trigger again after rate-limit interval and confirm send -> announces sent receipt via permanent StatusAnnouncer.
+    act(() => { vi.advanceTimersByTime(5000) })
+    emit()
+    const sendBtn = view.getByRole('button', { name: /发送|Send/i })
+    sendBtn.focus()
+    fireEvent.click(sendBtn)
+    expect(sent).toHaveLength(1)
+    expect(statusRegion.textContent).toMatch(/已发送|Sent|已触发|Triggered/i)
+    expect(document.activeElement).toBe(frame)
   })
 })

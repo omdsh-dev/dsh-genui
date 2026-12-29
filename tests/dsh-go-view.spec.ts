@@ -66,9 +66,8 @@ describe('dsh-go native projection', () => {
     { items: [{ type: 'echart', option: { series: [] } }] },
     { items: [{ type: 'chart', stacked: true, data: [{ label: 'A', value: 5 }] }] },
     { items: [{ type: 'chart', data: [{ label: 'A', value: 1 }, { label: 'A', value: 2 }] }] },
-    { items: [{ type: 'table', columns: ['A'], rows: [[1]], details: [[{ type: 'text', content: 'detail' }]] }] },
     { items: [{ type: 'text', content: 'Panel' }], panel: true },
-  ])('keeps unsupported cards on the full web path, with no partial native card: %j', value => {
+  ])('keeps empty-shell or panel cards on the full web path: %j', value => {
     expect(toDshGoView(value as GenuiSpec)).toBeNull()
   })
 
@@ -93,5 +92,40 @@ describe('dsh-go native projection', () => {
     for (const value of [null, {}, { items: [null] }, { items: [{ type: 'row' }] }]) {
       expect(toDshGoView(value as GenuiSpec)).toBeNull()
     }
+  })
+
+  it('preserves supported siblings alongside unmapped nodes on tool surface with non-blocking degradation', () => {
+    const mixed: GenuiSpec = {
+      title: 'Dashboard',
+      items: [
+        { type: 'stat', label: 'RPS', value: '1,200' },
+        { type: 'stat', label: 'P99', value: '42ms' },
+        { type: 'stat', label: 'Errors', value: '0.1%' },
+        { type: 'echart', title: 'Latency Trend', preset: 'line', data: [{ label: '10:00', value: 40 }] },
+      ],
+    }
+    const view = toDshGoView(mixed)
+    expect(view).not.toBeNull()
+    const serialized = JSON.stringify(view)
+    expect(serialized).toContain('"label":"RPS"')
+    expect(serialized).toContain('"label":"P99"')
+    expect(serialized).toContain('"label":"Errors"')
+    expect(serialized).toContain('Latency Trend')
+    expect(serialized).toContain('网页版')
+  })
+
+  it('returns null and counts native.tool_null for empty-shell tool cards containing only degraded nodes', async () => {
+    const counts: string[] = []
+    const tool = createRenderUiTool(metric => counts.push(metric))
+    const emptyShell: GenuiSpec = {
+      items: [
+        { type: 'echart', title: 'Only Chart', option: { series: [] } },
+        { type: 'button', label: 'Run', action: 'run' },
+      ],
+    }
+    expect(toDshGoView(emptyShell)).toBeNull()
+    await tool.execute({ spec: emptyShell })
+    expect(counts).toContain('native.degraded')
+    expect(counts).toContain('native.tool_null')
   })
 })

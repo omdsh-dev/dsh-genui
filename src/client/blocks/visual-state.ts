@@ -1,4 +1,5 @@
 import { fingerprint } from '../interaction-store.ts'
+import type { GenuiVisual } from '../spec.ts'
 
 export const VISUAL_MAX_STATE_BYTES = 16 * 1024
 export const VISUAL_MAX_STATE_DEPTH = 4
@@ -6,9 +7,30 @@ export const VISUAL_MAX_ACTION_PAYLOAD_BYTES = 4 * 1024
 export const VISUAL_ACTION_MIN_INTERVAL_MS = 1500
 export const VISUAL_ACTION_MAX_PER_MINUTE = 10
 
-/** Stable state slot for a visual node: changing html starts from a clean slate. */
-export function visualStateSlot(id: string, html: string): string {
-  return `${id}@${fingerprint(html)}`
+/** Stable state slot for a visual node: explicit `stateId` uses `id@stable`, otherwise `id@fingerprint(source)`. */
+export function visualStateSlot(id: string, source: string, stable = false): string {
+  return stable ? `${id}@stable` : `${id}@${fingerprint(source)}`
+}
+
+/** Resolve saved visual state, falling back from `id@stable` to `id@fingerprint(source)` for cross-version continuity. */
+export function resolveVisualState(
+  visualStates: Readonly<Record<string, string>> | undefined,
+  id: string,
+  source: string,
+  stable = false,
+): string | undefined {
+  if (visualStates === undefined) return undefined
+  if (stable) {
+    const stableKey = visualStateSlot(id, source, true)
+    if (Object.hasOwn(visualStates, stableKey)) return visualStates[stableKey]
+  }
+  const fpKey = visualStateSlot(id, source, false)
+  return Object.hasOwn(visualStates, fpKey) ? visualStates[fpKey] : undefined
+}
+
+// Use the immutable file reference before fetching so hydration and export agree.
+export function visualSource(node: GenuiVisual): string {
+  return typeof node.file === 'string' ? `file:${node.file}` : node.html ?? node.src ?? ''
 }
 
 function utf8ByteLength(text: string): number {

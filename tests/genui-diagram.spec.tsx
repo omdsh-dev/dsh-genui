@@ -34,6 +34,8 @@ describe('DiagramNode', () => {
     const preview = dialog.querySelector('svg[role="img"]')!
     expect(preview.textContent).toContain('Postgres')
     expect(preview.querySelector('[role="button"], [tabindex]')).toBeNull()
+    expect(preview.querySelector('[data-diagram-hit-target]')).toBeNull()
+    expect(container.querySelectorAll('svg[role="group"] [data-diagram-hit-target]')).toHaveLength(2)
     const ids = Array.from(document.querySelectorAll('svg [id]'), el => el.id)
     expect(new Set(ids).size).toBe(ids.length)
     expect(screen.getByRole('button', { name: t('block.chartExportPng') })).toBeTruthy()
@@ -41,6 +43,7 @@ describe('DiagramNode', () => {
     fireEvent.click(preview.querySelector('text')!)
     fireEvent.click(screen.getByRole('button', { name: t('block.mermaidClose') }))
     expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: t('block.chartZoomOpen') }))
     expect(container.contains(db)).toBe(true)
     expect(db.getAttribute('aria-pressed')).toBe('true')
   })

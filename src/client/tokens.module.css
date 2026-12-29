@@ -63,7 +63,7 @@
   --dsl-g-border-strong: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.12));
   --dsl-g-border-surface: color-mix(in srgb, var(--dsw-alias-label-primary, #0f1115) 12%, transparent);
   /* Interactive form control boundary: >= 3:1 against adjacent surface (WCAG 2.2 SC 1.4.11). */
-  --dsl-g-border-control: var(--dsw-alias-border-control, color-mix(in srgb, var(--dsw-alias-label-primary, #0f1115) 46%, transparent));
+  --dsl-g-border-control: var(--dsw-alias-border-control, color-mix(in srgb, var(--dsw-alias-label-primary, #0f1115) 45%, transparent));
 
   --dsl-g-tint: 12%;
   --dsl-g-tint-quiet: 8%;
@@ -100,7 +100,7 @@ body[data-ds-dark-theme] {
     var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, var(--dsw-alias-markdown-code-block, transparent)))));
   --dsl-g-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24);
   --dsl-g-shadow-overlay: var(--dsl-g-shadow-card), 0 8px 24px rgba(0, 0, 0, 0.18);
-  --dsl-g-border-control: var(--dsw-alias-border-control, color-mix(in srgb, var(--dsw-alias-label-primary, #f9fafb) 42%, transparent));
+  --dsl-g-border-control: var(--dsw-alias-border-control, color-mix(in srgb, var(--dsw-alias-label-primary, #f9fafb) 38%, transparent));
   --dsl-g-tint: 18%;
   --dsl-g-tint-quiet: 12%;
   --dsl-g-blocks-tint: 28%;

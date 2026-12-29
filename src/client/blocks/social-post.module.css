@@ -11,9 +11,19 @@
   min-width: 0;
   color: var(--social-text);
   background: var(--social-surface);
-  border: 1px solid var(--social-border);
+  border: 1px solid var(--dsl-g-border-surface, var(--social-border));
+  box-shadow: var(--dsl-g-shadow-card);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   text-align: left;
+}
+
+:global([data-genui-card]) .social {
+  border: 0;
+  border-top: 1px solid var(--social-border);
+  border-bottom: 1px solid var(--social-border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 body[data-ds-dark-theme] .social {

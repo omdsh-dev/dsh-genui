@@ -25,14 +25,23 @@ export function TabStrip({ uid, list, active, onSelect, label }: {
 }) {
   const t = useT()
   const strip = useRef<HTMLDivElement>(null)
+  const prevBtnRef = useRef<HTMLButtonElement>(null)
+  const nextBtnRef = useRef<HTMLButtonElement>(null)
   // Zero keeps natural widths. Only page when the entire row won't fit.
   const [perView, setPerView] = useState(0)
   const [edges, setEdges] = useState({ start: true, end: true })
+  const focusActiveTab = useCallback(() => {
+    strip.current?.querySelector<HTMLButtonElement>('[role="tab"][tabindex="0"]')?.focus({ preventScroll: true })
+  }, [])
   const updateEdges = useCallback((el: HTMLDivElement) => {
     const start = el.scrollLeft <= 1
     const end = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1
+    const activeEl = document.activeElement
+    if ((start && activeEl === prevBtnRef.current) || (end && activeEl === nextBtnRef.current)) {
+      focusActiveTab()
+    }
     setEdges(prev => prev.start === start && prev.end === end ? prev : { start, end })
-  }, [])
+  }, [focusActiveTab])
   const roving = useRovingTabIndex({
     count: list.length,
     activeIndex: active,
@@ -52,6 +61,9 @@ export function TabStrip({ uid, list, active, onSelect, label }: {
       const widths = labels.map(label => Math.max(32, label.scrollWidth + padding * 2))
       const total = widths.reduce((sum, w) => sum + w + 2, -2)
       const fits = total <= shell.clientWidth || widths.length === 1
+      if (fits && (document.activeElement === prevBtnRef.current || document.activeElement === nextBtnRef.current)) {
+        focusActiveTab()
+      }
       setPerView(fits ? 0 : Math.max(1, Math.floor((shell.clientWidth - 56) / Math.max(...widths))))
       revealTab(el, safeActive)
       updateEdges(el)
@@ -62,9 +74,9 @@ export function TabStrip({ uid, list, active, onSelect, label }: {
     observer.observe(shell)
     labels.forEach(label => observer.observe(label))
     return () => observer.disconnect()
-  }, [safeActive, perView, list, updateEdges])
+  }, [safeActive, perView, list, updateEdges, focusActiveTab])
   const arrow = (back: boolean) => perView > 0 && (
-    <button type="button" className={css.tabScrollBtn}
+    <button ref={back ? prevBtnRef : nextBtnRef} type="button" className={css.tabScrollBtn}
       aria-label={t(back ? 'block.tabs.previous' : 'block.tabs.next')}
       disabled={back ? edges.start : edges.end}
       onClick={() => {

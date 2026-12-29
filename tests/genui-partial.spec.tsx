@@ -334,9 +334,16 @@ describe('controlled progressive bare single-component roots & truncation flag',
   })
 
   it('marks FenceResolution.truncated true on settled truncation and false on valid or tier-1 repaired JSON', () => {
+    // 新规则：稳定态多组件围栏中第 2 项文本截断且可由 Tier-2 completeFenceJson 补全时，
+    // 优先采纳完整修复结果（恢复为 2 项）并保持 truncated: true，不再早退丢弃后续组件。
     const truncated = resolveFence('{"items":[{"type":"text","content":"前序完整"},{"type":"text","content":"中途断开', { settled: true })
-    expect(truncated.spec?.items).toHaveLength(1)
+    expect(truncated.spec?.items).toHaveLength(2)
     expect(truncated.truncated).toBe(true)
+
+    // 不可由 Tier-2 补全的截断（例如冒号后无值）安全回退至前序闭合前缀并保持 truncated: true。
+    const unrecoverable = resolveFence('{"items":[{"type":"text","content":"前序完整"},{"type":"text","content":', { settled: true })
+    expect(unrecoverable.spec?.items).toHaveLength(1)
+    expect(unrecoverable.truncated).toBe(true)
 
     const valid = resolveFence('{"items":[{"type":"text","content":"完整"}]}', { settled: true })
     expect(valid.spec?.items).toHaveLength(1)

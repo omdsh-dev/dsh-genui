@@ -22,6 +22,7 @@ interface RenderJob {
   code: string
   signal: AbortSignal | undefined
   target: HTMLElement | undefined
+  bypassCooldown: boolean | undefined
   resolve: (svg: string) => void
   reject: (error: unknown) => void
   abort: () => void
@@ -110,7 +111,10 @@ function pump(): void {
       let deferred = false
       try {
         job.signal?.throwIfAborted()
-        const api = await awaitWithAbort(loadGenuiAsset<MermaidAssetApi>('mermaid'), job.signal)
+        const api = await awaitWithAbort(
+          loadGenuiAsset<MermaidAssetApi>('mermaid', job.bypassCooldown ? { bypassCooldown: true } : undefined),
+          job.signal,
+        )
         job.signal?.throwIfAborted()
         // Loading the engine may outlive a scroll or visibility change.
         if (document.hidden || (!forcedByCap && performance.now() < scrollUntil)) {
@@ -141,11 +145,14 @@ function pump(): void {
  *   fails, or the output fails the sanitization check.
  */
 // Queue one diagram; cancellation discards stale source before engine work.
-export function renderMermaid(code: string, options: { signal?: AbortSignal; target?: HTMLElement } = {}): Promise<string> {
+export function renderMermaid(
+  code: string,
+  options: { signal?: AbortSignal; target?: HTMLElement; bypassCooldown?: boolean } = {},
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const signal = options.signal
     if (signal?.aborted) { reject(signal.reason); return }
-    const job: RenderJob = { code, signal, target: options.target, resolve, reject, abort: () => {
+    const job: RenderJob = { code, signal, target: options.target, bypassCooldown: options.bypassCooldown, resolve, reject, abort: () => {
       const index = jobs.indexOf(job)
       if (index !== -1) jobs.splice(index, 1)
       reject(signal?.reason)

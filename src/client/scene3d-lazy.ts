@@ -28,8 +28,11 @@ interface ThreeAssetApi {
 export async function mountScene(
   container: HTMLElement,
   scene: GenuiScene3D,
-  options?: Scene3DMountOptions,
+  options?: Scene3DMountOptions & { bypassCooldown?: boolean },
 ): Promise<Scene3DHandle> {
-  const api = await loadGenuiAsset<ThreeAssetApi>('three')
+  const api = await loadGenuiAsset<ThreeAssetApi>(
+    'three',
+    options?.bypassCooldown ? { bypassCooldown: true } : undefined,
+  )
   return api.mountScene(container, scene, options)
 }

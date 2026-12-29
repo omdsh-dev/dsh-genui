@@ -762,7 +762,7 @@ export function diagnosePanelBudget(sessionId: string, sourceId: string): void {
  * state + barrier. */
 export function clearSessionPanel(sessionId: string): void {
   const had = sessions.delete(sessionId)
-  const hadToken = expandTokens.delete(sessionId)
+  const hadToken = expandRequests.delete(sessionId)
   const hadNotice = panelNotices.delete(sessionId)
   const prefix = `${sessionId}\u0000`
   for (const key of diagnosedOverflow) {
@@ -825,25 +825,52 @@ function exceedsPanelBudget(spec: GenuiSpec): boolean {
 
 /* ---------------- expand requests ---------------- */
 
+export interface PanelExpandRequest {
+  readonly token: number
+  readonly drawer?: 'templates' | 'tools'
+  readonly query?: string
+}
+
 /**
- * Per-session expand tokens: a monotone counter bumped by every explicit
- * expand request (the /panel slash command). The dock compares the token
- * against its own last-seen value so a fresh request expands the panel even
- * when the user collapsed it manually in between.
+ * Per-session expand requests: a monotone token bumped by every explicit
+ * expand request (the /panel slash command), optionally carrying a target
+ * drawer tab and pre-filled search query.
  */
-const expandTokens = new Map<string, number>()
+const expandRequests = new Map<string, PanelExpandRequest>()
+const EMPTY_EXPAND_REQUEST: PanelExpandRequest = { token: 0 }
 
 const expandListeners = new Set<() => void>()
 
 /** Request the panel dock to expand for a session (e.g. the /panel command). */
 export function requestPanelExpand(sessionId: string): void {
-  expandTokens.set(sessionId, (expandTokens.get(sessionId) ?? 0) + 1)
+  const prev = expandRequests.get(sessionId)?.token ?? 0
+  expandRequests.set(sessionId, { token: prev + 1 })
   for (const fn of expandListeners) fn()
+}
+
+/** Request the panel dock to expand directly to a drawer tab (optionally with a search query). */
+export function requestPanelDrawer(
+  sessionId: string,
+  drawer: 'templates' | 'tools',
+  query?: string,
+): void {
+  const prev = expandRequests.get(sessionId)?.token ?? 0
+  expandRequests.set(sessionId, {
+    token: prev + 1,
+    drawer,
+    ...(query !== undefined ? { query } : {}),
+  })
+  for (const fn of expandListeners) fn()
+}
+
+/** Current expand request for a session (useSyncExternalStore getSnapshot). */
+export function getPanelExpandRequest(sessionId: string): PanelExpandRequest {
+  return expandRequests.get(sessionId) ?? EMPTY_EXPAND_REQUEST
 }
 
 /** Current expand token for a session (useSyncExternalStore getSnapshot). */
 export function getPanelExpandToken(sessionId: string): number {
-  return expandTokens.get(sessionId) ?? 0
+  return expandRequests.get(sessionId)?.token ?? 0
 }
 
 /** Subscribe to expand requests. Returns the disposer. */

@@ -277,6 +277,19 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
   function selectNode(id: string): void {
     setLocalSelection({ scope: node.id, id })
     if (node.id !== undefined) answers?.setField(node.id, id)
+    if (answers?.setViewFocus !== undefined) {
+      if (id === '') {
+        answers.setViewFocus(null)
+      } else {
+        const picked = selectableNodes.find(item => item.id === id)
+        answers.setViewFocus({
+          ...(node.id !== undefined ? { nodeId: node.id } : {}),
+          nodeType: 'diagram',
+          label: picked?.label ?? id,
+          ...(picked?.label && picked.label !== id ? { value: id } : {}),
+        })
+      }
+    }
   }
 
   /** 使用原生按钮的键盘操作激活节点。 */
@@ -360,6 +373,31 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
               l.box, l.node.label, l.node.sub, effectiveType, l.node.tag, selected === l.node.id, palette, nodeDescId,
             )
             if (preview) return <g key={l.node.id}>{content}</g>
+            // 390px 窄屏（扣除气泡与卡片内边距后约 300–326px）按 viewBox 等比缩放时，节点可见矩形高度可能低于 24px。
+            // 插入不改变外观的透明命中矩形并限制在相邻节点间隙一半以内，避免误触重叠。
+            const targetHitH = Math.max(l.box.h, Math.ceil(24 * Math.max(1, layout.width / 300)))
+            let maxPadTop = Math.max(0, l.box.y)
+            let maxPadBottom = Math.max(0, canvasH - (l.box.y + l.box.h))
+            for (const other of nodes) {
+              if (other === l) continue
+              if (other.box.x < l.box.x + l.box.w && other.box.x + other.box.w > l.box.x) {
+                if (other.box.y + other.box.h <= l.box.y) {
+                  maxPadTop = Math.min(maxPadTop, Math.floor((l.box.y - (other.box.y + other.box.h)) / 2))
+                } else if (other.box.y >= l.box.y + l.box.h) {
+                  maxPadBottom = Math.min(maxPadBottom, Math.floor((other.box.y - (l.box.y + l.box.h)) / 2))
+                }
+              }
+            }
+            const extraNeeded = Math.max(0, targetHitH - l.box.h)
+            let padTop = Math.min(extraNeeded / 2, maxPadTop)
+            let padBottom = Math.min(extraNeeded / 2, maxPadBottom)
+            const remaining = extraNeeded - padTop - padBottom
+            if (remaining > 0) {
+              const addBottom = Math.min(remaining, maxPadBottom - padBottom)
+              padBottom += addBottom
+              const addTop = Math.min(remaining - addBottom, maxPadTop - padTop)
+              padTop += addTop
+            }
             return (
               <g
                 key={l.node.id}
@@ -372,6 +410,16 @@ export function DiagramNode({ node, answers }: { node: GenuiDiagram; answers?: A
                 onClick={() => selectNode(l.node.id)}
                 onKeyDown={event => handleNodeKeyDown(event, l.node.id)}
               >
+                <rect
+                  x={l.box.x}
+                  y={l.box.y - padTop}
+                  width={l.box.w}
+                  height={l.box.h + padTop + padBottom}
+                  fill="transparent"
+                  stroke="none"
+                  pointerEvents="all"
+                  data-diagram-hit-target=""
+                />
                 {content}
               </g>
             )

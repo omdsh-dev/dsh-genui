@@ -1,0 +1,34 @@
+/* 独立页面适配器按钮样式：显式声明前景、透明背景、边框与焦点环，避免浏览器默认灰底在暗色模式下出现黑字灰底低对比度。 */
+.actionBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--dsl-g-border-control, var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.35)));
+  border-radius: var(--dsl-g-radius-sm, 6px);
+  background: transparent;
+  color: var(--dsw-alias-label-primary, inherit);
+  font-family: inherit;
+  font-size: var(--dsl-g-font-data, 12px);
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background var(--dsl-g-dur-fast, 120ms) ease, border-color var(--dsl-g-dur-fast, 120ms) ease;
+}
+
+.actionBtn:hover {
+  background: var(--dsl-g-hover, rgba(128, 128, 128, 0.1));
+  border-color: var(--dsl-g-accent, var(--dsw-alias-state-business-primary, #4f8ef7));
+}
+
+.actionBtn:focus-visible {
+  outline: 2px solid var(--dsl-g-ring, var(--dsl-g-accent, var(--dsw-alias-state-business-primary, #4f8ef7)));
+  outline-offset: var(--dsl-g-ring-offset, 2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .actionBtn {
+    transition: none;
+  }
+}

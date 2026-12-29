@@ -9,8 +9,8 @@
  * curve in place. The plot itself supports drag-to-pan and wheel-to-zoom.
  */
 import { renderInline } from './inline.ts'
-import { memo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { compileMathExprProgram, sampleExpr } from './safe-math.ts'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { compileMathExprProgram, sampleExpr, sampleProgram, type SafeMathProgram } from './safe-math.ts'
 import './tokens.module.css'
 import css from './PlotBlock.module.css'
 import { useT } from './i18n/index.ts'
@@ -73,15 +73,46 @@ export interface PlotBlockProps {
   yMax?: number | undefined
   /** Chart title. */
   title?: string | undefined
+  /** Persisted parameter overrides keyed by `${seriesIndex}:${paramName}` (from answers.fields). */
+  persistedParams?: Readonly<Record<string, number>> | undefined
+  /** Callback when the user drags a parameter slider. */
+  onParamChange?: ((seriesIndex: number, paramName: string, value: number) => void) | undefined
+  /** Callback when an external `$computed` update invalidates a persisted override. */
+  onParamClear?: ((seriesIndex: number, paramName: string) => void) | undefined
+  /** Callback when the user clicks Reset to clear persisted overrides. */
+  onParamsReset?: (() => void) | undefined
 }
 
-const WIDTH = 480
+const DEFAULT_WIDTH = 480
 const HEIGHT = 220
-const PAD_L = 34
+const PAD_L_MIN = 34
 const PAD_R = 10
 const PAD_T = 14
 const PAD_B = 24
 const SAMPLES = 240
+
+/** Measured plot width in CSS pixels (1 SVG unit = 1px) so axis labels keep
+ *  their true pixel size at every container width, matching LineChartNode. */
+function useMeasuredWidth(defaultWidth = DEFAULT_WIDTH): [RefObject<HTMLDivElement>, number] {
+  const ref = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(defaultWidth)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (el === null) return
+    const measure = (): void => {
+      const cs = getComputedStyle(el)
+      const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0)
+      const next = Math.round(el.clientWidth - padX)
+      if (next > 0) setWidth(next)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  return [ref, width]
+}
 
 /** Auto-fit y-range from finite samples with a small margin. */
 function fitY(points: ReadonlyArray<readonly [number, number]>): [number, number] {
@@ -172,6 +203,7 @@ function computeDefaultView(
 /** Render one plot: grid, axes, one polyline per series, legend, sliders. */
 export const PlotBlock = memo(function PlotBlock({
   series, xMin: propXMin = -5, xMax: propXMax = 5, yMin, yMax, title,
+  persistedParams, onParamChange, onParamClear, onParamsReset,
 }: PlotBlockProps) {
   const t = useT()
   // Pan/zoom view state: x range plus a LOCKED y range. The y range is fit
@@ -210,14 +242,18 @@ export const PlotBlock = memo(function PlotBlock({
   // Parameter values keyed by series index + param name; slider drag updates.
   // Deliberately starts EMPTY: the initializer must never read series props
   // (a parent re-mount can rebuild them mid-interaction), so every value
-  // falls back to the param's declared default at render time. This makes
-  // remounts during slider drags crash-proof.
-  const [params, setParams] = useState<Record<string, number>>(() => ({}))
+  // falls back to persistedParams (if wired) or the param's declared default
+  // at render time. This makes remounts during slider drags crash-proof.
+  const [localParams, setParams] = useState<Record<string, number>>(() => ({}))
+  const params: Readonly<Record<string, number>> = persistedParams !== undefined
+    ? { ...persistedParams, ...localParams }
+    : localParams
   const [hoverX, setHoverX] = useState<number | null>(null)
 
   // Sync external parameter updates (e.g. from `$computed` bindings): when a
-  // prop param's value changes, drop any stale local slider override for that
-  // key so the curve and slider immediately reflect the new computed value.
+  // prop param's value changes, drop any stale local and persisted slider
+  // override for that key so the curve and slider immediately reflect the new
+  // computed value.
   const prevPropParamsRef = useRef<Record<string, number>>({})
   const propParamSignature = series
     .flatMap((s, si) => (s.params ?? []).map(p => (p !== null && p !== undefined ? `${si}:${p.name}=${p.value}` : '')))
@@ -225,14 +261,14 @@ export const PlotBlock = memo(function PlotBlock({
   useEffect(() => {
     const prev = prevPropParamsRef.current
     const next: Record<string, number> = {}
-    const changedKeys: string[] = []
+    const changedKeys: Array<{ key: string; si: number; name: string }> = []
     for (const [si, s] of series.entries()) {
       for (const p of s.params ?? []) {
         if (p === null || p === undefined) continue
         const key = `${si}:${p.name}`
         next[key] = p.value
         if (Object.hasOwn(prev, key) && prev[key] !== p.value) {
-          changedKeys.push(key)
+          changedKeys.push({ key, si, name: p.name })
         }
       }
     }
@@ -241,7 +277,7 @@ export const PlotBlock = memo(function PlotBlock({
       setParams(current => {
         let mutated = false
         const updated = { ...current }
-        for (const key of changedKeys) {
+        for (const { key } of changedKeys) {
           if (Object.hasOwn(updated, key)) {
             delete updated[key]
             mutated = true
@@ -249,8 +285,13 @@ export const PlotBlock = memo(function PlotBlock({
         }
         return mutated ? updated : current
       })
+      if (onParamClear !== undefined) {
+        for (const { si, name } of changedKeys) {
+          onParamClear(si, name)
+        }
+      }
     }
-  }, [propParamSignature, series])
+  }, [propParamSignature, series, onParamClear])
 
   // Animation: pick the first parameter that declares animateTo. A play/pause
   // button drives it from its current value to animateTo over durationMs
@@ -310,45 +351,85 @@ export const PlotBlock = memo(function PlotBlock({
     animParam?.param.loop,
   ])
 
+  const [plotBoxRef, measuredWidth] = useMeasuredWidth(DEFAULT_WIDTH)
+  const width = Math.max(measuredWidth, 220)
   const xMin = view.xMin
   const xMax = view.xMax
   const lo = view.yMin
   const hi = view.yMax
-  const plotW = WIDTH - PAD_L - PAD_R
+  const yTicks = useMemo(() => niceTicks(lo, hi), [lo, hi])
+  const maxYTickChars = yTicks.reduce((max, tick) => Math.max(max, formatTick(tick).length), 0)
+  const padL = Math.max(PAD_L_MIN, Math.ceil(maxYTickChars * 7.5) + 12)
+  const plotW = Math.max(1, width - padL - PAD_R)
   const plotH = HEIGHT - PAD_T - PAD_B
-  const fromX = (px: number): number => xMin + ((px - PAD_L) / plotW) * (xMax - xMin)
-  const toX = (x: number): number => PAD_L + ((x - xMin) / (xMax - xMin)) * plotW
-  const toY = (y: number): number => PAD_T + (1 - (y - lo) / (hi - lo)) * plotH
+  const fromX = useCallback((px: number): number => xMin + ((px - padL) / plotW) * (xMax - xMin), [xMin, xMax, padL, plotW])
+  const toX = useCallback((x: number): number => padL + ((x - xMin) / (xMax - xMin)) * plotW, [xMin, xMax, padL, plotW])
+  const toY = useCallback((y: number): number => PAD_T + (1 - (y - lo) / (hi - lo)) * plotH, [lo, hi, plotH])
+
+  // Cache compiled SafeMathPrograms keyed by each series expression and its
+  // declared parameter names so hover/slider/animation frames never re-parse.
+  const compileSignature = series
+    .map(s => {
+      const names = (s.params ?? [])
+        .filter((param): param is PlotSeriesParam => param !== null && param !== undefined && param.name !== '')
+        .map(param => param.name)
+      return `${s.expr}\0${names.join('\u0001')}`
+    })
+    .join('\u0002')
+
+  const compiledPrograms = useMemo<Array<SafeMathProgram | null>>(() => {
+    return series.map(s => {
+      const declaredVars: Record<string, number> = {}
+      for (const param of s.params ?? []) {
+        if (param === null || param === undefined || param.name === '') continue
+        declaredVars[param.name] = 0
+      }
+      return compileMathExprProgram(s.expr, { vars: declaredVars })
+    })
+    // Intentionally keyed on compileSignature so prop param value changes
+    // (e.g. $computed updates) reuse the already-compiled programs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compileSignature])
 
   // Sample with current parameter values, then convert to screen coordinates
-  // in one pass against the LOCKED y range — the `points` string changes with
-  // the parameters, so the curve's shape visibly responds to the slider.
-  const sampled = series.map((s, si) => {
-    const p: Record<string, number> = {}
-    for (const param of s.params ?? []) {
-      if (param === null || param === undefined) continue
-      p[param.name] = params[`${si}:${param.name}`] ?? param.value
-    }
-    const pts = sampleExpr(s.expr, xMin, xMax, SAMPLES, p)
-    return {
-      series: s,
-      paramValues: p,
-      points: pts.map(([x, y]) => `${toX(x).toFixed(2)},${toY(y).toFixed(2)}`).join(' '),
-    }
-  })
+  // in one pass against the LOCKED y range — decoupled from hoverX and
+  // animProgress so pointer hover never re-samples or rebuilds SVG points.
+  const sampled = useMemo(() => {
+    return series.map((s, si) => {
+      const p: Record<string, number> = {}
+      for (const param of s.params ?? []) {
+        if (param === null || param === undefined) continue
+        p[param.name] = params[`${si}:${param.name}`] ?? param.value
+      }
+      const program = compiledPrograms[si] ?? null
+      const pts = sampleProgram(program, xMin, xMax, SAMPLES, p)
+      return {
+        series: s,
+        program,
+        paramValues: p,
+        points: pts.map(([x, y]) => `${toX(x).toFixed(2)},${toY(y).toFixed(2)}`).join(' '),
+      }
+    })
+  }, [compiledPrograms, series, xMin, xMax, lo, hi, params, toX, toY])
 
-  const xTicks = niceTicks(xMin, xMax)
-  const yTicks = niceTicks(lo, hi)
+  const xTickCount = Math.max(3, Math.min(5, Math.floor(plotW / 64)))
+  const xTicks = useMemo(() => niceTicks(xMin, xMax, xTickCount), [xMin, xMax, xTickCount])
   const hasData = sampled.some(p => p.points.length > 1)
   const hasValidRange = Number.isFinite(xMin) && Number.isFinite(xMax) && xMax > xMin && Number.isFinite(hi) && Number.isFinite(lo) && hi > lo
 
-  const hoverReadout = (() => {
+  const hoverReadout = useMemo(() => {
     if (hoverX === null || !hasData || !hasValidRange || !Number.isFinite(hoverX)) return null
     const cx = toX(hoverX)
-    if (cx < PAD_L - 0.5 || cx > WIDTH - PAD_R + 0.5) return null
-    const values = sampled.map(({ series: s, paramValues }, i) => {
-      const compiled = compileMathExprProgram(s.expr, { vars: paramValues })
-      const y = compiled === null ? NaN : compiled.evaluateWithVars(paramValues, hoverX)
+    if (cx < padL - 0.5 || cx > width - PAD_R + 0.5) return null
+    const values = sampled.map(({ series: s, program, paramValues }, i) => {
+      let paramsFinite = true
+      for (const key in paramValues) {
+        if (Object.hasOwn(paramValues, key) && !Number.isFinite(paramValues[key]!)) {
+          paramsFinite = false
+          break
+        }
+      }
+      const y = program === null || !paramsFinite ? NaN : program.evaluateWithVars(paramValues, hoverX)
       const color = seriesColor(i, sampled.length, s.color) ?? 'var(--dsw-alias-state-business-primary, #4f8ef7)'
       const finite = Number.isFinite(y)
       const cy = finite ? toY(y) : NaN
@@ -356,7 +437,7 @@ export const PlotBlock = memo(function PlotBlock({
       return { label: s.label ?? s.expr, color, y, cy, finite, inPlot }
     })
     return { x: hoverX, cx, values }
-  })()
+  }, [hoverX, hasData, hasValidRange, sampled, toX, toY, padL, width])
 
   // v2.9 draw shapes: line (polyline), area (fill to the locked baseline),
   // scatter (dots only). Colors stay on the shared categorical palette.
@@ -397,8 +478,8 @@ export const PlotBlock = memo(function PlotBlock({
     const rect = e.currentTarget.getBoundingClientRect()
     if (!Number.isFinite(rect.width) || rect.width <= 0) return
     if (d === null) {
-      const svgX = ((e.clientX - rect.left) / rect.width) * WIDTH
-      if (svgX >= PAD_L && svgX <= WIDTH - PAD_R) {
+      const svgX = ((e.clientX - rect.left) / rect.width) * width
+      if (svgX >= padL && svgX <= width - PAD_R) {
         setHoverX(fromX(svgX))
       } else {
         setHoverX(null)
@@ -413,7 +494,7 @@ export const PlotBlock = memo(function PlotBlock({
     // units. Use the SVG surface (not the event's curve/tick target) so
     // responsive plots track the pointer at both wide and narrow widths.
     const span = d.xMax - d.xMin
-    const dx = (((d.startX - e.clientX) * WIDTH / rect.width) / plotW) * span
+    const dx = (((d.startX - e.clientX) * width / rect.width) / plotW) * span
     userMovedViewRef.current = true
     setView(prev => ({ xMin: d.xMin + dx, xMax: d.xMax + dx, yMin: prev.yMin, yMax: prev.yMax }))
   }
@@ -444,14 +525,14 @@ export const PlotBlock = memo(function PlotBlock({
       const factor = e.deltaY > 0 ? 1.15 : 1 / 1.15
       const next = span * factor
       const rect = el.getBoundingClientRect()
-      const cx = fromX(((e.clientX - rect.left) / rect.width) * WIDTH)
+      const cx = fromX(((e.clientX - rect.left) / rect.width) * width)
       const left = cx - ((cx - xMin) / span) * next
       userMovedViewRef.current = true
       setView(prev => ({ xMin: left, xMax: left + next, yMin: prev.yMin, yMax: prev.yMax }))
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
-  }, [xMin, xMax, fromX])
+  }, [xMin, xMax, fromX, width])
 
   const hasParams = series.some(s => (s.params?.length ?? 0) > 0)
 
@@ -492,12 +573,12 @@ export const PlotBlock = memo(function PlotBlock({
   const domainText = `x ∈ [${formatTick(xMin)}, ${formatTick(xMax)}]`
 
   return (
-    <div className={css.block} data-genui-plot>
+    <div ref={plotBoxRef} className={css.block} data-genui-plot>
       {title !== undefined && <div className={css.title}>{renderInline(title)}</div>}
       {hasData && hasValidRange ? (
         <svg
           width="100%"
-          viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+          viewBox={`0 0 ${width} ${HEIGHT}`}
           role="img"
           tabIndex={0}
           aria-label={title ?? 'function plot'}
@@ -514,8 +595,8 @@ export const PlotBlock = memo(function PlotBlock({
           {/* y grid */}
           {yTicks.map(t => (
             <g key={`y${t}`}>
-              <line x1={PAD_L} x2={WIDTH - PAD_R} y1={toY(t)} y2={toY(t)} className={css.gridLine} />
-              <text x={PAD_L - 6} y={toY(t) + 4} className={css.tick} textAnchor="end">{formatTick(t)}</text>
+              <line x1={padL} x2={width - PAD_R} y1={toY(t)} y2={toY(t)} className={css.gridLine} />
+              <text x={padL - 6} y={toY(t) + 4} className={css.tick} textAnchor="end">{formatTick(t)}</text>
             </g>
           ))}
           {/* x grid */}
@@ -526,11 +607,11 @@ export const PlotBlock = memo(function PlotBlock({
             </g>
           ))}
           {/* axes */}
-          <line x1={PAD_L} x2={WIDTH - PAD_R} y1={HEIGHT - PAD_B} y2={HEIGHT - PAD_B} className={css.axis} />
-          <line x1={PAD_L} x2={PAD_L} y1={PAD_T} y2={HEIGHT - PAD_B} className={css.axis} />
+          <line x1={padL} x2={width - PAD_R} y1={HEIGHT - PAD_B} y2={HEIGHT - PAD_B} className={css.axis} />
+          <line x1={padL} x2={padL} y1={PAD_T} y2={HEIGHT - PAD_B} className={css.axis} />
           {/* Explicit y limits can put sampled points beyond the axes. */}
           <defs>
-            <clipPath id={clipId}><rect x={PAD_L} y={PAD_T} width={plotW} height={plotH} /></clipPath>
+            <clipPath id={clipId}><rect x={padL} y={PAD_T} width={plotW} height={plotH} /></clipPath>
           </defs>
           <g clipPath={`url(#${clipId})`}>
             {sampled.map(({ series: s, points }, i) => renderSeries(s, i, points))}
@@ -622,13 +703,8 @@ export const PlotBlock = memo(function PlotBlock({
               className={css.resetBtn}
               onClick={() => {
                 setPlaying(false)
-                const reset: Record<string, number> = {}
-                for (const [si, s] of series.entries()) {
-                  for (const p of s.params ?? []) {
-                    if (p !== null && p !== undefined) reset[`${si}:${p.name}`] = p.value
-                  }
-                }
-                setParams(reset)
+                setParams({})
+                onParamsReset?.()
                 setAnimProgress(0)
               }}
             >
@@ -639,9 +715,14 @@ export const PlotBlock = memo(function PlotBlock({
             if (p === null || p === undefined) return null
             const key = `${si}:${p.name}`
             const value = params[key] ?? p.value
+            const seriesName = s.label ?? s.expr
             return (
               <label key={key} className={css.sliderRow}>
-                <span className={css.sliderName}>{s.label ?? s.expr} · {p.name}</span>
+                <span className={css.sliderName} title={`${seriesName} · ${p.name}`}>
+                  <span className={css.sliderSeries}>{seriesName}</span>
+                  <span className={css.sliderSep} aria-hidden="true"> · </span>
+                  <span className={css.sliderParam}>{p.name}</span>
+                </span>
                 <input
                   type="range"
                   className={css.slider}
@@ -654,6 +735,7 @@ export const PlotBlock = memo(function PlotBlock({
                     // currentTarget after the handler in concurrent renders.
                     const next = Number(e.currentTarget.value)
                     setParams(prev => ({ ...prev, [key]: next }))
+                    onParamChange?.(si, p.name, next)
                   }}
                 />
                 <span className={css.sliderValue}>{Math.round(value * 100) / 100}</span>

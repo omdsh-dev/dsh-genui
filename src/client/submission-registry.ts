@@ -1,6 +1,7 @@
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
 import type { GenuiChoices, GenuiSpec } from './spec.ts'
 import { isDatePickerValueValid } from './date-picker.ts'
+import { collectPlotParams } from './plot-params.ts'
 import { GENUI_CHECKBOX_VALUE } from './spec.ts'
 import { walkGenuiNodes } from './walk-spec.ts'
 
@@ -27,7 +28,7 @@ export interface CheckboxSubmissionMember {
 export interface FieldSubmissionMember {
   kind: 'field'
   key: string
-  fieldType: 'input' | 'editor' | 'textarea' | 'select' | 'slider' | 'switch' | 'map' | 'diagram' | 'date-picker' | 'segmented-control'
+  fieldType: 'input' | 'editor' | 'textarea' | 'select' | 'slider' | 'switch' | 'map' | 'diagram' | 'date-picker' | 'segmented-control' | 'echart' | 'chart' | 'table' | 'plot'
   secret: boolean
   datePicker?: { mode: 'single' | 'range'; min?: string; max?: string }
 }
@@ -115,6 +116,9 @@ export function analyzeSubmissionRegistry(spec: GenuiSpec, allowExternalGroups =
       case 'segmented-control':
       case 'map':
       case 'diagram':
+      case 'echart':
+      case 'chart':
+      case 'table':
         if (node.id === undefined) return
         member = {
           kind: 'field', key: node.id, fieldType: node.type, secret: node.type === 'input' && node.inputType === 'password',
@@ -122,6 +126,13 @@ export function analyzeSubmissionRegistry(spec: GenuiSpec, allowExternalGroups =
         }
         keyPath = `${path}.id`
         break
+      case 'plot':
+        for (const param of collectPlotParams(node, path)) {
+          if (members.has(param.key)) continue
+          members.set(param.key, { kind: 'field', key: param.key, fieldType: 'plot', secret: false })
+          paths.set(param.key, `${path}.series[${param.seriesIndex}].params`)
+        }
+        return
       default:
         return
     }
