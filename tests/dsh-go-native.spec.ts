@@ -50,7 +50,7 @@ async function host(sessions: SessionType[]) {
 describe('existing native surfaces without changing the App',() => {
   it('keeps native and fence prompt sections within budget', async () => {
     for (const [fenceSection, limit] of [
-      ['full', 2500],
+      ['full', 2600],
       ['minimal', 1600],
       [false, 850],
     ] as const) {

@@ -14,7 +14,7 @@ import { GenuiSessionContext, useGenuiAction } from './action-context.ts'
 import './tokens.module.css'
 import css from './GenuiBlock.module.css'
 import { clearBlockState, fingerprint, isEmptyBlockState, loadBlockState, saveBlockState } from './interaction-store.ts'
-import { restoreVisualStates, visualStateSlot } from './blocks/visual-state.ts'
+import { restoreVisualStates, visualNodeSlot } from './blocks/visual-state.ts'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
 import { GENUI_LIMITS } from './genui-runtime/index.ts'
 import { track } from './usage.ts'
@@ -148,8 +148,9 @@ function GenuiBlockInstance({ spec, sessionId, stateKey, animateEntrance = true,
     const datePickers = new Map<string, { mode: 'single' | 'range'; min?: string; max?: string }>()
     walkGenuiNodes(spec, node => {
       if ((node.type === 'input' || node.type === 'textarea' || node.type === 'editor' || node.type === 'select' || node.type === 'slider' || node.type === 'switch' || node.type === 'map' || node.type === 'date-picker' || node.type === 'segmented-control' || node.type === 'diagram') && node.id !== undefined) declared.add(node.id)
-      if (node.type === 'visual' && typeof node.id === 'string' && node.id.trim() !== '') {
-        visualSlots.add(visualStateSlot(node.id, node.html))
+      if (node.type === 'visual') {
+        const slot = visualNodeSlot(node)
+        if (slot !== undefined) visualSlots.add(slot)
       }
       if (node.type === 'date-picker' && node.id !== undefined) {
         datePickers.set(node.id, { mode: node.mode ?? 'single', ...(node.min === undefined ? {} : { min: node.min }), ...(node.max === undefined ? {} : { max: node.max }) })

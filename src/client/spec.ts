@@ -1074,7 +1074,10 @@ export interface GenuiSvg {
 /** A freeform, self-contained HTML fragment in its own browsing context. */
 export interface GenuiVisual {
   type: 'visual'
-  html: string
+  /** Inline fragment (≤ GENUI_LIMITS.maxCode characters). */
+  html?: string
+  /** File name of a fragment in the plugin's visual directory (`.html`/`.htm`, flat). */
+  file?: string
   title?: string
   /** Optional stable id enabling bounded local state persistence (saveState / restoreState). */
   id?: string

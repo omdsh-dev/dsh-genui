@@ -198,13 +198,16 @@ function standaloneAliasPlugin(): NonNullable<UserConfig['plugins']>[number] {
   const standaloneAdapterPath = resolvePath(PROJECT_ROOT, 'src/client/standalone/primitive-adapter.tsx')
   const assetLoaderPath = resolvePath(PROJECT_ROOT, 'src/client/asset-loader.ts')
   const standaloneAssetLoaderPath = resolvePath(PROJECT_ROOT, 'src/client/standalone/asset-loader.ts')
+  const visualFileLoaderPath = resolvePath(PROJECT_ROOT, 'src/client/visual-file.ts')
+  const standaloneVisualFileLoaderPath = resolvePath(PROJECT_ROOT, 'src/client/standalone/visual-file.ts')
   return {
     name: 'dsh-genui-standalone-primitives',
     resolveId(source: string, importer: string | undefined) {
       if (importer === undefined) return null
       const resolved = resolvePath(dirname(importer), source)
       if (resolved === adapterPath) return standaloneAdapterPath
-      return resolved === assetLoaderPath ? standaloneAssetLoaderPath : null
+      if (resolved === assetLoaderPath) return standaloneAssetLoaderPath
+      return resolved === visualFileLoaderPath ? standaloneVisualFileLoaderPath : null
     },
   }
 }

@@ -9,6 +9,8 @@
  */
 
 import z from '@deepseek-ai/schemastery'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
 
 // Type-only declaration so `ctx.on('loader/volatile-update', ...)` type-checks
 // against Cordis 4.0 without depending on the Loader's runtime package.
@@ -42,6 +44,13 @@ import {
 } from '../shared/mermaid-size.ts'
 import { DEFAULT_QR_SCAN_TTL_MS } from '../shared/qr-config.ts'
 import { DEFAULT_SKILL_MODE, SKILL_MODES, type SkillMode } from '../shared/skill-mode.ts'
+import {
+  DEFAULT_VISUAL_MODE,
+  DEFAULT_VISUAL_SUBDIR,
+  MAX_VISUAL_DIR_CHARS,
+  isVisualMode,
+  type VisualMode,
+} from '../shared/visual.ts'
 
 /**
  * Plugin config as passed by the host or written in `cordis.patch.yml`.
@@ -107,6 +116,18 @@ export interface GenuiPluginConfig {
    * 浏览器端经宿主 `configForms` 读取，绑定生效前发出的请求仍是根相对路径。
    */
   baseUrl?: string
+
+  /**
+   * visual 节点的书写模式：file（默认，模型把 HTML 片段写成文件、围栏引用文件名）
+   * 或 inline（沿用直接内联 html 的旧方式）。渲染端始终两种都接受。
+   */
+  visualMode?: VisualMode
+
+  /**
+   * 文件模式的可视化目录。空字符串表示默认的 `<DSH_HOME>/dsh-genui/visuals`
+   * （通常为 `~/.dsh/dsh-genui/visuals`）；支持 `~` 展开与相对 DSH_HOME 的路径。
+   */
+  visualDir?: string
 }
 
 /** Fully resolved configuration in effect for one read. */
@@ -125,6 +146,35 @@ export interface ResolvedGenuiConfig {
   readonly publicOrigin: string
   readonly qrScanTtlMs: number
   readonly baseUrl: string
+  readonly visualMode: VisualMode
+  /** Original directory used to budget custom text in the settings UI. */
+  readonly configuredVisualDir: string
+  /** Absolute directory the Host serves file-backed visuals from. */
+  readonly visualDir: string
+}
+
+/** Resolve the DSH home: explicit DSH_HOME wins, then `~/.dsh`. */
+export function dshHomeDir(): string {
+  const fromEnv = process.env.DSH_HOME?.trim()
+  return fromEnv ? resolve(fromEnv) : join(homedir(), '.dsh')
+}
+
+/** Default visual directory: `<DSH_HOME>/dsh-genui/visuals`. */
+export function defaultVisualDir(): string {
+  return join(dshHomeDir(), ...DEFAULT_VISUAL_SUBDIR)
+}
+
+function expandHome(value: string): string {
+  if (value === '~') return homedir()
+  if (value.startsWith('~/') || value.startsWith('~\\')) return resolve(homedir(), value.slice(2))
+  return value
+}
+
+/** Resolve a configured directory to an absolute path; blank falls back to the default. */
+export function resolveVisualDir(raw?: string): string {
+  const value = typeof raw === 'string' ? raw.trim().slice(0, MAX_VISUAL_DIR_CHARS) : ''
+  if (value === '') return defaultVisualDir()
+  return resolve(dshHomeDir(), expandHome(value))
 }
 
 /** Schemastery schema for the plugin row, exported as `Config` for the host. */
@@ -144,6 +194,8 @@ export const Config = z.object({
   publicOrigin: z.string().default('').volatile(),
   qrScanTtlMs: z.natural().min(1).default(DEFAULT_QR_SCAN_TTL_MS).volatile(),
   baseUrl: z.string().default('').volatile(),
+  visualMode: z.union([z.const('file'), z.const('inline')]).default(DEFAULT_VISUAL_MODE).volatile(),
+  visualDir: z.string().max(MAX_VISUAL_DIR_CHARS).default('').volatile(),
 })
 
 interface VolatileRef<T> { get(): T }
@@ -198,6 +250,8 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
   const qrScanTtlMs = typeof rawTtl === 'number' && Number.isFinite(rawTtl) && rawTtl > 0 ? rawTtl : DEFAULT_QR_SCAN_TTL_MS
   const rawBase = readField(source.baseUrl, '')
   const baseUrl = typeof rawBase === 'string' ? rawBase.trim() : ''
+  const rawVisualMode = readField(source.visualMode, DEFAULT_VISUAL_MODE)
+  const rawVisualDir = readField(source.visualDir, '')
   return {
     fenceSection,
     skillMode,
@@ -215,6 +269,9 @@ export function resolveConfig(config?: GenuiPluginConfig | Record<string, unknow
     publicOrigin,
     qrScanTtlMs,
     baseUrl,
+    visualMode: isVisualMode(rawVisualMode) ? rawVisualMode : DEFAULT_VISUAL_MODE,
+    configuredVisualDir: typeof rawVisualDir === 'string' ? rawVisualDir.trim() : '',
+    visualDir: resolveVisualDir(typeof rawVisualDir === 'string' ? rawVisualDir : ''),
   }
 }
 
@@ -234,4 +291,7 @@ export const DEFAULT_GENUI_CONFIG: ResolvedGenuiConfig = {
   publicOrigin: '',
   qrScanTtlMs: DEFAULT_QR_SCAN_TTL_MS,
   baseUrl: '',
+  visualMode: DEFAULT_VISUAL_MODE,
+  configuredVisualDir: '',
+  visualDir: defaultVisualDir(),
 }

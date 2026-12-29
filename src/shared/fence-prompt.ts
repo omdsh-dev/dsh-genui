@@ -11,6 +11,11 @@ import {
   type PromptMode,
 } from './prompt-limits.ts'
 import { COMPONENT_SCHEMAS } from '../client/genui-runtime/schema.ts'
+import {
+  DEFAULT_VISUAL_DIR_LABEL,
+  DEFAULT_VISUAL_MODE,
+  type VisualMode,
+} from './visual.ts'
 
 export const LOAD_GENUI_SKILL = 'Before emitting UI, MUST call the skill tool to load `genui`.'
 
@@ -77,7 +82,7 @@ const FIELD_EXAMPLES = [
   '- stat: label, value, delta?, spark?; keyvalue: pairs[{key,value}]; card: title?, tone?, flat?, items[].',
   '- steps: steps[{title,desc?}], current?; choices: items[{label,hint?,meta?,recommended?}], mode?, submit?, action?, group?; compare: before{src,label}, after{src,label}, mode?.',
   '- echart: preset(bar|line|area|pie|scatter|radar|gauge|funnel|treemap|sankey|graph|heatmap|bigline|wordCloud), data|series|links, height?; diagram: kind, nodes[{id,label,description?}], edges[{from,to,label?}], id?; mermaid: code.',
-  '- input: label?, id?, inputType?, value?, action?; select: label?, options[], selected?, id?, action?; visual: html, title?.',
+  '- input: label?, id?, inputType?, value?, action?; select: label?, options[], selected?, id?, action?; visual: file("name.html" in visual dir) or html, title?.',
   '- diff: diffs[{path,oldText,newText}]; progress: label?, value(0-100), valueLabel?, variant?, target?; timeline: items[{title,desc?,time?}].',
   '- file-tree: items[{name,type(file|dir),children?}]; schedule/gantt: axis{start,end}(gantt optional), rows[{label,start,end,progress?,milestone?}]|[{group,items}].',
   '- qrcode: content, size?, caption?, alt?, scan?:{message,once?}; button/choices 需要 action 才能回传；结构存疑调 validate_dsh_ui。',
@@ -85,7 +90,8 @@ const FIELD_EXAMPLES = [
 
 const VOCABULARY_HEADER = [
   '## 组件词汇（只允许这些 type）',
-  Object.keys(COMPONENT_SCHEMAS).map(type => `\`${type}\``).join(' · '),
+  // Comma-only keeps the fallback floor compact enough for custom prompts and dynamic visual guidance.
+  Object.keys(COMPONENT_SCHEMAS).map(type => `\`${type}\``).join(','),
 ].join('\n')
 
 /** Minimum fallback reference reserved when skill loader is absent and custom prompt is configured. */
@@ -105,6 +111,31 @@ export interface FencePromptConfig {
   readonly renderUiTool: boolean
   readonly customPrompt: string
   readonly promptMode: PromptMode
+  /** How the model is told to author `visual` nodes. Defaults to file mode. */
+  readonly visualMode?: VisualMode
+  /** Raw settings input, before the host resolves relative paths. */
+  readonly configuredVisualDir?: string
+  /** Absolute directory shown in file-mode guidance; shown as the default label when omitted. */
+  readonly visualDir?: string
+}
+
+const INLINE_VISUAL_GUIDANCE = '- visual（内联模式）：写 {"type":"visual","html":"<自包含 HTML 片段>"}，单段 ≤12,000 字符；更长拆多个 visual 或改用文件模式/其它组件。'
+
+/** One compact line telling the model which visual authoring mode is configured. */
+export function visualGuidance(
+  mode: VisualMode = DEFAULT_VISUAL_MODE,
+  dir: string = DEFAULT_VISUAL_DIR_LABEL,
+  writeToolVisible = true,
+): string {
+  if (mode === 'inline') return INLINE_VISUAL_GUIDANCE
+  const shown = dir.trim() === '' ? DEFAULT_VISUAL_DIR_LABEL : dir
+  if (!writeToolVisible) {
+    // No writer tool in this tool scope: fall back to the generic file writer
+    // instruction, never naming a tool the model cannot call.
+    return `- visual（文件模式）：把自包含 HTML 片段（≤1MB）写入 ${shown} 下新建的 <name>.html，勿覆盖。围栏写 {"type":"visual","file":"<name>.html"}，写入不可用时回退内联。`
+  }
+  // Never abbreviate the path: the model must be able to write straight to it.
+  return `- visual（文件模式）：用 write_visual_file 写自包含 HTML 片段（≤1MB）到 ${shown}；围栏写 {"type":"visual","file":"<name>.html"}（用返回的 file，不写 html）；不可用时回退内联。`
 }
 
 const VALIDATE_RULE_LINE = "- JSON MUST 严格合法：≥3 节点或含 table 时 MUST 调 validate_dsh_ui 并按诊断重验；通过后 MUST 逐字复制 native_fence_json / validated_json / repaired_json；warning=block_markdown 按 replacement 改写重验。"
@@ -124,7 +155,7 @@ function quickReferenceFor(validateVisible: boolean): string {
     ? GENUI_QUICK_REFERENCE
     : [
         '## 组件词汇（只允许这些 type）',
-        Object.keys(COMPONENT_SCHEMAS).map(type => `\`${type}\``).join(' · '),
+        Object.keys(COMPONENT_SCHEMAS).map(type => `\`${type}\``).join(','),
         ...fieldExamplesFor(false),
       ].join('\n')
 }
@@ -144,6 +175,8 @@ export interface ComposeFenceOptions {
   readonly renderUiVisible?: boolean
   /** Whether `validate_dsh_ui` is actually callable in the current scope (defaults to `true`). */
   readonly validateVisible?: boolean
+  /** Whether `write_visual_file` is actually callable in the current scope (defaults to `true`). */
+  readonly writeVisualVisible?: boolean
 }
 
 /** Return the built-in tier text with unavailable tool guidance removed or adapted. */
@@ -151,6 +184,9 @@ export function baseFenceText(
   fenceSection: Exclude<FenceSection, false>,
   renderUiTool: boolean,
   validateVisible = true,
+  visualMode: VisualMode = DEFAULT_VISUAL_MODE,
+  visualDir: string = DEFAULT_VISUAL_DIR_LABEL,
+  writeVisualVisible = true,
 ): string {
   const base = fenceSection === 'minimal'
     ? GENUI_MINIMAL_SECTION_TEXT
@@ -163,7 +199,14 @@ export function baseFenceText(
       .replace(VALIDATE_RULE_LINE, VALIDATE_FALLBACK_RULE_LINE)
       .replace(BLOCK_MARKDOWN_WARNING_LINE, '')
   }
-  return text
+  // A configured directory that cannot fit beside the fence and the minimum
+  // fallback reference silently falls back to inline guidance (never a clipped path).
+  const fileGuidance = visualGuidance(visualMode, visualDir, writeVisualVisible)
+  const guidance = visualMode === 'file'
+    && text.length + 1 + fileGuidance.length + 2 + MIN_FALLBACK_REFERENCE.length > SYSTEM_PROMPT_BUDGET
+    ? INLINE_VISUAL_GUIDANCE
+    : fileGuidance
+  return `${text}\n${guidance}`
 }
 
 /**
@@ -185,7 +228,7 @@ export function composeFenceText(cfg: FencePromptConfig, opts: ComposeFenceOptio
   if (custom.length > 0 && cfg.promptMode === 'override') {
     return fitPromptText(custom, room)
   }
-  let text = baseFenceText(cfg.fenceSection, renderUiVisible, validateVisible)
+  let text = baseFenceText(cfg.fenceSection, renderUiVisible, validateVisible, cfg.visualMode, cfg.visualDir, opts.writeVisualVisible ?? true)
   // Mirrors the original assembly rule: only announce skill precedence when
   // the skill is unavailable (fallback reference) or the bundled reference
   // actually updated a stale user skill.
@@ -199,6 +242,12 @@ export function composeFenceText(cfg: FencePromptConfig, opts: ComposeFenceOptio
   }
   if (custom.length === 0) return text
   const available = Math.max(0, room - text.length - 2)
+  // Settings cannot know the host's DSH_HOME. Keep the promised custom
+  // characters when path expansion would consume them. Never abbreviate a path.
+  if (cfg.visualMode === 'file' && cfg.configuredVisualDir !== undefined
+    && cfg.configuredVisualDir !== cfg.visualDir && custom.length > available) {
+    return composeFenceText({ ...cfg, visualMode: 'inline' }, opts)
+  }
   const fitted = fitPromptText(custom, available)
   return fitted.length === 0 ? text : `${text}\n\n${fitted}`
 }
@@ -241,7 +290,7 @@ export function composeReferenceText(opts: ComposeFenceOptions, fenceText: strin
  * fallback floor); pass `{ skillAvailable: true }` for hosts with a skill loader.
  */
 export function customPromptCapacity(
-  cfg: Pick<FencePromptConfig, 'fenceSection' | 'renderUiTool' | 'promptMode'>,
+  cfg: Pick<FencePromptConfig, 'fenceSection' | 'renderUiTool' | 'promptMode' | 'visualMode' | 'visualDir'>,
   opts?: { readonly skillAvailable?: boolean },
 ): number {
   if (cfg.fenceSection === false) return 0

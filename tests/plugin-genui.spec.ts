@@ -259,8 +259,8 @@ describe('genui:fence section', () => {
 
   it('keeps fence modes within budget and supplies the bundled component reference when needed', async () => {
     for (const { fenceSection, limit } of [
-      { fenceSection: 'full' as const, limit: 1600 },
-      { fenceSection: 'minimal' as const, limit: 300 },
+      { fenceSection: 'full' as const, limit: 1850 },
+      { fenceSection: 'minimal' as const, limit: 500 },
       { fenceSection: false as const, limit: 0 },
     ]) {
       const assembly = await assemble({ fenceSection })
@@ -366,10 +366,10 @@ describe('genui:fence section', () => {
   })
 
   it.each([
-    { name: 'default config', config: undefined, expected: ['render_ui', 'validate_dsh_ui'] },
-    { name: 'renderUiTool enabled', config: { renderUiTool: true }, expected: ['render_ui', 'validate_dsh_ui'] },
-    { name: 'renderUiTool disabled', config: { renderUiTool: false }, expected: ['validate_dsh_ui'] },
-    { name: 'renderUiTool and fenceFeedback disabled', config: { renderUiTool: false, fenceFeedback: false }, expected: ['validate_dsh_ui'] },
+    { name: 'default config', config: undefined, expected: ['render_ui', 'validate_dsh_ui', 'write_visual_file'] },
+    { name: 'renderUiTool enabled', config: { renderUiTool: true }, expected: ['render_ui', 'validate_dsh_ui', 'write_visual_file'] },
+    { name: 'renderUiTool disabled', config: { renderUiTool: false }, expected: ['validate_dsh_ui', 'write_visual_file'] },
+    { name: 'renderUiTool and fenceFeedback disabled', config: { renderUiTool: false, fenceFeedback: false }, expected: ['validate_dsh_ui', 'write_visual_file'] },
   ])('registers the configured model tools with $name', async ({ config, expected }) => {
     const ctx = new Context()
     await mountSystemPrompt(ctx)
@@ -404,13 +404,13 @@ describe('genui:fence section', () => {
     })
 
     const first = await ctx.plugin(GenUI)
-    expect([...registered.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui'])
+    expect([...registered.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui', 'write_visual_file'])
 
     await first.dispose()
     expect(registered.size).toBe(0)
 
     const second = await ctx.plugin(GenUI)
-    expect([...registered.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui'])
+    expect([...registered.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui', 'write_visual_file'])
     await second.dispose()
     expect(registered.size).toBe(0)
   })
@@ -428,7 +428,7 @@ describe('genui:fence section', () => {
       },
     })
     await vi.waitFor(() => {
-      expect([...firstRegistry.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui'])
+      expect([...firstRegistry.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui', 'write_visual_file'])
     })
 
     await disposeFirstRegistry()
@@ -443,7 +443,7 @@ describe('genui:fence section', () => {
       },
     })
     await vi.waitFor(() => {
-      expect([...replacementRegistry.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui'])
+      expect([...replacementRegistry.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui', 'write_visual_file'])
     })
 
     await genui.dispose()
@@ -465,7 +465,7 @@ describe('genui:fence section', () => {
     })
 
     await vi.waitFor(() => {
-      expect([...registered.keys()]).toEqual(['validate_dsh_ui'])
+      expect([...registered.keys()]).toEqual(['validate_dsh_ui', 'write_visual_file'])
     })
 
     await genui.dispose()
@@ -485,7 +485,7 @@ describe('genui:fence section', () => {
       },
     })
     await vi.waitFor(() => {
-      expect([...firstRegistry.keys()]).toEqual(['validate_dsh_ui'])
+      expect([...firstRegistry.keys()]).toEqual(['validate_dsh_ui', 'write_visual_file'])
     })
 
     await disposeFirstRegistry()
@@ -500,7 +500,7 @@ describe('genui:fence section', () => {
       },
     })
     await vi.waitFor(() => {
-      expect([...replacementRegistry.keys()]).toEqual(['validate_dsh_ui'])
+      expect([...replacementRegistry.keys()]).toEqual(['validate_dsh_ui', 'write_visual_file'])
     })
 
     await genui.dispose()
@@ -521,17 +521,17 @@ describe('genui:fence section', () => {
     })
 
     const disabled = await ctx.plugin(GenUI, { renderUiTool: false })
-    expect([...registered.keys()]).toEqual(['validate_dsh_ui'])
+    expect([...registered.keys()]).toEqual(['validate_dsh_ui', 'write_visual_file'])
     await disabled.dispose()
     expect(registered.size).toBe(0)
 
     const enabled = await ctx.plugin(GenUI)
-    expect([...registered.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui'])
+    expect([...registered.keys()].sort()).toEqual(['render_ui', 'validate_dsh_ui', 'write_visual_file'])
     await enabled.dispose()
     expect(registered.size).toBe(0)
 
     const disabledAgain = await ctx.plugin(GenUI, { renderUiTool: false })
-    expect([...registered.keys()]).toEqual(['validate_dsh_ui'])
+    expect([...registered.keys()]).toEqual(['validate_dsh_ui', 'write_visual_file'])
     await disabledAgain.dispose()
     expect(registered.size).toBe(0)
   })
@@ -639,7 +639,7 @@ describe('genui:fence section', () => {
     emitAssistantReply(ctx, session)
     emitTurnStopping(ctx, session, steer)
 
-    expect([...registered.keys()]).toEqual(['validate_dsh_ui'])
+    expect([...registered.keys()]).toEqual(['validate_dsh_ui', 'write_visual_file'])
     expect(steerCalls).toBe(1)
     await genui.dispose()
     expect(registered.size).toBe(0)
@@ -694,6 +694,7 @@ describe('genui:fence section', () => {
       '/api/genui/usage',
       '/api/genui/qr/mint',
       '/api/genui/qr/scan',
+      '/plugins/@changfenhuang/dsh-genui/visual',
     ])
 
     await first.dispose()
@@ -705,6 +706,7 @@ describe('genui:fence section', () => {
       '/api/genui/usage',
       '/api/genui/qr/mint',
       '/api/genui/qr/scan',
+      '/plugins/@changfenhuang/dsh-genui/visual',
     ])
     await second.dispose()
     expect(routes.size).toBe(0)
@@ -764,6 +766,8 @@ describe('genui:fence section', () => {
     expect(fence).toContain('dsh-ui')
     expect(fence).not.toContain('render_ui')
     expect(fence).not.toContain('validate_dsh_ui')
+    expect(fence).not.toContain('write_visual_file')
+    expect(fence).toContain('文件模式')
     expect(fence).not.toContain('validated_json')
     expect(reference).toContain('## 组件词汇')
     expect(reference).not.toContain('validate_dsh_ui')
@@ -805,6 +809,7 @@ describe('genui:fence section', () => {
     expect(fence).toContain('dsh-ui')
     expect(fence).not.toContain('render_ui')
     expect(fence).not.toContain('validate_dsh_ui')
+    expect(fence).not.toContain('write_visual_file')
     expect(fence).not.toContain('warning=block_markdown')
     expect(fence).not.toContain('validated_json')
     expect(reference).toContain('## 组件词汇')
@@ -831,13 +836,13 @@ describe('genui:fence section', () => {
     await genui.dispose()
   })
 
-  it('preserves render_ui and validate_dsh_ui guidance in PTC tools:sdk mode when tools:sdk section exposes them', async () => {
+  it('preserves model tool guidance in PTC tools:sdk mode when tools:sdk section exposes them', async () => {
     const ctx = new Context()
     await mountSystemPrompt(ctx)
     ctx.systemPrompt.section({
       name: 'tools:sdk',
       order: 100,
-      text: 'Available SDK tools: render_ui, validate_dsh_ui',
+      text: 'Available SDK tools: render_ui, validate_dsh_ui, write_visual_file',
     })
     const registered = new Map<string, { name: string }>()
     ctx.provide('tools', {
@@ -855,6 +860,7 @@ describe('genui:fence section', () => {
 
     expect(fence).toContain('Tool channel: render_ui')
     expect(fence).toContain('validate_dsh_ui')
+    expect(fence).toContain('write_visual_file')
     expect(renderGenuiPrompt(assembly).length).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET)
     await genui.dispose()
   })

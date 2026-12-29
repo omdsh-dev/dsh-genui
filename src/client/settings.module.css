@@ -171,10 +171,10 @@
   font-weight: 600;
 }
 
+.input,
 .textarea {
   box-sizing: border-box;
   width: 100%;
-  min-height: 118px;
   padding: 10px 12px;
   border: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2));
   border-radius: 10px;
@@ -182,6 +182,10 @@
   color: var(--dsw-alias-label-primary);
   font: inherit;
   line-height: 1.6;
+}
+
+.textarea {
+  min-height: 118px;
   resize: vertical;
 }
 
@@ -223,6 +227,11 @@
   cursor: not-allowed;
 }
 
+.input {
+  padding: 8px 12px;
+}
+
+.input:focus-visible,
 .textarea:focus-visible,
 .primary:focus-visible,
 .secondary:focus-visible,
@@ -234,6 +243,7 @@
   box-shadow: 0 0 0 var(--dsl-g-ring-offset) var(--a11y-focus-inner);
 }
 
+.input:disabled,
 .textarea:disabled,
 .tier:has(input:disabled),
 .mode:has(input:disabled),
