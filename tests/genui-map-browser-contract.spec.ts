@@ -224,6 +224,7 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
       { channel: 'legacy', version: '0.2.2-rc.5', 'host-ref': 'dsh-v0.2.2-rc.5', 'previous-host-ref': 'dsh-v0.2.1-rc.5' },
       { channel: 'current', version: '0.3.0-rc.5', 'host-ref': 'dsh-v0.3.0-rc.5', 'previous-host-ref': '' },
       { channel: 'next', version: '0.4.0-rc.1', 'host-ref': 'dsh-v0.4.0-rc.1', 'previous-host-ref': '' },
+      { channel: 'preview', version: '0.4.1-alpha.1', 'host-ref': 'dsh-v0.4.1-alpha.1', 'previous-host-ref': '' },
     ])
     const publishedSteps = published.steps
     expect(publishedSteps.find((s: { name?: string }) => s.name === 'Check published host API').run).toContain('matrix.host-ref')
@@ -238,7 +239,7 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
       expect(acceptance.env.DSH_HOST_VERSION).toBe('${{ matrix.version }}')
       expect(acceptance['continue-on-error']).not.toBe(true)
     }
-    expect(workflow.jobs['alpha-prompt'].strategy.matrix.version).toEqual(['0.2.3-alpha.3', '0.2.3-alpha.4', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1'])
+    expect(workflow.jobs['alpha-prompt'].strategy.matrix.version).toEqual(['0.2.3-alpha.3', '0.2.3-alpha.4', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1', '0.4.1-alpha.1'])
     const promptSteps = workflow.jobs['alpha-prompt'].steps
     const pack = promptSteps.findIndex((s: { id?: string }) => s.id === 'pack')
     const prompt = promptSteps.findIndex((s: { name?: string }) => s.name === 'Assemble prompt with packed GenUI')
@@ -287,7 +288,7 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
     expect(candidate.run).toContain('DSH_DESKTOP_VERSION=0.4.0-rc.1')
     expect(desktop.steps.find((s: { id?: string }) => s.id === 'replay').run).toContain('$DSH_DESKTOP_VERSION')
   })
-  it('runs all nine release API checks alongside Desktop and requires both gates before publication', async () => {
+  it('runs all release API checks alongside Desktop and requires both gates before publication', async () => {
     const workflow = parse(await readFile('.github/workflows/release.yml', 'utf8'))
     expect(workflow.jobs.compatibility.uses).toBe('./.github/workflows/compatibility.yml')
     const api = workflow.jobs['host-api']
@@ -296,7 +297,7 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
     expect(api.strategy['fail-fast']).toBe(false)
     expect(api.strategy.matrix.version).toEqual([
       '0.2.0-rc.1', '0.2.1-rc.3', '0.2.1-rc.4', '0.2.1-rc.5', '0.2.2-alpha.2',
-      '0.2.2-rc.1', '0.2.2-rc.5', '0.3.0-rc.5', '0.4.0-rc.1',
+      '0.2.2-rc.1', '0.2.2-rc.5', '0.3.0-rc.5', '0.4.0-rc.1', '0.4.1-alpha.1',
     ])
     expect(api.steps.at(-1).run).toBe('pnpm run check:host-api "dsh-v${{ matrix.version }}"')
     expect(api.steps.at(-1)['continue-on-error']).toBeUndefined()
@@ -321,7 +322,7 @@ describe('Map real-browser acceptance contract (no browser launched)', () => {
       expect(steps[index]['continue-on-error']).not.toBe(true)
     }
     expect(workflow.jobs.publish.env.CURRENT_HOST_VERSION).toBe('0.3.0-rc.5')
-    expect(workflow.jobs.publish.env.PREVIEW_HOST_VERSION).toBe('0.4.0-rc.1')
+    expect(workflow.jobs.publish.env.PREVIEW_HOST_VERSION).toBe('0.4.1-alpha.1')
     const preview = steps.find((s: { name?: string }) => s.name === 'Preview packed conversation acceptance')
     expect(preview.run).toContain('steps.pack.outputs.sha256')
     expect(preview.env.DSH_HOST_VERSION).toBe('${{ env.PREVIEW_HOST_VERSION }}')
