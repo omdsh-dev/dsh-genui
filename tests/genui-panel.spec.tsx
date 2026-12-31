@@ -107,7 +107,7 @@ describe('GenuiPanel dock', () => {
     />)
     fireEvent.click(view.container.querySelector('[aria-expanded="false"]')!)
     fireEvent.click(view.getByRole('button', { name: 'Panel (src/panel.ts)' }))
-    expect(openResource).toHaveBeenCalledWith('dsh-resource://file/session/s1/src/panel.ts', { params: { line: 19 } })
+    expect(openResource).toHaveBeenCalledWith('dsh-resource://file/session/s1//workspace/app/src/panel.ts', { params: { line: 19 } })
   })
 
   it('dismisses the panel in place via the header ✕ button and persists the cleared state (issue #23)', () => {
