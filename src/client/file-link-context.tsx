@@ -8,10 +8,28 @@ interface SidebarRightService {
   openResource(address: string, options?: { params: { line: number } }): void
 }
 
+interface FileLinkSession {
+  workingDirectory?(): string | undefined
+  projections?: { faceOf(key: string): { getSnapshot(): unknown } }
+}
+
+/** DSH keeps the selected execution host on the open session, outside the list summary. */
+function executionHost(session: FileLinkSession | undefined): { id: string; cwd: string } | undefined {
+  const host = session?.projections?.faceOf('workingDirectoryHost').getSnapshot()
+  if (typeof host !== 'object' || host === null) return undefined
+  if (!('id' in host) || typeof host.id !== 'string' || !host.id) return undefined
+  if (!('cwd' in host) || typeof host.cwd !== 'string') return undefined
+  return { id: host.id, cwd: host.cwd }
+}
+
 interface FileLinkHostContext {
   get(name: 'sidebarRight', strict?: false): SidebarRightService | undefined
   sessions: {
-    list: { getSnapshot(): unknown }
+    list: { getSnapshot(): {
+      ids: SessionId[]
+      byId?: Record<string, { cwd?: string; projectionValues?: { workingDirectory?: unknown } } | undefined>
+    } }
+    binding?(sessionId: SessionId): { session: FileLinkSession } | undefined
     retainInfo(sessionId: SessionId): { getSnapshot(): { retainedBy: { mainView?: number } } }
   }
 }
@@ -79,10 +97,14 @@ function FileLinkProvider({ ctx, availability, sessionId, streaming, children }:
     if (!available || streaming || sessionId === undefined) return undefined
     return (path: string, line?: number): void => {
       const snapshot = ctx.sessions.list.getSnapshot()
-      if (resolveViewedSessionId(snapshot as { ids: SessionId[] }, id => ctx.sessions.retainInfo(id)) !== sessionId) return
-      const sessions = snapshot as { byId?: Record<string, { cwd?: string } | undefined> }
-      const cwd = sessions.byId?.[sessionId]?.cwd
-      const address = fileAddressFor(sessionId, cwd, path)
+      const viewed = resolveViewedSessionId(snapshot, id => ctx.sessions.retainInfo(id))
+      if (viewed !== sessionId) return
+      const session = ctx.sessions.binding?.(viewed)?.session
+      const host = executionHost(session)
+      const row = snapshot.byId?.[viewed]
+      const projected = row?.projectionValues?.workingDirectory
+      const cwd = host?.cwd ?? session?.workingDirectory?.() ?? (typeof projected === 'string' ? projected : row?.cwd)
+      const address = fileAddressFor(viewed, cwd, path, host?.id)
       const sidebar = ctx.get('sidebarRight', false)
       if (sidebar?.openResource === undefined) return
       if (line === undefined) sidebar.openResource(address)

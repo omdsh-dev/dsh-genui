@@ -130,15 +130,83 @@ describe('parseFileLink', () => {
 })
 
 describe('file resource addresses', () => {
-  it('preserves path segment encoding, session identity, and Windows drive colons', () => {
-    expect(sessionFileAddress('s 1', './src/A #?.ts')).toBe('dsh-resource://file/session/s%201/src/A%20%23%3F.ts')
-    expect(fileAddressFor('s1', '/workspace/app', '/workspace/app/src/A #?.ts')).toBe('dsh-resource://file/session/s1/src/A%20%23%3F.ts')
-    expect(fileAddressFor('s1', 'C:\\workspace\\app', 'C:\\workspace\\app\\src\\A.ts')).toBe('dsh-resource://file/session/s1/src/A.ts')
-    expect(fileAddressFor('s1', '/workspace/app', 'D:\\outside\\A.ts')).toBe('dsh-resource://file/session/s1/D:/outside/A.ts')
+  it.each([
+    ['D:/workspace/demo', 'README.md', 'D:/workspace/demo/README.md'],
+    ['D:/workspace/demo', 'D:/workspace/demo/README.md', 'D:/workspace/demo/README.md'],
+    ['C:\\work\\', '.\\.\\src\\a.ts', 'C:/work/src/a.ts'],
+    ['C:\\work', 'D:\\outside\\a.ts', 'D:/outside/a.ts'],
+    ['C:/work', 'C:/work', 'C:/work'],
+    ['C:/', 'a.ts', 'C:/a.ts'],
+    ['/work/', './src/a.ts', '/work/src/a.ts'],
+    ['/work', '/work/a.ts', '/work/a.ts'],
+    ['/work', '/outside/a.ts', '/outside/a.ts'],
+    ['/work', '/work', '/work'],
+    ['/', 'a.ts', '/a.ts'],
+    ['/work', '../a.ts', '/work/../a.ts'],
+    ['\\\\server\\share\\repo', 'src/a.ts', '//server/share/repo/src/a.ts'],
+    ['C:/work', '\\\\server\\share\\a.ts', '//server/share/a.ts'],
+    [undefined, './a.ts', 'a.ts'],
+    ['', 'a.ts', 'a.ts'],
+    [undefined, '/work/a.ts', '/work/a.ts'],
+  ])('keeps absolute paths or joins relative paths when cwd is known (%s, %s)', (cwd, path, expected) => {
+    expect(fileAddressFor('s1', cwd, path)).toBe(`dsh-resource://file/session/s1/${expected}`)
+  })
+
+  it('encodes each path segment and the optional host query independently', () => {
+    expect(sessionFileAddress('s 1', './src/A #?.ts', '')).toBe('dsh-resource://file/session/s%201/src/A%20%23%3F.ts')
+    expect(fileAddressFor('s/1', 'D:/文 件', 'A #?%.ts', 'ssh:dev/a+b&c#1'))
+      .toBe('dsh-resource://file/session/s%2F1/D:/%E6%96%87%20%E4%BB%B6/A%20%23%3F%25.ts?host=ssh%3Adev%2Fa%2Bb%26c%231')
   })
 })
 
 describe('file links in GenUI rendering', () => {
+  it('opens both #583 callout links at the same absolute path on a list-only host', () => {
+    const host = sessionContext('session-1', 'D:/workspace/demo')
+    const openResource = host.provide()
+    const view = renderSpec([{
+      type: 'callout', content: '[Absolute](D:/workspace/demo/README.md) [Relative](README.md)',
+    }], host)
+    for (const link of view.getAllByRole('button')) fireEvent.click(link)
+    const address = 'dsh-resource://file/session/session-1/D:/workspace/demo/README.md'
+    expect(openResource.mock.calls).toEqual([[address], [address]])
+  })
+
+  it('reads the active execution host and directory at each click and passes the line separately', () => {
+    const host = sessionContext()
+    const openResource = host.provide()
+    let remote: unknown = null
+    host.ctx.sessions.binding = () => ({ session: {
+      workingDirectory: () => '/new/local',
+      projections: { faceOf: key => ({ getSnapshot: () => key === 'workingDirectoryHost' ? remote : undefined }) },
+    } })
+    const view = renderSpec([{ type: 'callout', content: '[Source](a%20%23%3F%2520.ts#L7-L9)' }], host)
+    const link = view.getByRole('button')
+    remote = { id: 'ssh:dev/1', cwd: '/srv/project' }
+    fireEvent.click(link)
+    remote = null
+    fireEvent.click(link)
+    const line = { params: { line: 7 } }
+    expect(openResource.mock.calls).toEqual([
+      ['dsh-resource://file/session/session-1//srv/project/a%20%23%3F%2520.ts?host=ssh%3Adev%2F1', line],
+      ['dsh-resource://file/session/session-1//new/local/a%20%23%3F%2520.ts', line],
+    ])
+  })
+
+  it('falls back to the listed working directory for a host without a live directory API', () => {
+    const host = sessionContext('session-1', 'C:/original')
+    const openResource = host.provide()
+    const snapshot = host.ctx.sessions.list.getSnapshot()
+    host.ctx.sessions.list.getSnapshot = () => ({
+      ...snapshot, byId: { 'session-1': { cwd: 'C:/original', projectionValues: { workingDirectory: '\\\\server\\share' } } },
+    })
+    host.ctx.sessions.binding = () => ({ session: {
+      projections: { faceOf: () => ({ getSnapshot: () => ({ id: '', cwd: '/invalid' }) }) },
+    } })
+    const view = renderSpec([{ type: 'text', content: '[Read](README.md)' }], host)
+    fireEvent.click(view.getByRole('button'))
+    expect(openResource).toHaveBeenCalledExactlyOnceWith('dsh-resource://file/session/session-1///server/share/README.md')
+  })
+
   it('opens angle-bracket Windows links with literal or encoded spaces and line fragments', () => {
     const host = sessionContext('session-1', 'E:/workspace/project')
     const openResource = host.provide()
@@ -155,9 +223,9 @@ describe('file links in GenUI rendering', () => {
     fireEvent.click(view.getByRole('button', { name: 'Encoded (E:/workspace/project/my project/report.md)' }))
     fireEvent.click(view.getByRole('button', { name: 'Outside (D:/outside/my project (draft)/report.md)' }))
     expect(openResource.mock.calls).toEqual([
-      ['dsh-resource://file/session/session-1/report.md'],
-      ['dsh-resource://file/session/session-1/my%20project/report.md', { params: { line: 8 } }],
-      ['dsh-resource://file/session/session-1/my%20project/report.md', { params: { line: 12 } }],
+      ['dsh-resource://file/session/session-1/E:/workspace/project/report.md'],
+      ['dsh-resource://file/session/session-1/E:/workspace/project/my%20project/report.md', { params: { line: 8 } }],
+      ['dsh-resource://file/session/session-1/E:/workspace/project/my%20project/report.md', { params: { line: 12 } }],
       ['dsh-resource://file/session/session-1/D:/outside/my%20project%20(draft)/report.md'],
     ])
     expect(view.action).not.toHaveBeenCalled()
@@ -172,7 +240,7 @@ describe('file links in GenUI rendering', () => {
     }], host)
     expect(view.getAllByRole('button')).toHaveLength(1)
     fireEvent.click(view.getByRole('button', { name: 'POSIX (/workspace/app/my project/a.ts)' }))
-    expect(openResource).toHaveBeenCalledExactlyOnceWith('dsh-resource://file/session/session-1/my%20project/a.ts', { params: { line: 3 } })
+    expect(openResource).toHaveBeenCalledExactlyOnceWith('dsh-resource://file/session/session-1//workspace/app/my%20project/a.ts', { params: { line: 3 } })
     expect(view.getAllByRole('link')).toHaveLength(1)
     expect(view.getByRole('link', { name: 'External' }).getAttribute('href')).toBe('https://example.com/report')
     expect(view.container.textContent).toContain('Bad UNC Query')
@@ -241,7 +309,7 @@ describe('file links in GenUI rendering', () => {
     expect(screen.getByRole('button', { name: 'Alpha (src/a.ts)' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '收起分组 第一组' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '第一组 (src/group.ts)' }))
-    expect(openResource).toHaveBeenCalledWith('dsh-resource://file/session/session-1/src/group.ts', { params: { line: 3 } })
+    expect(openResource).toHaveBeenCalledWith('dsh-resource://file/session/session-1//workspace/app/src/group.ts', { params: { line: 3 } })
     const group = screen.getByRole('button', { name: '收起分组 第一组' })
     fireEvent.click(group)
     expect(screen.queryByRole('button', { name: 'Alpha (src/a.ts)' })).toBeNull()
@@ -270,7 +338,7 @@ describe('file links in GenUI rendering', () => {
     const openResource = host.provide()
     const view = renderSpec([{ type: 'link', label: '打开文件', href: 'src/Main.ts#L31' }], host)
     fireEvent.click(screen.getByRole('button', { name: '打开文件 (src/Main.ts)' }))
-    expect(openResource).toHaveBeenCalledWith('dsh-resource://file/session/session-1/src/Main.ts', { params: { line: 31 } })
+    expect(openResource).toHaveBeenCalledWith('dsh-resource://file/session/session-1//workspace/app/src/Main.ts', { params: { line: 31 } })
     cleanup()
 
     const standalone = render(createElement(GenuiBlock, { spec: repairGenuiSpec({ items: [{ type: 'text', content: '[Standalone](src/main.ts)' }] })! }))
@@ -290,7 +358,7 @@ describe('host file-link service lifecycle', () => {
     await waitFor(() => expect(view.getByRole('button', { name: 'Open (src/main.ts)' })).toBeTruthy())
     fireEvent.click(view.getByRole('button', { name: 'Open (src/main.ts)' }))
     expect(openResource).toHaveBeenCalledTimes(1)
-    expect(openResource).toHaveBeenCalledWith('dsh-resource://file/session/session-1/src/main.ts')
+    expect(openResource).toHaveBeenCalledWith('dsh-resource://file/session/session-1//workspace/app/src/main.ts')
 
     act(() => host.remove())
     await waitFor(() => expect(view.queryByRole('button')).toBeNull())
@@ -307,8 +375,8 @@ describe('host file-link service lifecycle', () => {
     fireEvent.click(screen.getByRole('button', { name: 'First (src/main.ts)' }))
     fireEvent.click(screen.getByRole('button', { name: 'Second (src/main.ts)' }))
     expect(openResource.mock.calls).toEqual([
-      ['dsh-resource://file/session/session-1/src/main.ts', { params: { line: 12 } }],
-      ['dsh-resource://file/session/session-1/src/main.ts', { params: { line: 37 } }],
+      ['dsh-resource://file/session/session-1//workspace/app/src/main.ts', { params: { line: 12 } }],
+      ['dsh-resource://file/session/session-1//workspace/app/src/main.ts', { params: { line: 37 } }],
     ])
     host.setCurrent('session-2')
     fireEvent.click(screen.getByRole('button', { name: 'First (src/main.ts)' }))
@@ -330,7 +398,7 @@ describe('fence render channels', () => {
     )
     render(rendered)
     fireEvent.click(screen.getByRole('button', { name: 'Registry (src/registry.ts)' }))
-    expect(openResource).toHaveBeenCalledWith('dsh-resource://file/session/session-1/src/registry.ts', { params: { line: 22 } })
+    expect(openResource).toHaveBeenCalledWith('dsh-resource://file/session/session-1//workspace/app/src/registry.ts', { params: { line: 22 } })
   })
 
   it('opens a DOM-rendered file and keeps streaming links as plain text until settled', async () => {
@@ -354,7 +422,7 @@ describe('fence render channels', () => {
       row.removeAttribute('data-streaming')
       await waitFor(() => expect(row.querySelector('.genui-dom-fence button')).not.toBeNull())
       fireEvent.click(row.querySelector('.genui-dom-fence button')!)
-      expect(openResource).toHaveBeenCalledWith('dsh-resource://file/session/session-1/src/dom.ts', { params: { line: 17 } })
+      expect(openResource).toHaveBeenCalledWith('dsh-resource://file/session/session-1//workspace/app/src/dom.ts', { params: { line: 17 } })
 
       row.querySelector('.genui-dom-fence')!.replaceChildren()
       await waitFor(() => expect(row.querySelector('.genui-dom-fence button')).not.toBeNull(), { timeout: 1800 })

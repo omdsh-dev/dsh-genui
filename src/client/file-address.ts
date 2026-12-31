@@ -21,17 +21,19 @@ function isAbsoluteWorkspacePath(path: string): boolean {
 }
 
 /** Build a session resource address while preserving encoded path segments. */
-export function sessionFileAddress(sessionId: string, path: string): string {
+export function sessionFileAddress(sessionId: string, path: string, hostId?: string): string {
   const normalized = path.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '')
-  return `${FILE_ADDRESS_PREFIX}session/${encodeSegment(sessionId)}/${encodePath(normalized)}`
+  const query = hostId ? `?host=${encodeURIComponent(hostId)}` : ''
+  return `${FILE_ADDRESS_PREFIX}session/${encodeSegment(sessionId)}/${encodePath(normalized)}${query}`
 }
 
-/** Resolve workspace absolute paths to session-relative resource addresses. */
-export function fileAddressFor(sessionId: string, cwd: string | undefined, path: string): string {
-  const normalized = path.replace(/\\/g, '/')
-  if (!isAbsoluteWorkspacePath(normalized)) return sessionFileAddress(sessionId, normalized)
-  const root = cwd === undefined ? '' : cwd.replace(/\\/g, '/').replace(/\/+$/, '')
-  if (root !== '' && normalized === root) return sessionFileAddress(sessionId, '')
-  if (root !== '' && normalized.startsWith(`${root}/`)) return sessionFileAddress(sessionId, normalized.slice(root.length + 1))
-  return sessionFileAddress(sessionId, normalized)
+/**
+ * Match DSH's resolveWorkspacePath before encoding. Older hosts ship a
+ * fileAddressFor that strips the root and cannot carry an execution host.
+ */
+export function fileAddressFor(sessionId: string, cwd: string | undefined, path: string, hostId?: string): string {
+  if (!cwd || isAbsoluteWorkspacePath(path)) return sessionFileAddress(sessionId, path, hostId)
+  const base = cwd.replace(/[/\\]+$/, '')
+  const relative = path.replace(/^(?:\.?[/\\])+/, '')
+  return sessionFileAddress(sessionId, `${base}/${relative}`, hostId)
 }
